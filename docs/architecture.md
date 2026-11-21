@@ -64,6 +64,18 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
   - 制約: ユーザーが `claude` を自作のスクリプトで包んでいて引数を中に渡さない場合は効かない。その場合はヒューリスティックの判定に落ちるだけで、壊れはしない
   - hook から呼ぶスクリプトはサーバが落ちていてもエラーにせず、タイムアウトも短くする。エージェントの動作を止めないため
 
+## API の HTTP メソッド（確定）
+パスは `packages/shared/src/api.ts` の `API_PATHS`、型は同ファイルの `*Request` / `*Response`。パスに入れる ID は呼び出し側で `encodeURIComponent` する。
+
+| 操作 | メソッド |
+|---|---|
+| 一覧・取得（projects / tasks / sessions / presets / media / play / play-config / logs） | GET |
+| プロジェクト・ScanRoot・タスク・プリセット・セッションの作成 | POST |
+| `projects/rescan`、`tasks/:id/move`、`sessions/:id/stop`、`tasks/:id/play`、`tasks/:id/play/stop`、`annotations`、`hooks/:event` | POST |
+| タスク・プリセットの更新 | PATCH |
+| play-config の更新 | PUT |
+| 削除（project / scan-root / task / preset） | DELETE（204） |
+
 ## ▶ Play
 - ポートは `PORT` 環境変数と `--port` 引数の両方で渡す。Vite は `PORT` を読まないため
 - 起動完了の判定: 標準出力に `http://localhost:<port>` が出る、または `readyPattern` にマッチしたら iframe を表示する
