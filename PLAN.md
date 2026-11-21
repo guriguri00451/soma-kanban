@@ -66,7 +66,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/status/**`
 - 完成の条件: `npm test -w apps/server -- status` が通る（集約ルール、手動優先、hook の優先を偽のタイマーで検証する）
 - 依存: T-003, T-006
-- 状態: pending
+- 状態: completed
 
 ### T-008 PlayService
 - 種類: logic
