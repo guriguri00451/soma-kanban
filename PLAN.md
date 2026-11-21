@@ -74,7 +74,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/play/**`
 - 完成の条件: `npm test -w apps/server -- play` が通る（静的プロジェクトと最小の Vite プロジェクトで起動を確認し、ポートが重ならないこと）
 - 依存: T-002, T-003
-- 状態: pending
+- 状態: completed
 
 ### T-009 レビュー（撮影・取り込み・差し戻し）
 - 種類: logic
