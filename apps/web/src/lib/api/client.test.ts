@@ -6,7 +6,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 describe('ApiClient', () => {
-  it('returns the unwrapped payload and sends same-origin credentials', async () => {
+  it('returns the unwrapped payload without cookie credentials', async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({ projects: [{ id: 'p1' }] }))
     const api = createApiClient({ fetch: fetchMock })
 
@@ -15,8 +15,9 @@ describe('ApiClient', () => {
     expect(projects).toEqual([{ id: 'p1' }])
     expect(fetchMock).toHaveBeenCalledWith(
       API_PATHS.projects,
-      expect.objectContaining({ method: 'GET', credentials: 'same-origin' }),
+      expect.objectContaining({ method: 'GET' }),
     )
+    expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty('credentials')
   })
 
   it('sends the JSON body and query string', async () => {
@@ -82,5 +83,94 @@ describe('ApiClient', () => {
 
     const path = String(fetchMock.mock.calls[0]?.[0])
     expect(path.split('/')).toHaveLength(4) // '', 'api', 'tasks', '<id>'
+  })
+})
+
+describe('ApiClient auth', () => {
+  const headersOf = (fetchMock: ReturnType<typeof vi.fn>, index = 0) =>
+    (fetchMock.mock.calls[index]![1] as RequestInit).headers as Record<string, string> | undefined
+
+  it('adds a Bearer header when a token exists, together with content-type', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ task: { id: 't1' } }))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => 'tok-1' })
+
+    await api.moveTask('t1', { column: 'review', order: 0 })
+
+    expect(headersOf(fetchMock)).toEqual({ 'content-type': 'application/json', authorization: 'Bearer tok-1' })
+  })
+
+  it('sends no credentials option and no auth header without a token', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ projects: [] }))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => undefined })
+
+    await api.listProjects()
+
+    expect(fetchMock.mock.calls[0]![1]).not.toHaveProperty('credentials')
+    expect(headersOf(fetchMock)).toBeUndefined()
+  })
+
+  it('works with no arguments as before', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ projects: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await expect(createApiClient().listProjects()).resolves.toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('calls onUnauthorized on 401 and still throws ApiError', async () => {
+    const onUnauthorized = vi.fn()
+    const fetchMock = vi.fn().mockResolvedValue(json({ error: { code: 'unauthorized', message: 'no' } }, 401))
+    const api = createApiClient({ fetch: fetchMock, onUnauthorized })
+
+    await expect(api.listProjects()).rejects.toMatchObject({ name: 'ApiError', status: 401 })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call onUnauthorized on a 401 from exchange, and sends no Bearer', async () => {
+    const onUnauthorized = vi.fn()
+    const fetchMock = vi.fn().mockResolvedValue(json({ error: { code: 'unauthorized', message: 'used' } }, 401))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => 'old', onUnauthorized })
+
+    await expect(api.exchangeCode('c1')).rejects.toBeInstanceOf(ApiError)
+
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(fetchMock.mock.calls[0]![0]).toBe(API_PATHS.authExchange)
+    expect(headersOf(fetchMock)).toEqual({ 'content-type': 'application/json' })
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).body).toBe('{"code":"c1"}')
+  })
+
+  it('exchangeCode returns the token and issueWsTicket returns the ticket', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ token: 'tok' }))
+      .mockResolvedValueOnce(json({ ticket: 'tk' }))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => 'tok' })
+
+    expect(await api.exchangeCode('c')).toBe('tok')
+    expect(await api.issueWsTicket()).toBe('tk')
+    expect(fetchMock.mock.calls[1]![0]).toBe(API_PATHS.authWsTicket)
+    expect(headersOf(fetchMock, 1)).toEqual({ authorization: 'Bearer tok' })
+  })
+
+  it('getBlob returns the body with a Bearer header', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('img-bytes', { status: 200 }))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => 'tok' })
+
+    const blob = await api.getBlob('/api/media/m1')
+
+    expect(await blob.text()).toBe('img-bytes')
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/media/m1')
+    expect(headersOf(fetchMock)).toEqual({ authorization: 'Bearer tok' })
+  })
+
+  it('getBlob throws ApiError on failure and notifies on 401', async () => {
+    const onUnauthorized = vi.fn()
+    const fetchMock = vi.fn().mockResolvedValue(new Response('nope', { status: 401 }))
+    const api = createApiClient({ fetch: fetchMock, onUnauthorized })
+
+    await expect(api.getBlob('/api/media/m1')).rejects.toMatchObject({ name: 'ApiError', status: 401 })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
 })

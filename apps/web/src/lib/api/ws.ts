@@ -1,4 +1,4 @@
-import { WS_PATH, isServerMessage, type ClientMessage, type ServerMessage } from '@soma-kanban/shared'
+import { WS_PATH, WS_TICKET_PARAM, isServerMessage, type ClientMessage, type ServerMessage } from '@soma-kanban/shared'
 
 export type WsStatus = 'connecting' | 'open' | 'closed'
 
@@ -26,7 +26,22 @@ function defaultUrl(): string {
   return `${scheme}//${location.host}${WS_PATH}`
 }
 
-export function createWsClient(options: { url?: string; WebSocketImpl?: typeof WebSocket } = {}): WsClient {
+export interface WsClientOptions {
+  url?: string
+  WebSocketImpl?: typeof WebSocket
+  /** 接続（再接続を含む）のたびに呼び、1 回限りのチケットを返す。省略時はチケットなしで接続する */
+  issueTicket?: () => Promise<string>
+  /** チケット取得が 401 のとき（再接続は止める） */
+  onUnauthorized?: () => void
+}
+
+const isUnauthorized = (error: unknown): boolean => (error as { status?: unknown } | null)?.status === 401
+
+function withTicket(url: string, ticket: string): string {
+  return `${url}${url.includes('?') ? '&' : '?'}${WS_TICKET_PARAM}=${encodeURIComponent(ticket)}`
+}
+
+export function createWsClient(options: WsClientOptions = {}): WsClient {
   const messageListeners = new Set<(message: ServerMessage) => void>()
   const statusListeners = new Set<(status: WsStatus) => void>()
   const subscribed = new Set<string>()
@@ -38,6 +53,9 @@ export function createWsClient(options: { url?: string; WebSocketImpl?: typeof W
   let retryCount = 0
   // close() 後と、未接続のままの二重 connect() を区別する
   let isClosedByUser = true
+  // チケット取得中。二重 connect() で取得が重複しないことと、close() 後の結果を捨てることに使う
+  let isIssuingTicket = false
+  let connectionEpoch = 0
 
   function setStatus(next: WsStatus): void {
     status = next
@@ -96,8 +114,38 @@ export function createWsClient(options: { url?: string; WebSocketImpl?: typeof W
   }
 
   function open(): void {
+    const { issueTicket } = options
+    if (!issueTicket) {
+      openSocket(options.url ?? defaultUrl())
+      return
+    }
+    const epoch = connectionEpoch
+    isIssuingTicket = true
+    setStatus('connecting')
+    issueTicket().then(
+      (ticket) => {
+        if (epoch !== connectionEpoch) return
+        isIssuingTicket = false
+        openSocket(withTicket(options.url ?? defaultUrl(), ticket))
+      },
+      (error: unknown) => {
+        if (epoch !== connectionEpoch) return
+        isIssuingTicket = false
+        setStatus('closed')
+        // 認証が切れているので何度試しても無駄。再開は connect() をやり直す
+        if (isUnauthorized(error)) {
+          isClosedByUser = true
+          options.onUnauthorized?.()
+          return
+        }
+        scheduleReconnect()
+      },
+    )
+  }
+
+  function openSocket(url: string): void {
     const Impl = options.WebSocketImpl ?? globalThis.WebSocket
-    const ws = new Impl(options.url ?? defaultUrl())
+    const ws = new Impl(url)
     socket = ws
     setStatus('connecting')
 
@@ -140,11 +188,13 @@ export function createWsClient(options: { url?: string; WebSocketImpl?: typeof W
   return {
     connect() {
       isClosedByUser = false
-      if (socket || reconnectTimer !== null) return
+      if (socket || reconnectTimer !== null || isIssuingTicket) return
       open()
     },
     close() {
       isClosedByUser = true
+      connectionEpoch += 1
+      isIssuingTicket = false
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer)
         reconnectTimer = null

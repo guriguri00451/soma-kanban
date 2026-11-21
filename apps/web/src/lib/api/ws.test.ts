@@ -198,3 +198,108 @@ describe('WsClient', () => {
     expect(statuses).toEqual(['connecting', 'open', 'closed'])
   })
 })
+
+describe('WsClient with tickets', () => {
+  beforeEach(() => {
+    MockWebSocket.instances = []
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const make = (issueTicket: () => Promise<string>, onUnauthorized?: () => void) =>
+    createWsClient({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
+      issueTicket,
+      onUnauthorized,
+    })
+
+  it('fetches a fresh ticket for every connection, including reconnects', async () => {
+    let n = 0
+    const issueTicket = vi.fn(async () => `t${++n}`)
+    const client = make(issueTicket)
+
+    client.connect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(last().url).toBe('ws://test/ws?ticket=t1')
+
+    last().drop()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(last().url).toBe('ws://test/ws?ticket=t2')
+    expect(issueTicket).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not issue a second ticket on a duplicate connect() while one is pending', async () => {
+    const issueTicket = vi.fn(async () => 't')
+    const client = make(issueTicket)
+
+    client.connect()
+    client.connect()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(issueTicket).toHaveBeenCalledTimes(1)
+    expect(MockWebSocket.instances).toHaveLength(1)
+  })
+
+  it('stops reconnecting and calls onUnauthorized when the ticket request is 401', async () => {
+    const onUnauthorized = vi.fn()
+    const issueTicket = vi.fn().mockRejectedValue(Object.assign(new Error('unauthorized'), { status: 401 }))
+    const client = make(issueTicket, onUnauthorized)
+
+    client.connect()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(issueTicket).toHaveBeenCalledTimes(1)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(MockWebSocket.instances).toHaveLength(0)
+  })
+
+  it('retries with growing delays on other ticket errors', async () => {
+    const onUnauthorized = vi.fn()
+    const issueTicket = vi.fn().mockRejectedValue(new Error('network'))
+    const client = make(issueTicket, onUnauthorized)
+
+    client.connect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(issueTicket).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(499)
+    expect(issueTicket).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(issueTicket).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(issueTicket).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(issueTicket).toHaveBeenCalledTimes(3)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('discards a ticket that arrives after close()', async () => {
+    let resolve!: (ticket: string) => void
+    const client = make(() => new Promise<string>((r) => (resolve = r)))
+
+    client.connect()
+    client.close()
+    resolve('late')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(MockWebSocket.instances).toHaveLength(0)
+  })
+
+  it('can connect again after a 401 stop', async () => {
+    const issueTicket = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { status: 401 }))
+      .mockResolvedValueOnce('t2')
+    const client = make(issueTicket)
+
+    client.connect()
+    await vi.advanceTimersByTimeAsync(0)
+    client.connect()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(last().url).toBe('ws://test/ws?ticket=t2')
+  })
+})

@@ -1,5 +1,6 @@
-import type { ApiClient } from '../api/client'
-import type { WsClient } from '../api/ws'
+import { createAuthSession, MESSAGE_SESSION_EXPIRED, type AuthSession, type AuthSessionOptions } from '../api/auth.svelte'
+import { createApiClient, type ApiClient } from '../api/client'
+import { createWsClient, type WsClient } from '../api/ws'
 import { MediaStore } from './media.svelte'
 import { NotificationsStore } from './notifications.svelte'
 import { PlayStore } from './play.svelte'
@@ -42,4 +43,37 @@ export function createStores({ api, ws }: { api: ApiClient; ws: WsClient }): Sto
   })
 
   return { projects, tasks, sessions, media, play, notifications, dispose: unsubscribe }
+}
+
+export interface App {
+  auth: AuthSession
+  api: ApiClient
+  ws: WsClient
+  stores: Stores
+  /** auth.init() が ready になった場合だけ ws.connect() する。起動時に 1 回呼ぶ */
+  start(): Promise<void>
+}
+
+/** 認証つきで api / ws / stores を組み立てる。ws は start() が認証完了後に繋ぐ */
+export function createApp(options: AuthSessionOptions = {}): App {
+  const auth = createAuthSession(options)
+  const onUnauthorized = () => {
+    // 認証が切れたら再接続を続けても無駄なので WS も止める
+    ws.close()
+    auth.clear(MESSAGE_SESSION_EXPIRED)
+  }
+  const api = createApiClient({ fetch: options.fetch, getToken: auth.getToken, onUnauthorized })
+  const ws = createWsClient({ issueTicket: () => api.issueWsTicket(), onUnauthorized })
+  const stores = createStores({ api, ws })
+
+  return {
+    auth,
+    api,
+    ws,
+    stores,
+    async start() {
+      await auth.init()
+      if (auth.status === 'ready') ws.connect()
+    },
+  }
 }

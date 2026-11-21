@@ -2,6 +2,9 @@ import {
   API_ERROR_CODES,
   API_PATHS,
   type AgentPreset,
+  type AuthExchangeRequest,
+  type AuthExchangeResponse,
+  type WsTicketResponse,
   type Annotation,
   type ApiErrorCode,
   type CreateAnnotationRequest,
@@ -91,6 +94,20 @@ export interface ApiClient {
 
   listMedia(taskId: string): Promise<Media[]>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
+
+  /** 起動コードをセッショントークンに交換する。認証不要で、401 でも onUnauthorized は呼ばない */
+  exchangeCode(code: string): Promise<string>
+  /** WS 接続用の 1 回限りのチケットを発行する */
+  issueWsTicket(): Promise<string>
+  /** Bearer 付きで GET して Blob を返す。`<img>` / `<video>` は Bearer を付けられないため、メディアはこれ経由で表示する */
+  getBlob(path: string): Promise<Blob>
+}
+
+export interface ApiClientOptions {
+  fetch?: typeof fetch
+  getToken?: () => string | undefined
+  /** 401 を受けたときに呼ぶ（exchange 自体の 401 を除く） */
+  onUnauthorized?: () => void
 }
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -111,7 +128,13 @@ function withQuery(path: string, params: Record<string, string | number | undefi
 }
 
 /** 失敗レスポンスから ApiError を作る。サーバ以外（プロキシ等）が返した本文でも原因を残す */
-async function toApiError(response: Response, method: HttpMethod, path: string): Promise<ApiError> {
+async function toApiError(
+  response: Response,
+  method: HttpMethod,
+  path: string,
+  // exchange は成功本文にトークンを含むので、想定外の応答でも本文をメッセージに写さない
+  shouldIncludeBody = true,
+): Promise<ApiError> {
   const where = `${method} ${path}`
   let text = ''
   try {
@@ -128,7 +151,7 @@ async function toApiError(response: Response, method: HttpMethod, path: string):
   } catch {
     // JSON でない本文は下で扱う
   }
-  const snippet = text.slice(0, 200)
+  const snippet = shouldIncludeBody ? text.slice(0, 200) : ''
   return new ApiError(
     'internal_error',
     response.status,
@@ -136,24 +159,36 @@ async function toApiError(response: Response, method: HttpMethod, path: string):
   )
 }
 
-export function createApiClient(options: { fetch?: typeof fetch } = {}): ApiClient {
+export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   // 呼び出し時に globalThis.fetch を引く（import 時に束縛するとテストの差し替えが効かない）
   const fetchImpl: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
 
-  async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+  /** `isPublic` は認証不要の呼び出し（exchange）。Bearer を付けず、401 でも onUnauthorized を呼ばない */
+  async function send(method: HttpMethod, path: string, body?: unknown, isPublic = false): Promise<Response> {
+    const headers: Record<string, string> = {}
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    const token = isPublic ? undefined : options.getToken?.()
+    if (token) headers.authorization = `Bearer ${token}`
     let response: Response
     try {
       response = await fetchImpl(path, {
         method,
-        credentials: 'same-origin',
-        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
         body: body === undefined ? undefined : JSON.stringify(body),
       })
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
       throw new ApiError('internal_error', 0, `${method} ${path}: サーバに接続できませんでした（${reason}）`, { cause })
     }
-    if (!response.ok) throw await toApiError(response, method, path)
+    if (!response.ok) {
+      if (response.status === 401 && !isPublic) options.onUnauthorized?.()
+      throw await toApiError(response, method, path, !isPublic)
+    }
+    return response
+  }
+
+  async function request<T>(method: HttpMethod, path: string, body?: unknown, isPublic = false): Promise<T> {
+    const response = await send(method, path, body, isPublic)
     if (response.status === 204) return undefined as T
     try {
       return (await response.json()) as T
@@ -202,5 +237,17 @@ export function createApiClient(options: { fetch?: typeof fetch } = {}): ApiClie
     listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
     createAnnotation: async (req) =>
       (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
+
+    exchangeCode: async (code) =>
+      (await request<AuthExchangeResponse>('POST', API_PATHS.authExchange, { code } satisfies AuthExchangeRequest, true)).token,
+    issueWsTicket: async () => (await request<WsTicketResponse>('POST', API_PATHS.authWsTicket)).ticket,
+    getBlob: async (path) => {
+      const response = await send('GET', path)
+      try {
+        return await response.blob()
+      } catch (cause) {
+        throw new ApiError('internal_error', response.status, `GET ${path}: 本文を読めませんでした`, { cause })
+      }
+    },
   }
 }
