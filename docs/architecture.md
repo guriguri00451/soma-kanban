@@ -1,0 +1,88 @@
+# アーキテクチャ
+
+```
+Browser (Svelte 5 + Vite + TS)
+  ├─ Board (D&D)          ── REST  ──┐
+  └─ Terminal (xterm.js)  ── WebSocket ┤
+                                      ▼
+Local server (Node 22, TS)   127.0.0.1:<port>
+  ├─ HTTP / WS (Hono + ws)
+  ├─ SessionManager ── node-pty ── 各エージェントCLI (cwd = worktree)
+  ├─ PlayService    ── 子プロセス (dev server, 割り当てたPORT)
+  ├─ CaptureService ── Playwright (headless Chromium)
+  ├─ ReviewWatcher  ── <worktree>/.soma/review/ の監視
+  ├─ ProjectScanner / WorktreeService (git CLI)
+  └─ Store ── node:sqlite ── ~/.soma-kanban/kanban.db
+```
+
+## 技術選定
+
+| 領域 | 採用 | 理由 |
+|---|---|---|
+| フロント | Svelte 5 + Vite + TS | 描画が速く、バンドルが小さく、書く量も少ない |
+| D&D | svelte-dnd-action | Svelteで実績がある |
+| ターミナル | @xterm/xterm + addon-fit | 標準的な選択肢 |
+| サーバ | Hono (@hono/node-server) + ws | 軽量。静的配信とAPIを1プロセスで扱える |
+| PTY | node-pty | 対話型CLIを動かすにはPTYが必須 |
+| DB | `node:sqlite`（Node 22 標準） | ネイティブ依存を増やさずにオフラインで永続化できる |
+| 自動撮影 | Playwright（Chromium） | スクショと動画の録画が標準APIで撮れる。ブラウザ本体（約150MB）は初回セットアップ時に1回だけ取得し、それ以降はオフラインで動く |
+| 赤ペン | Canvas 2D の自前実装 | 必要なのはペン・矢印・矩形・テキストだけなので、ライブラリを入れるほどではない |
+| モノレポ | npm workspaces（`apps/web`, `apps/server`, `packages/shared`） | 型をフロントとサーバで共有するため。pnpm v10 はインストール時スクリプトを初期設定で止めるため、node-pty のビルドに追加設定が必要になる。npm ならそれが要らない |
+
+`node:sqlite` は Node 22 系だと experimental 扱い。問題が出たら better-sqlite3 に切り替える（Storeを境界にしておけば差し替えが簡単）。
+
+## 起動
+- `npm start` → web をビルドしてサーバを起動し、ブラウザを開く
+- 開発時は `npm run dev`（Vite dev server がAPI/WSをサーバへproxy）
+
+## データモデル
+
+```
+Project   { id, name, path, source: 'scan'|'manual', rootId? }
+ScanRoot  { id, path }
+AgentPreset { id, name, command, args[], env{} }
+Task      { id, projectId, title, description, column, order, branch?, worktreePath? }
+Session   { id, taskId, presetId, status, exitCode?, pid?, startedAt, endedAt? }
+SessionLog{ sessionId, seq, chunk }   -- PTY出力を追記していく
+PlayConfig{ projectId, command?, readyPattern? }  -- 未設定なら自動で判定する
+Media     { id, taskId, sessionId?, kind: 'image'|'video', source: 'capture'|'agent', path, createdAt }
+Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt? }
+```
+
+画像・動画のファイル本体は `~/.soma-kanban/media/<taskId>/` に置き、DBにはパスだけ持つ（DBが肥大化するのを防ぐため）。
+
+## セッション管理
+- PTYはサーバプロセスが保持する。ブラウザのWSは「購読」するだけなので、切断してもセッションは死なない
+- 出力はメモリ上のリングバッファ（直近N KB）に入れて再接続時のリプレイに使い、DBにも追記する
+- サーバ再起動時、実行中だったセッションは `orphaned` 扱いにする。PTYは復元できないため、ログだけ残す
+- 入力: WSからPTYへそのまま渡す / `resize` もWSで送る
+
+## 状態判定
+- 汎用: 最後の出力から `idleMs` 経過したら `waiting`。プロセスが終了したら `exited`
+- Claude Code: プリセットが Claude Code のときだけ、起動コマンドに `--settings '<JSON文字列>'` を付けて hooks（`Stop` / `Notification`）を注入する。hooks からは `POST /api/hooks/:event` で通知を受け、ヒューリスティックの判定より優先する
+  - `--settings` は既存の設定に上乗せされるだけなので、`~/.claude/settings.json` もリポジトリも書き換えない。普段の Claude Code にも影響しない
+  - 制約: ユーザーが `claude` を自作のスクリプトで包んでいて引数を中に渡さない場合は効かない。その場合はヒューリスティックの判定に落ちるだけで、壊れはしない
+  - hook から呼ぶスクリプトはサーバが落ちていてもエラーにせず、タイムアウトも短くする。エージェントの動作を止めないため
+
+## ▶ Play
+- ポートは `PORT` 環境変数と `--port` 引数の両方で渡す。Vite は `PORT` を読まないため
+- 起動完了の判定: 標準出力に `http://localhost:<port>` が出る、または `readyPattern` にマッチしたら iframe を表示する
+- 同じタスクでは同時に1つだけ起動する。▶ を再度押したら再起動する
+
+## レビューと赤ペン
+- **自動撮影**: セッションが exited(0) になり、かつ Play 可能なタスクなら、Play を起動して Playwright で開く。スクショ1枚と動画5秒（長さは設定で変更可）を撮り、Media として登録する
+- **エージェントによる添付**: セッション起動時に環境変数 `SOMA_REVIEW_DIR=<worktree>/.soma/review` を渡す。そこに置かれた画像・動画を `fs.watch` で取り込む。`.soma/` は worktree の `.git/info/exclude` に追加して、コミットされないようにする
+- **差し戻し**: 書き込みを合成したPNGを `<worktree>/.soma/feedback/<id>.png` に書き出し、セッションのPTYに次のようなテキストを送る
+  ```
+  レビュー指摘: <comment>
+  画像: .soma/feedback/<id>.png を確認して修正して
+  ```
+  Claude Code はファイルパスで渡された画像を読める。それ以外のCLIでも、パスを渡すことは同じ方法でできる
+  - 動画の場合は、書き込んだフレームを静止画にして送る（`frameMs` も一緒に記録する）
+
+## Worktree
+- 作成先: `<project>/../.soma-worktrees/<project>/<branch>`（リポジトリ内に作るとツールが誤検知しやすいため外に置く）
+- タスクがDoneになったら削除を提案する。勝手には消さない
+
+## セキュリティ
+- `127.0.0.1` のみでbindする。WS/APIは起動時に生成するトークンで保護する。他のローカルWebページからPTYを操作されるのを防ぐため（CSRF/DNS rebinding 対策、`Origin`・`Host` も検証する）
