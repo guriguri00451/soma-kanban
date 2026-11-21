@@ -58,7 +58,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/sessions/**`
 - 完成の条件: `npm test -w apps/server -- sessions` が通る（`node -e` などの短いコマンドで、起動・入力・出力・終了コード・リプレイ・orphaned を検証する。Claude 本体は起動しない）
 - 依存: T-002, T-003
-- 状態: pending
+- 状態: completed
 
 ### T-007 状態判定と通知
 - 種類: logic
@@ -107,7 +107,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 完成の条件: コンポーネントテスト（作成・列移動・絞り込み）が通る
 - 見た目の条件: `/` を 1280px と 1920px で確認
 - 依存: T-011
-- 状態: pending
+- 状態: needs-human-review
 
 ### T-013 web: ターミナル
 - 種類: ui
