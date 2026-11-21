@@ -2,23 +2,37 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentPreset, Session } from '@soma-kanban/shared'
 import { openStore, type Store } from '../store/index.js'
 import {
   SessionManager, SessionNotRunningError, SessionStartError, buildClaudeHooksSettings, seedDefaultPresets,
-  type PtyFactory, type PtyProcess, type SessionEvent,
+  type HookTokenIssuer, type PtyFactory, type PtyProcess, type SessionEvent,
 } from './index.js'
+import { resolveExecutable } from './pty.js'
 import { RingBuffer } from './ring-buffer.js'
 
 const WAIT = { timeout: 10_000, interval: 20 }
 const SERVER_URL = 'http://127.0.0.1:4317'
-const TOKEN = 'test-token'
+
+class FakeHookTokens implements HookTokenIssuer {
+  readonly issued = new Map<string, string>()
+  readonly revoked: string[] = []
+  issue(sessionId: string): string {
+    const token = `hook-${sessionId}`
+    this.issued.set(sessionId, token)
+    return token
+  }
+  revoke(sessionId: string): void {
+    this.revoked.push(sessionId)
+  }
+}
 
 let root: string
 let store: Store
 let manager: SessionManager
+let hookTokens: FakeHookTokens
 let projectPath: string
 let taskId: string
 
@@ -29,7 +43,8 @@ beforeEach(() => {
   fs.mkdirSync(projectPath)
   const project = store.projects.create({ name: 'p', path: projectPath, source: 'manual' })
   taskId = store.tasks.create({ projectId: project.id, title: 't' }).id
-  manager = new SessionManager({ store, serverUrl: SERVER_URL, token: TOKEN })
+  hookTokens = new FakeHookTokens()
+  manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens })
 })
 
 afterEach(async () => {
@@ -215,7 +230,7 @@ describe('replay and logs', { timeout: 20_000 }, () => {
   })
 
   it('drops the oldest output once the ring buffer limit is exceeded', async () => {
-    manager = new SessionManager({ store, serverUrl: SERVER_URL, token: TOKEN, ringBufferBytes: 1024 })
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ringBufferBytes: 1024 })
     const session = startNode(`console.log('HEAD' + 'x'.repeat(5000) + 'TAIL'); ${KEEP_ALIVE}`)
     await waitForText(collect(session.id), 'TAIL')
 
@@ -304,7 +319,7 @@ describe('environment and arguments', { timeout: 20_000 }, () => {
 
     const json = /ENV:(.*):END/.exec(output.text())?.[1]
     expect(JSON.parse(json!)).toEqual({
-      id: session.id, url: SERVER_URL, token: TOKEN,
+      id: session.id, url: SERVER_URL, token: hookTokens.issued.get(session.id),
       review: path.join(projectPath, '.soma', 'review'), term: 'xterm-256color', custom: 'kept',
     })
     expect(fs.statSync(path.join(projectPath, '.soma', 'review')).isDirectory()).toBe(true)
@@ -325,7 +340,7 @@ describe('environment and arguments', { timeout: 20_000 }, () => {
     fs.mkdirSync(worktree)
     const task = store.tasks.create({ projectId: store.projects.list()[0]!.id, title: 'wt', worktreePath: worktree })
     const prepared: string[] = []
-    manager = new SessionManager({ store, serverUrl: SERVER_URL, token: TOKEN, prepareWorkdir: (cwd) => prepared.push(cwd) })
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, prepareWorkdir: (cwd) => prepared.push(cwd) })
 
     const session = manager.start({ taskId: task.id, presetId: nodePreset(`console.log('CWD:' + process.cwd() + ':END')`).id })
     const output = collect(session.id)
@@ -373,7 +388,7 @@ describe('failures and validation', { timeout: 20_000 }, () => {
     const preset: AgentPreset = { id: 'p', name: 'x', command: `${process.execPath}\0evil`, args: [], env: {} }
     const stubbed = new SessionManager({
       store: { ...store, presets: { ...store.presets, get: () => preset } },
-      serverUrl: SERVER_URL, token: TOKEN,
+      serverUrl: SERVER_URL, hookTokens,
     })
     expect(() => stubbed.start({ taskId, presetId: 'p' })).toThrow(/NUL/)
   })
@@ -425,7 +440,7 @@ describe('Claude Code hooks', { timeout: 20_000 }, () => {
 
   it('prepends --settings only for the claude preset', async () => {
     const { calls, factory } = fakeFactory()
-    manager = new SessionManager({ store, serverUrl: SERVER_URL, token: TOKEN, ptyFactory: factory })
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ptyFactory: factory })
     const claude = makePreset({ command: '/opt/bin/claude', args: ['--model', 'x'] })
     const codex = makePreset({ command: 'codex', args: ['--flag'] })
     const claudeLike = makePreset({ command: 'claude-wrapper', args: ['--flag'] })
@@ -451,6 +466,10 @@ describe('Claude Code hooks', { timeout: 20_000 }, () => {
       expect(hook.command).toContain(`"$SOMA_KANBAN_URL${route}"`)
       expect(hook.command).toContain('-m 1')
       expect(hook.command.endsWith('|| true')).toBe(true)
+      expect(hook.command).toContain('-o /dev/null')
+      // トークンは設定として標準入力から渡す。`-H` の引数に出すと ps で見えてしまう
+      expect(hook.command).toContain('-K -')
+      expect(hook.command).not.toMatch(/-H\s+"Authorization/)
     }
   })
 
@@ -464,35 +483,55 @@ describe('Claude Code hooks', { timeout: 20_000 }, () => {
     expect(runHook(hookCommand('Stop'), { SOMA_KANBAN_SESSION_ID: 's', SOMA_KANBAN_URL: 'http://127.0.0.1:1', SOMA_KANBAN_TOKEN: 't' }).status).toBe(0)
   })
 
-  it('posts the session id with the bearer token to the hook endpoint', async () => {
+  /** hook を実際に sh で実行する。spawnSync だと同一プロセスのサーバが応答できずデッドロックするので非同期 */
+  const runHookAsync = (command: string, env: Record<string, string>) =>
+    new Promise<{ status: number | null; stdout: string }>((resolve) => {
+      const child = spawn('sh', ['-c', command], { env: { PATH: process.env.PATH ?? '', ...env } })
+      let stdout = ''
+      child.stdout.on('data', (chunk) => { stdout += chunk })
+      child.on('exit', (status) => resolve({ status, stdout }))
+    })
+
+  it('posts the session id with the bearer token to the hook endpoint and prints nothing', async () => {
     const requests: Array<{ url?: string; method?: string; auth?: string; body: string }> = []
     const server = http.createServer((req, res) => {
       let body = ''
       req.on('data', (chunk) => { body += chunk })
       req.on('end', () => {
         requests.push({ url: req.url, method: req.method, auth: req.headers.authorization, body })
-        res.end('{}')
+        // Claude Code が Stop hook の標準出力の JSON を解釈するので、応答が漏れていないことを確認する
+        res.end('{"decision":"block","reason":"injected"}')
       })
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address() as { port: number }
     try {
-      const result = await new Promise<{ status: number | null }>((resolve) => {
-        // spawnSync だと同一プロセスのサーバが応答できずデッドロックするので、非同期で起動する
-        import('node:child_process').then(({ spawn }) => {
-          const child = spawn('sh', ['-c', hookCommand('Notification')], {
-            env: { PATH: process.env.PATH ?? '', SOMA_KANBAN_SESSION_ID: 'sess-1', SOMA_KANBAN_URL: `http://127.0.0.1:${port}`, SOMA_KANBAN_TOKEN: 'tok-1' },
-          })
-          child.on('exit', (status) => resolve({ status }))
-        })
+      const result = await runHookAsync(hookCommand('Notification'), {
+        SOMA_KANBAN_SESSION_ID: 'sess-1', SOMA_KANBAN_URL: `http://127.0.0.1:${port}`, SOMA_KANBAN_TOKEN: 'tok-1',
       })
       expect(result.status).toBe(0)
+      expect(result.stdout).toBe('')
       expect(requests).toEqual([
         { url: '/api/hooks/notification', method: 'POST', auth: 'Bearer tok-1', body: '{"sessionId":"sess-1"}' },
       ])
     } finally {
       server.close()
     }
+  })
+
+  it('never interprets environment values as shell code or curl config', async () => {
+    const pwnedByUrl = path.join(root, 'pwned-url')
+    const pwnedByToken = path.join(root, 'pwned-token')
+    const pwnedBySession = path.join(root, 'pwned-session')
+    const results = await Promise.all(['Stop', 'Notification'].map((event) => runHookAsync(hookCommand(event as 'Stop'), {
+      SOMA_KANBAN_SESSION_ID: `s";touch ${pwnedBySession};"`,
+      SOMA_KANBAN_URL: `http://127.0.0.1:1;touch ${pwnedByUrl}`,
+      // 設定行を増やして別の URL へ送らせる試み
+      SOMA_KANBAN_TOKEN: `x$(touch ${pwnedByToken})"\nurl = "http://127.0.0.1:1/evil`,
+    })))
+
+    expect(results.map((r) => r.status)).toEqual([0, 0])
+    for (const file of [pwnedByUrl, pwnedByToken, pwnedBySession]) expect(fs.existsSync(file)).toBe(false)
   })
 })
 
@@ -510,5 +549,161 @@ describe('seedDefaultPresets', () => {
     makePreset()
     expect(seedDefaultPresets(store)).toBe(0)
     expect(store.presets.list()).toHaveLength(1)
+  })
+})
+
+describe('process group cleanup', { timeout: 30_000 }, () => {
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+      throw error
+    }
+  }
+  const readPid = (file: string) => vi.waitFor(() => {
+    const pid = Number(fs.readFileSync(file, 'utf8').trim())
+    expect(pid).toBeGreaterThan(0)
+    return pid
+  }, WAIT)
+
+  /** SIGHUP を無視する孫を作り、親は SIGHUP ですぐ死ぬ（onExit が先に来るケース） */
+  const startWithHupIgnoringGrandchild = (pidFile: string, ignoreWith: 'nohup' | 'trap') => {
+    const inner = ignoreWith === 'trap'
+      ? `trap "" HUP; echo $$ > "$0"; exec sleep 60`
+      : `echo $$ > "$0"; exec sleep 60`
+    const launcher = ignoreWith === 'nohup' ? `nohup sh -c '${inner}' "$0"` : `sh -c '${inner}' "$0"`
+    const script = `${launcher} >/dev/null 2>&1 & echo READY; exec sleep 60`
+    const preset = makePreset({ command: '/bin/sh', args: ['-c', script, pidFile] })
+    return manager.start({ taskId, presetId: preset.id })
+  }
+
+  it.each(['nohup', 'trap'] as const)('stop kills a SIGHUP-ignoring descendant (%s)', async (ignoreWith) => {
+    const pidFile = path.join(root, 'grandchild.pid')
+    const session = startWithHupIgnoringGrandchild(pidFile, ignoreWith)
+    const grandchild = await readPid(pidFile)
+    expect(isAlive(grandchild)).toBe(true)
+
+    await manager.stop(session.id)
+
+    await vi.waitFor(() => { expect(isAlive(grandchild)).toBe(false) }, WAIT)
+  })
+
+  it('shutdown kills a SIGHUP-ignoring descendant', async () => {
+    const pidFile = path.join(root, 'grandchild.pid')
+    startWithHupIgnoringGrandchild(pidFile, 'nohup')
+    const grandchild = await readPid(pidFile)
+
+    await manager.shutdown()
+
+    await vi.waitFor(() => { expect(isAlive(grandchild)).toBe(false) }, WAIT)
+  })
+})
+
+describe('hook tokens', { timeout: 20_000 }, () => {
+  it('revokes the token when the process exits on its own', async () => {
+    const session = startNode('0')
+    await waitForExit(session.id)
+    expect(hookTokens.revoked).toEqual([session.id])
+  })
+
+  it('revokes the token when the session is stopped and on shutdown', async () => {
+    const stopped = startNode(`console.log('READY'); ${KEEP_ALIVE}`)
+    const shutDown = startNode(`console.log('READY'); ${KEEP_ALIVE}`)
+    await waitForText(collect(stopped.id), 'READY')
+    await waitForText(collect(shutDown.id), 'READY')
+
+    await manager.stop(stopped.id)
+    expect(hookTokens.revoked).toEqual([stopped.id])
+    await manager.shutdown()
+    expect(hookTokens.revoked).toEqual([stopped.id, shutDown.id])
+  })
+
+  it('revokes the token when the start fails', () => {
+    const session = manager.start({ taskId, presetId: makePreset({ command: 'soma-no-such-command-xyz' }).id })
+    expect(session.status).toBe('exited')
+    expect(hookTokens.revoked).toEqual([session.id])
+  })
+
+  it('revokes tokens of sessions orphaned on startup', () => {
+    const running = store.sessions.create({ taskId, presetId: makePreset().id })
+    store.sessions.updateStatus(running.id, 'running', { pid: 1 })
+    const exited = store.sessions.create({ taskId, presetId: makePreset().id })
+    store.sessions.updateStatus(exited.id, 'exited', { exitCode: 0 })
+
+    manager.recoverOnStartup()
+
+    expect(hookTokens.revoked).toEqual([running.id])
+  })
+
+  it('never hands the child anything but the issued token', async () => {
+    const session = startNode(`console.log('TOKEN:' + process.env.SOMA_KANBAN_TOKEN + ':END')`, [], { SOMA_KANBAN_TOKEN: 'master' })
+    const output = collect(session.id)
+    await waitForExit(session.id)
+    expect(/TOKEN:(.*):END/.exec(output.text())![1]).toBe(`hook-${session.id}`)
+  })
+})
+
+describe('log size limit', { timeout: 20_000 }, () => {
+  it('stops saving past the limit and records a single notice', async () => {
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, logLimitBytes: 100 * 1024 })
+    const session = startNode(`for (let i = 0; i < 3000; i++) console.log('x'.repeat(100)); console.log('LAST-LINE')`)
+    await waitForExit(session.id)
+
+    const joined = store.logs.list(session.id).map((log) => log.chunk).join('')
+    const notice = '[ログが上限(16MB)に達したため、以降は保存されません]'
+    expect(Buffer.byteLength(joined)).toBeLessThan(100 * 1024 + 1024)
+    expect(joined.split(notice)).toHaveLength(2)
+    expect(joined.endsWith(`${notice}\r\n`)).toBe(true)
+    expect(joined).not.toContain('LAST-LINE')
+  })
+
+  it('keeps logging normally below the limit', async () => {
+    const session = startNode(`console.log('SMALL-OUTPUT')`)
+    await waitForExit(session.id)
+    const joined = store.logs.list(session.id).map((log) => log.chunk).join('')
+    expect(joined).toContain('SMALL-OUTPUT')
+    expect(joined).not.toContain('上限')
+  })
+})
+
+describe('command resolution', () => {
+  let bin: string
+
+  beforeEach(() => {
+    bin = path.join(root, 'bin')
+    fs.mkdirSync(bin)
+  })
+  const makeExecutable = (dir: string, name: string) => {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, '#!/bin/sh\n')
+    fs.chmodSync(file, 0o755)
+    return file
+  }
+
+  it('ignores relative PATH entries so a same-named file in the cwd is not chosen', () => {
+    makeExecutable(projectPath, 'localcmd')
+    for (const pathValue of ['.', '', `.${path.delimiter}`, `bin${path.delimiter}.`]) {
+      expect(() => resolveExecutable('localcmd', { PATH: pathValue }, projectPath)).toThrow(/not found/)
+    }
+  })
+
+  it('uses absolute PATH entries even when relative ones come first', () => {
+    const expected = makeExecutable(bin, 'abscmd')
+    makeExecutable(projectPath, 'abscmd')
+    expect(resolveExecutable('abscmd', { PATH: `.${path.delimiter}${bin}` }, projectPath)).toBe(expected)
+  })
+
+  it('resolves a command containing a slash against the cwd without consulting PATH', () => {
+    const expected = makeExecutable(projectPath, 'rel')
+    expect(resolveExecutable('./rel', { PATH: '' }, projectPath)).toBe(expected)
+    expect(resolveExecutable(expected, { PATH: '' }, '/')).toBe(expected)
+  })
+
+  it('exits with 127 when only the cwd has the command and PATH is relative', () => {
+    makeExecutable(projectPath, 'localcmd')
+    const preset = makePreset({ command: 'localcmd', env: { PATH: '.' } })
+    expect(manager.start({ taskId, presetId: preset.id }).exitCode).toBe(127)
   })
 })

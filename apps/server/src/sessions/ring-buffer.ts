@@ -45,10 +45,3 @@ function dropLeadingBytes(text: string, count: number): { text: string; bytes: n
   const rest = buffer.subarray(start)
   return { text: rest.toString(), bytes: rest.length }
 }
-
-/** DB から読んだ全ログを、リングバッファと同じ上限で切り詰める */
-export function tailByBytes(text: string, limitBytes: number): string {
-  const ring = new RingBuffer(limitBytes)
-  ring.append(text)
-  return ring.toString()
-}

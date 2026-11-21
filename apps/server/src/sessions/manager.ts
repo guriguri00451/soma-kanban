@@ -4,7 +4,8 @@ import { PTY_SIZE_MAX, PTY_SIZE_MIN, type AgentPreset, type Session } from '@som
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
 import { nodePtyFactory, type PtyFactory, type PtyProcess } from './pty.js'
-import { RingBuffer, tailByBytes } from './ring-buffer.js'
+import { RingBuffer } from './ring-buffer.js'
+import type { HookTokenIssuer } from './types.js'
 
 const DEFAULT_RING_BUFFER_BYTES = 256 * 1024
 const INITIAL_COLS = 120
@@ -12,6 +13,8 @@ const INITIAL_ROWS = 30
 const MAX_WRITE_BYTES = 1024 * 1024
 const LOG_FLUSH_INTERVAL_MS = 200
 const LOG_FLUSH_BYTES = 64 * 1024
+const DEFAULT_LOG_LIMIT_BYTES = 16 * 1024 * 1024
+const LOG_LIMIT_NOTICE = '\r\n[ログが上限(16MB)に達したため、以降は保存されません]\r\n'
 const KILL_GRACE_MS = 3000
 const COMMAND_NOT_FOUND_EXIT_CODE = 127
 const SIGNAL_EXIT_CODE_BASE = 128
@@ -21,13 +24,15 @@ export interface SessionManagerOptions {
   store: Store
   /** hooks の通知先（例: http://127.0.0.1:4317） */
   serverUrl: string
-  /** hooks が Bearer で使う */
-  token: string
+  /** セッションごとの hook 専用トークン。マスタートークンはここに渡さない */
+  hookTokens: HookTokenIssuer
   /** テストで差し替える。省略時は node-pty */
   ptyFactory?: PtyFactory
   /** 起動前に cwd へ呼ぶ。T-010 が `.soma/` の git 除外登録をここに結線する */
   prepareWorkdir?: (cwd: string) => void
   ringBufferBytes?: number
+  /** DB に保存するログのセッションごとの上限。既定 16MB */
+  logLimitBytes?: number
 }
 
 export type SessionEvent = { type: 'data'; data: string } | { type: 'status'; session: Session }
@@ -46,6 +51,8 @@ interface LiveSession {
   listeners: Set<(event: SessionEvent) => void>
   pendingLog: string
   pendingLogBytes: number
+  storedLogBytes: number
+  isLogLimitReached: boolean
   flushTimer?: NodeJS.Timeout
   /** exited になった後に解決する。stop / shutdown が待つ */
   exited: Promise<void>
@@ -56,10 +63,11 @@ interface LiveSession {
 export class SessionManager {
   private readonly store: Store
   private readonly serverUrl: string
-  private readonly token: string
+  private readonly hookTokens: HookTokenIssuer
   private readonly ptyFactory: PtyFactory
   private readonly prepareWorkdir?: (cwd: string) => void
   private readonly ringBufferBytes: number
+  private readonly logLimitBytes: number
   private readonly live = new Map<string, LiveSession>()
   private readonly statusListeners = new Set<(session: Session) => void>()
   private readonly outputListeners = new Set<(sessionId: string, data: string) => void>()
@@ -68,13 +76,20 @@ export class SessionManager {
   constructor(options: SessionManagerOptions) {
     this.store = options.store
     this.serverUrl = options.serverUrl
-    this.token = options.token
+    this.hookTokens = options.hookTokens
     this.ptyFactory = options.ptyFactory ?? nodePtyFactory
     this.prepareWorkdir = options.prepareWorkdir
     this.ringBufferBytes = options.ringBufferBytes ?? DEFAULT_RING_BUFFER_BYTES
+    this.logLimitBytes = options.logLimitBytes ?? DEFAULT_LOG_LIMIT_BYTES
   }
 
   recoverOnStartup(): number {
+    // orphaned になると二度と終了イベントが来ないので、前回のサーバが発行したトークンはここで失効させる
+    for (const session of this.store.sessions.list()) {
+      if (session.status === 'starting' || session.status === 'running' || session.status === 'waiting') {
+        this.revokeHookToken(session.id)
+      }
+    }
     return this.store.sessions.markRunningAsOrphaned()
   }
 
@@ -99,11 +114,11 @@ export class SessionManager {
     }
 
     const created = this.store.sessions.create(input)
-    const env = this.buildEnv(preset, created.id, reviewDir)
     const args = isClaudeCommand(preset.command) ? ['--settings', buildClaudeHooksSettings(), ...preset.args] : [...preset.args]
 
     let pty: PtyProcess
     try {
+      const env = this.buildEnv(preset, created.id, reviewDir)
       pty = this.ptyFactory(preset.command, args, { cwd, env, cols: INITIAL_COLS, rows: INITIAL_ROWS })
     } catch (error) {
       return this.recordStartFailure(created, preset.command, error)
@@ -114,7 +129,7 @@ export class SessionManager {
     const running = this.store.sessions.updateStatus(created.id, 'running', { pid: pty.pid })!
     const entry: LiveSession = {
       session: running, pty, ring: new RingBuffer(this.ringBufferBytes), listeners: new Set(),
-      pendingLog: '', pendingLogBytes: 0, exited, markExited, isFinished: false,
+      pendingLog: '', pendingLogBytes: 0, storedLogBytes: 0, isLogLimitReached: false, exited, markExited, isFinished: false,
     }
     this.live.set(running.id, entry)
     pty.onData((data) => this.handleData(entry, data))
@@ -160,8 +175,7 @@ export class SessionManager {
     if (!entry) {
       if (!this.store.sessions.get(sessionId)) throw new SessionNotRunningError(`session not found: ${sessionId}`)
       // 終了済み: ログは終了時に必ず書き出し済みなので DB から再構築する
-      const stored = this.store.logs.list(sessionId).map((log) => log.chunk).join('')
-      return { replay: tailByBytes(stored, this.ringBufferBytes), unsubscribe: () => {} }
+      return { replay: this.store.logs.tail(sessionId, this.ringBufferBytes), unsubscribe: () => {} }
     }
     entry.listeners.add(listener)
     return { replay: entry.ring.toString(), unsubscribe: () => void entry.listeners.delete(listener) }
@@ -185,9 +199,16 @@ export class SessionManager {
     return () => void this.outputListeners.delete(listener)
   }
 
+  /**
+   * 全 PTY を止める（SIGHUP → 3 秒待つ → SIGKILL）。
+   * 呼び出し側（T-010）は、この Promise の完了を待ってからプロセスを終了すること。
+   * `main.ts` の強制終了の待ち時間（3 秒）より長くかかり得る。
+   */
   async shutdown(): Promise<void> {
     this.isShutDown = true
-    await Promise.all([...this.live.values()].map((entry) => this.terminate(entry)))
+    const results = await Promise.allSettled([...this.live.values()].map((entry) => this.terminate(entry)))
+    const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failure) throw failure.reason
   }
 
   private buildEnv(preset: AgentPreset, sessionId: string, reviewDir: string): Record<string, string> {
@@ -199,9 +220,10 @@ export class SessionManager {
       ...preset.env,
       // プリセットに上書きされると hooks が別のセッション・サーバへ通知してしまうため、必ず最後に設定する。
       // トークンを子プロセスの環境に入れるのは、hook（curl）が Bearer 認証に使うため。
+      // 渡すのは hook 専用・セッション専用のトークンで、孫プロセスに継承されても被害がそのセッションの通知に限られる。
       SOMA_KANBAN_SESSION_ID: sessionId,
       SOMA_KANBAN_URL: this.serverUrl,
-      SOMA_KANBAN_TOKEN: this.token,
+      SOMA_KANBAN_TOKEN: this.hookTokens.issue(sessionId),
       SOMA_REVIEW_DIR: reviewDir,
       TERM: 'xterm-256color',
     }
@@ -211,6 +233,7 @@ export class SessionManager {
   private recordStartFailure(created: Session, command: string, error: unknown): Session {
     const message = `failed to start "${command}": ${errorMessage(error)}\r\n`
     safeCall(() => this.store.logs.append(created.id, message))
+    this.revokeHookToken(created.id)
     const exited = this.store.sessions.updateStatus(created.id, 'exited', { exitCode: COMMAND_NOT_FOUND_EXIT_CODE })!
     this.notifyStatusListeners(exited)
     return this.store.sessions.get(created.id)!
@@ -230,6 +253,7 @@ export class SessionManager {
     this.flushLog(entry)
     const exited = this.store.sessions.updateStatus(entry.session.id, 'exited', { exitCode })!
     this.live.delete(entry.session.id)
+    this.revokeHookToken(entry.session.id)
     this.emitStatus(entry, exited)
     entry.listeners.clear()
     entry.markExited()
@@ -251,18 +275,31 @@ export class SessionManager {
     entry.flushTimer = undefined
     if (entry.pendingLog.length === 0) return
     const chunk = entry.pendingLog
+    const chunkBytes = entry.pendingLogBytes
     entry.pendingLog = ''
     entry.pendingLogBytes = 0
+    if (entry.isLogLimitReached) return
+    // 出力し続けるプロセスで DB が際限なく膨らむのを防ぐ。上限を超える塊は丸ごと捨てて、打ち切りを 1 回だけ記録する
+    const isOverLimit = entry.storedLogBytes + chunkBytes > this.logLimitBytes
+    const toStore = isOverLimit ? LOG_LIMIT_NOTICE : chunk
+    entry.isLogLimitReached = isOverLimit
+    entry.storedLogBytes += isOverLimit ? 0 : chunkBytes
     // DB の失敗でサーバ全体を落とさない（ログは表示用の副次的な記録）
-    safeCall(() => this.store.logs.append(entry.session.id, chunk))
+    safeCall(() => this.store.logs.append(entry.session.id, toStore))
   }
 
-  /** SIGHUP → 猶予 → SIGKILL。複数回呼ばれても同じ終了待ちを共有する */
+  /**
+   * SIGHUP → 猶予 → SIGKILL。シグナルはプロセスグループ全体に届く（pty.ts）。
+   * 親が SIGHUP で先に死んでも、SIGHUP を無視する孫が残るので、完了の前に必ずグループへ SIGKILL を送る。
+   */
   private async terminate(entry: LiveSession): Promise<void> {
     if (entry.isFinished) return
-    safeCall(() => entry.pty.kill('SIGHUP'))
-    if (await this.waitForExit(entry, KILL_GRACE_MS)) return
-    safeCall(() => entry.pty.kill('SIGKILL'))
+    entry.pty.kill('SIGHUP')
+    if (await this.waitForExit(entry, KILL_GRACE_MS)) {
+      entry.pty.kill('SIGKILL')
+      return
+    }
+    entry.pty.kill('SIGKILL')
     if (await this.waitForExit(entry, KILL_GRACE_MS)) return
     // SIGKILL でも終了通知が来ない場合でも、呼び出し側を待たせ続けない
     this.handleExit(entry, SIGNAL_EXIT_CODE_BASE + SIGKILL_NUMBER)
@@ -290,6 +327,10 @@ export class SessionManager {
       throw new SessionNotRunningError(`session is not running: ${sessionId}`)
     }
     return entry
+  }
+
+  private revokeHookToken(sessionId: string): void {
+    safeCall(() => this.hookTokens.revoke(sessionId))
   }
 
   private emitStatus(entry: LiveSession, session: Session): void {

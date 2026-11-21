@@ -181,6 +181,39 @@ describe('logs', () => {
     expect(store.logs.list(s1.id, { afterSeq: 1 }).map((l) => l.seq)).toEqual([2, 3])
     expect(store.logs.list(s1.id, { afterSeq: 3 })).toEqual([])
   })
+
+  describe('tail', () => {
+    const seedSession = () => store.sessions.create({ taskId: seedTask(seedProject().id, 't').id, presetId: 'p' })
+
+    it('returns only the last maxBytes across chunks, and everything when it fits', () => {
+      const session = seedSession()
+      for (const chunk of ['abc', 'def', 'ghi']) store.logs.append(session.id, chunk)
+      expect(store.logs.tail(session.id, 5)).toBe('efghi')
+      expect(store.logs.tail(session.id, 100)).toBe('abcdefghi')
+    })
+
+    it('reads across more rows than one page', () => {
+      const session = seedSession()
+      for (let i = 0; i < 200; i++) store.logs.append(session.id, String(i % 10))
+      expect(store.logs.tail(session.id, 150)).toHaveLength(150)
+      expect(store.logs.tail(session.id, 1000)).toHaveLength(200)
+    })
+
+    it('never starts in the middle of a multibyte character', () => {
+      const session = seedSession()
+      store.logs.append(session.id, 'あいう')
+      const tail = store.logs.tail(session.id, 4)
+      expect(tail).toBe('う')
+      expect(tail).not.toContain('\uFFFD')
+    })
+
+    it('returns an empty string for zero bytes, no logs, or another session', () => {
+      const session = seedSession()
+      store.logs.append(session.id, 'abc')
+      expect(store.logs.tail(session.id, 0)).toBe('')
+      expect(store.logs.tail('nope', 10)).toBe('')
+    })
+  })
 })
 
 describe('playConfigs', () => {

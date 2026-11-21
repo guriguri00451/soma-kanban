@@ -30,11 +30,12 @@ export type PtyFactory = (command: string, args: string[], options: PtySpawnOpti
 /**
  * node-pty は存在しないコマンドでも例外を出さず、無言で exit 1 になる。
  * 画面から原因が見えるよう、起動前に自分で解決して失敗させる。
+ * PATH の相対エントリ（`.` や空文字）は、サーバの cwd で解決されてしまうので使わない。
  */
 export function resolveExecutable(command: string, env: Record<string, string>, cwd: string): string {
   const candidates = command.includes('/')
     ? [path.resolve(cwd, command)]
-    : (env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, command))
+    : (env.PATH ?? '').split(path.delimiter).filter((dir) => path.isAbsolute(dir)).map((dir) => path.join(dir, command))
   for (const candidate of candidates) {
     try {
       if (!fs.statSync(candidate).isFile()) continue
@@ -45,6 +46,19 @@ export function resolveExecutable(command: string, env: Record<string, string>, 
     }
   }
   throw new Error(`command not found or not executable: ${command}`)
+}
+
+/**
+ * node-pty の pid はセッションリーダーで、プロセスグループ ID でもある。
+ * 子だけに送ると、SIGHUP を無視する孫（nohup など）が残るので、グループ全体に送る。
+ * 親の終了後でも、グループに生き残りがいればシグナルは届く。いなければ ESRCH なので無視してよい。
+ */
+function killProcessGroup(pid: number, signal: 'SIGHUP' | 'SIGKILL'): void {
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
 }
 
 export const nodePtyFactory: PtyFactory = (command, args, options) => {
@@ -64,6 +78,6 @@ export const nodePtyFactory: PtyFactory = (command, args, options) => {
     onExit: (listener) => void pty.onExit((exit) => listener({ exitCode: exit.exitCode, signal: exit.signal })),
     write: (data) => pty.write(data),
     resize: (cols, rows) => pty.resize(cols, rows),
-    kill: (signal) => pty.kill(signal),
+    kill: (signal) => killProcessGroup(pty.pid, signal),
   }
 }
