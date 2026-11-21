@@ -18,7 +18,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: リポジトリ直下の設定ファイル、`apps/*/` の雛形、`packages/shared/` の雛形、`CLAUDE.md`
 - 完成の条件: `npm install && npm run typecheck && npm test && npm run build` が通る
 - 依存: なし
-- 状態: pending
+- 状態: completed
 
 ### T-002 共有の型と API 契約
 - 種類: logic
