@@ -9,6 +9,10 @@
   --font-sans: system-ui, -apple-system, 'Hiragino Sans', 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --font-size-xs: 0.6875rem;
+  /* xterm は数値(px)しか受け取らないので rem ではなく px で持つ */
+  --terminal-font-size: 13px;
+  --terminal-line-height: 1.2;
+  --terminal-scrollback: 5000;
   --font-weight-medium: 500;
   --font-weight-bold: 650;
   --line-height-tight: 1.35;
@@ -89,6 +93,27 @@
   --color-status-exited-bg: #dcf5e7;
   --color-status-failed: #c0282d;
   --color-status-failed-bg: #fde4e4;
+  --terminal-background: #fbfbfc;
+  --terminal-foreground: #1f2328;
+  --terminal-cursor: #1f2328;
+  --terminal-cursor-accent: #fbfbfc;
+  --terminal-selection: rgb(59 110 245 / 28%);
+  --terminal-black: #24292f;
+  --terminal-red: #c0282d;
+  --terminal-green: #1a7f4b;
+  --terminal-yellow: #8a5a00;
+  --terminal-blue: #1f5fd6;
+  --terminal-magenta: #8e44ad;
+  --terminal-cyan: #0f7c8a;
+  --terminal-white: #6e7781;
+  --terminal-bright-black: #57606a;
+  --terminal-bright-red: #d93b3b;
+  --terminal-bright-green: #2a9d5c;
+  --terminal-bright-yellow: #9a6700;
+  --terminal-bright-blue: #3b6ef5;
+  --terminal-bright-magenta: #a371d1;
+  --terminal-bright-cyan: #1b9aaa;
+  --terminal-bright-white: #3d444d;
 }
 
 /* OS 設定がダークで、ユーザーが明示的にライトを選んでいないとき */
@@ -124,6 +149,27 @@
     --color-status-exited-bg: #14301f;
     --color-status-failed: #ff8a8a;
     --color-status-failed-bg: #3d1d20;
+    --terminal-background: #0e1116;
+    --terminal-foreground: #d7dce3;
+    --terminal-cursor: #d7dce3;
+    --terminal-cursor-accent: #0e1116;
+    --terminal-selection: rgb(107 147 255 / 35%);
+    --terminal-black: #1b2027;
+    --terminal-red: #ff6b6b;
+    --terminal-green: #4cc38a;
+    --terminal-yellow: #e3b341;
+    --terminal-blue: #79a6ff;
+    --terminal-magenta: #d2a8ff;
+    --terminal-cyan: #56d4dd;
+    --terminal-white: #b6bdc8;
+    --terminal-bright-black: #6e7681;
+    --terminal-bright-red: #ff9492;
+    --terminal-bright-green: #7ee2a8;
+    --terminal-bright-yellow: #f0c24f;
+    --terminal-bright-blue: #a5c2ff;
+    --terminal-bright-magenta: #e2c5ff;
+    --terminal-bright-cyan: #8ae8ee;
+    --terminal-bright-white: #f0f3f6;
   }
 }
 
@@ -159,6 +205,27 @@
   --color-status-exited-bg: #14301f;
   --color-status-failed: #ff8a8a;
   --color-status-failed-bg: #3d1d20;
+  --terminal-background: #0e1116;
+  --terminal-foreground: #d7dce3;
+  --terminal-cursor: #d7dce3;
+  --terminal-cursor-accent: #0e1116;
+  --terminal-selection: rgb(107 147 255 / 35%);
+  --terminal-black: #1b2027;
+  --terminal-red: #ff6b6b;
+  --terminal-green: #4cc38a;
+  --terminal-yellow: #e3b341;
+  --terminal-blue: #79a6ff;
+  --terminal-magenta: #d2a8ff;
+  --terminal-cyan: #56d4dd;
+  --terminal-white: #b6bdc8;
+  --terminal-bright-black: #6e7681;
+  --terminal-bright-red: #ff9492;
+  --terminal-bright-green: #7ee2a8;
+  --terminal-bright-yellow: #f0c24f;
+  --terminal-bright-blue: #a5c2ff;
+  --terminal-bright-magenta: #e2c5ff;
+  --terminal-bright-cyan: #8ae8ee;
+  --terminal-bright-white: #f0f3f6;
 }
 
 body {

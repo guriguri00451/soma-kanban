@@ -9,6 +9,11 @@ async function bootstrap(): Promise<void> {
     const { installMockApi } = await import('./dev/mock-api')
     const server = installMockApi()
     const params = new URLSearchParams(location.search)
+    if (params.get('panel') === 'terminal') {
+      const { default: TerminalHarness } = await import('./features/terminal/TerminalHarness.svelte')
+      mount(TerminalHarness, { target })
+      return
+    }
     if (params.get('panel') === 'play') {
       const { default: PlayHarness } = await import('./dev/PlayHarness.svelte')
       mount(PlayHarness, { target })
