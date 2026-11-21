@@ -98,7 +98,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/web/src/lib/api/**`, `apps/web/src/lib/stores/**`
 - 完成の条件: `npm test -w apps/web -- api` が通る（API はモックする）
 - 依存: T-002
-- 状態: pending
+- 状態: completed
 
 ### T-012 web: ボード
 - 種類: ui
