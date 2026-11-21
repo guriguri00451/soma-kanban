@@ -1,12 +1,54 @@
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
-import { app } from './app.js'
+import { createApp } from './http/app.js'
+import { createAuthContext } from './http/security/auth.js'
 
 const DEFAULT_PORT = 4317
 // 外部から到達できないよう loopback のみで待ち受ける（アーキテクチャ上の必須要件）
 const HOST = '127.0.0.1'
 
 const port = Number(process.env.PORT ?? DEFAULT_PORT)
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`PORT must be an integer between 1 and 65535 (got "${process.env.PORT}")`)
+  process.exit(1)
+}
 
-serve({ fetch: app.fetch, hostname: HOST, port }, (info) => {
-  console.log(`soma-kanban server listening on http://${HOST}:${info.port}`)
+// マスタートークンはブラウザにも画面にも出さない。ブラウザには 1 回限りの起動コードだけ渡す
+const token = randomBytes(32).toString('hex')
+const auth = createAuthContext({ token, port })
+const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
+const app = createApp({ token, port, auth, webDistDir: existsSync(webDistDir) ? webDistDir : undefined })
+
+const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
+  // フラグメントはサーバにも Referer にも送られない（アクセスログに残らない）。ただしブラウザの履歴・セッション復元には残るので、web 側が読んだ直後に history.replaceState で消す
+  const url = `http://${HOST}:${port}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
+  // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
+  console.log(`soma-kanban server listening. Open: ${url}`)
+  if (process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin') {
+    execFile('open', [url], (error) => {
+      // error.message にはコマンド引数（= 起動コード）が含まれるので出さない
+      if (error) console.error('Could not open the browser automatically; use the URL above.')
+    })
+  }
 })
+
+server.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`Port ${port} is already in use on ${HOST}. Stop the other process or set PORT to a free port.`)
+  } else {
+    console.error(`Server failed to start: ${error.code ?? error.name}`)
+  }
+  process.exit(1)
+})
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    server.close(() => process.exit(0))
+    // 開きっぱなしの接続（WS 等）で close が終わらなくても終了できるようにする
+    setTimeout(() => process.exit(0), 3000).unref()
+  })
+}

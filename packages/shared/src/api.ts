@@ -41,7 +41,22 @@ export const API_PATHS = {
   annotations: '/api/annotations',
 
   hook: (event: HookEvent) => `/api/hooks/${event}`,
+
+  authExchange: '/api/auth/exchange',
+  authWsTicket: '/api/auth/ws-ticket',
 } as const
+
+// ---- 認証 ----
+
+export interface AuthExchangeRequest {
+  code: string
+}
+export interface AuthExchangeResponse {
+  token: string
+}
+export interface WsTicketResponse {
+  ticket: string
+}
 
 // ---- 共通 ----
 
