@@ -1,0 +1,5 @@
+export { GitError } from './exec.js'
+export { scanRoot, syncScanRoot, resolveManualProject, type DiscoveredRepo } from './scan.js'
+export {
+  createWorktreeService, worktreeBaseDir, taskBranchName, ensureSomaExcluded, type WorktreeService,
+} from './worktree.js'
