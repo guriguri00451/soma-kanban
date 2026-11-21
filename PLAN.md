@@ -42,7 +42,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/http/app.ts`, `apps/server/src/http/security/**`, `apps/server/src/main.ts`
 - 完成の条件: `npm test -w apps/server -- security` が通る（トークンなし→401、不正な Host/Origin→403、WS のアップグレード拒否）
 - 依存: T-002
-- 状態: pending
+- 状態: completed
 
 ### T-005 ProjectScanner / WorktreeService
 - 種類: logic
