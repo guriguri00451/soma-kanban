@@ -50,7 +50,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/git/**`
 - 完成の条件: `npm test -w apps/server -- git` が通る（一時ディレクトリに作った git リポジトリで検証する）
 - 依存: T-002
-- 状態: pending
+- 状態: completed
 
 ### T-006 SessionManager
 - 種類: logic（Opus の最終レビュー対象）
