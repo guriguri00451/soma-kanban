@@ -1,0 +1,85 @@
+/*
+ * デザイントークン。コンポーネントは色・フォント等を直書きせず、必ずここの変数を使う。
+ * スキン差し替え時はこのファイルの値（または [data-theme] の追加）だけを触る。
+ * 外部フォント/CDN は読まない（完全オフライン）ため、フォントはシステムスタックのみ。
+ */
+
+/* テーマに依存しない値 */
+:root {
+  --font-sans: system-ui, -apple-system, 'Hiragino Sans', 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-size-sm: 0.8125rem;
+  --font-size-md: 0.9375rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.75rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+}
+
+/* ライト（デフォルト） */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-border: #d9dde3;
+  --color-text: #1b1f24;
+  --color-text-muted: #5b6573;
+  --color-accent: #3b6ef5;
+  --color-accent-text: #ffffff;
+  --color-danger: #d93b3b;
+  --color-success: #2a9d5c;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 8%);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 12%);
+}
+
+/* OS 設定がダークで、ユーザーが明示的にライトを選んでいないとき */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --color-bg: #12151a;
+    --color-surface: #1b2027;
+    --color-border: #2c333d;
+    --color-text: #e6e9ee;
+    --color-text-muted: #98a2b0;
+    --color-accent: #6b93ff;
+    --color-accent-text: #0d1117;
+    --color-danger: #ff6b6b;
+    --color-success: #4cc38a;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-md: 0 4px 12px rgb(0 0 0 / 50%);
+  }
+}
+
+/* 明示的なダーク指定（OS 設定より優先） */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #12151a;
+  --color-surface: #1b2027;
+  --color-border: #2c333d;
+  --color-text: #e6e9ee;
+  --color-text-muted: #98a2b0;
+  --color-accent: #6b93ff;
+  --color-accent-text: #0d1117;
+  --color-danger: #ff6b6b;
+  --color-success: #4cc38a;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 50%);
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-md);
+}
