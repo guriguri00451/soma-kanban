@@ -1,0 +1,235 @@
+<script lang="ts">
+  import type { Task } from '@soma-kanban/shared'
+  import type { AggregateSessionStatus } from '../../lib/stores'
+  import { STATUS_VIEWS } from './status'
+
+  interface Props {
+    task: Task
+    projectName?: string
+    status: AggregateSessionStatus
+    /** 取得（認証つき fetch → blob URL）は T-015 の担当。ここでは受け取った src を出すだけ */
+    thumbnailSrc?: (taskId: string) => string | undefined
+    onPlay: (taskId: string) => void
+    onOpenTerminal: (taskId: string) => void
+    onOpenReview: (taskId: string) => void
+  }
+
+  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview }: Props = $props()
+
+  const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
+  const thumbnail = $derived(thumbnailSrc?.(task.id))
+</script>
+
+<article class="card" data-status={status} aria-label={task.title}>
+  <div class="thumb" class:has-image={thumbnail !== undefined}>
+    {#if thumbnail}
+      <img src={thumbnail} alt="{task.title} の最新のスクリーンショット" loading="lazy" draggable="false" />
+    {:else}
+      <span class="placeholder" aria-hidden="true">{statusView?.glyph ?? '▫'}</span>
+    {/if}
+  </div>
+
+  <h3 class="title">{task.title}</h3>
+
+  <div class="meta">
+    {#if projectName}
+      <span class="badge project" title="プロジェクト">{projectName}</span>
+    {/if}
+    {#if statusView}
+      <span class="badge status status-{status}" data-testid="status-badge">
+        <span aria-hidden="true">{statusView.glyph}</span>
+        {statusView.label}
+      </span>
+    {/if}
+  </div>
+
+  {#if task.branch}
+    <div class="branch" title={task.branch}><span aria-hidden="true">⎇</span> {task.branch}</div>
+  {/if}
+
+  <div class="actions">
+    <button type="button" class="action play" aria-label="Play: {task.title}" title="Play" onclick={() => onPlay(task.id)}>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor" /></svg>
+    </button>
+    <button
+      type="button"
+      class="action"
+      aria-label="ターミナルを開く: {task.title}"
+      title="ターミナル"
+      onclick={() => onOpenTerminal(task.id)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path d="M2 3h12v10H2z M4.5 6l2.5 2-2.5 2 M8.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="action"
+      aria-label="レビューを開く: {task.title}"
+      title="レビュー"
+      onclick={() => onOpenReview(task.id)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path d="M2 4h12v8H2z M2 11l3.5-3.5 2.5 2.5 2-2 4 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+      </svg>
+    </button>
+  </div>
+</article>
+
+<style>
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    transition:
+      box-shadow var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard);
+    min-width: 0;
+  }
+
+  .card:hover {
+    box-shadow: var(--shadow-md);
+  }
+
+  .card[data-status='failed'] {
+    border-color: var(--color-status-failed);
+  }
+
+  .thumb {
+    display: grid;
+    place-items: center;
+    height: var(--card-thumb-height);
+    overflow: hidden;
+    background: var(--color-surface-sunken);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-muted);
+  }
+
+  /* 画像が無いときは場所を取りすぎないよう低くする */
+  .thumb:not(.has-image) {
+    height: var(--card-thumb-placeholder-height);
+  }
+
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .placeholder {
+    font-size: var(--font-size-xl);
+    opacity: 0.6;
+  }
+
+  .title {
+    margin: 0;
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-tight);
+    /* 長い英数字の連続（URL など）でもカードからはみ出さない */
+    overflow-wrap: anywhere;
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 100%;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    font-size: var(--font-size-xs);
+    line-height: 1.6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .project {
+    background: var(--color-surface-sunken);
+    color: var(--color-text-muted);
+    border: var(--border-width) solid var(--color-border);
+  }
+
+  .status {
+    font-weight: var(--font-weight-bold);
+    border: var(--border-width) solid currentcolor;
+  }
+  .status-running {
+    color: var(--color-status-running);
+    background: var(--color-status-running-bg);
+  }
+  .status-waiting {
+    color: var(--color-status-waiting);
+    background: var(--color-status-waiting-bg);
+  }
+  .status-exited {
+    color: var(--color-status-exited);
+    background: var(--color-status-exited-bg);
+  }
+  .status-failed {
+    color: var(--color-status-failed);
+    background: var(--color-status-failed-bg);
+  }
+
+  .branch {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .actions {
+    display: flex;
+    gap: var(--space-1);
+    justify-content: flex-end;
+  }
+
+  .action {
+    display: inline-grid;
+    place-items: center;
+    width: 1.875rem;
+    height: 1.875rem;
+    padding: 0;
+    color: var(--color-text-muted);
+    background: transparent;
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-standard);
+  }
+
+  .action:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+  }
+
+  .action:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  .play {
+    color: var(--color-accent-text);
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+
+  .play:hover {
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    filter: brightness(1.1);
+  }
+</style>

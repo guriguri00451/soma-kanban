@@ -1,0 +1,99 @@
+import type { AgentPreset, Media, Project, ScanRoot, Session, Task } from '@soma-kanban/shared'
+
+/** モックのサンプルデータ。T-013〜T-015 の確認用に、必要なものはここへ足していく */
+export interface MockFixtures {
+  projects: Project[]
+  scanRoots: ScanRoot[]
+  presets: AgentPreset[]
+  tasks: Task[]
+  sessions: Session[]
+  media: Media[]
+}
+
+const BASE_TIME = '2026-01-01T09:00:00.000Z'
+
+function task(partial: Pick<Task, 'id' | 'projectId' | 'title' | 'column' | 'order'> & Partial<Task>): Task {
+  return {
+    description: '',
+    manualOverride: false,
+    createdAt: BASE_TIME,
+    updatedAt: BASE_TIME,
+    ...partial,
+  }
+}
+
+export function createFixtures(): MockFixtures {
+  const projects: Project[] = [
+    { id: 'p-game', name: 'space-shooter', path: '/Users/me/projects/space-shooter', source: 'scan', rootId: 'root-1' },
+    { id: 'p-site', name: 'portfolio-site', path: '/Users/me/projects/portfolio-site', source: 'scan', rootId: 'root-1' },
+    { id: 'p-godot', name: 'godot-platformer', path: '/Users/me/work/godot-platformer', source: 'manual' },
+  ]
+
+  const tasks: Task[] = [
+    task({ id: 't-1', projectId: 'p-game', title: '敵の弾幕パターンを追加する', column: 'todo', order: 0 }),
+    task({ id: 't-2', projectId: 'p-site', title: 'Fix the hero section on mobile', column: 'todo', order: 0 }),
+    task({
+      id: 't-3',
+      projectId: 'p-godot',
+      title:
+        'プレイヤーのジャンプ入力のバッファリングとコヨーテタイムを実装して、着地直前・離陸直後でも操作が気持ちよく感じるように調整する（長いタイトルの折り返し確認用）',
+      column: 'todo',
+      order: 1,
+    }),
+    task({
+      id: 't-4',
+      projectId: 'p-game',
+      title: 'Add a title screen',
+      column: 'in_progress',
+      order: 0,
+      branch: 'task/add-a-title-screen',
+      worktreePath: '/tmp/wt/title',
+    }),
+    task({
+      id: 't-5',
+      projectId: 'p-site',
+      title: 'ダークモードの配色を見直す',
+      column: 'in_progress',
+      order: 0,
+      branch: 'task/dark-mode-colors',
+    }),
+    task({
+      id: 't-6',
+      projectId: 'p-game',
+      title: 'SuperLongUnbrokenIdentifierTitleThatShouldNotOverflowTheCardBoundaryEvenWithoutAnySpaces_1234567890',
+      column: 'in_progress',
+      order: 1,
+      branch: 'task/very-long-branch-name-that-should-be-truncated-with-an-ellipsis',
+    }),
+    task({ id: 't-7', projectId: 'p-site', title: 'Contact form validation', column: 'review', order: 0, branch: 'task/contact-form' }),
+    task({ id: 't-8', projectId: 'p-godot', title: 'ステージ2のタイルマップ', column: 'review', order: 0, branch: 'task/stage-2' }),
+    task({ id: 't-9', projectId: 'p-game', title: 'サウンドのミュート切り替え', column: 'done', order: 0 }),
+    task({ id: 't-10', projectId: 'p-site', title: 'Set up deploy script', column: 'done', order: 0 }),
+  ]
+
+  const sessions: Session[] = [
+    // t-1, t-2, t-3: セッション無し（none）
+    { id: 's-1', taskId: 't-4', presetId: 'preset-claude', status: 'running', startedAt: BASE_TIME },
+    { id: 's-2', taskId: 't-5', presetId: 'preset-claude', status: 'waiting', startedAt: BASE_TIME },
+    { id: 's-3', taskId: 't-7', presetId: 'preset-codex', status: 'exited', exitCode: 0, startedAt: BASE_TIME, endedAt: BASE_TIME },
+    { id: 's-4', taskId: 't-8', presetId: 'preset-codex', status: 'exited', exitCode: 1, startedAt: BASE_TIME, endedAt: BASE_TIME },
+    { id: 's-5', taskId: 't-6', presetId: 'preset-gemini', status: 'running', startedAt: BASE_TIME },
+  ]
+
+  const presets: AgentPreset[] = [
+    { id: 'preset-claude', name: 'Claude Code', command: 'claude', args: [], env: {} },
+    { id: 'preset-codex', name: 'Codex', command: 'codex', args: [], env: {} },
+    { id: 'preset-gemini', name: 'Gemini', command: 'gemini', args: [], env: {} },
+  ]
+
+  return {
+    projects,
+    scanRoots: [{ id: 'root-1', path: '/Users/me/projects' }],
+    presets,
+    tasks,
+    sessions,
+    media: [
+      { id: 'm-1', taskId: 't-7', kind: 'image', source: 'capture', path: 'review/contact.png', createdAt: BASE_TIME },
+    ],
+  }
+}

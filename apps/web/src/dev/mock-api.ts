@@ -1,0 +1,224 @@
+import {
+  type AgentPreset,
+  type ApiErrorCode,
+  type Project,
+  type ServerMessage,
+  type Task,
+  type TaskColumn,
+} from '@soma-kanban/shared'
+import { createFixtures, type MockFixtures } from './fixtures'
+
+/**
+ * サーバ無しで画面を動かすためのモック。`fetch` と `WebSocket` を差し替えるので、
+ * 本物の api/ws クライアントとストアがそのまま動く。開発時（?mock）とテストで使う。
+ */
+export interface MockServer {
+  state: MockFixtures
+  /** 受け取ったリクエストの履歴（`METHOD /path`）。テストで「API を呼ばなかった」ことの確認に使う */
+  requests: string[]
+  fetch: typeof fetch
+  WebSocketImpl: typeof WebSocket
+  /** 接続中の全ソケットへサーバメッセージを送る */
+  emit(message: ServerMessage): void
+  /** 次の 1 回だけ、`METHOD /path` が前方一致するリクエストを失敗させる */
+  failNext(match: string, code: ApiErrorCode, message: string): void
+}
+
+const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
+  unauthorized: 401,
+  forbidden: 403,
+  bad_request: 400,
+  not_found: 404,
+  conflict: 409,
+  session_not_running: 409,
+  git_error: 500,
+  play_failed: 500,
+  internal_error: 500,
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const errorResponse = (code: ApiErrorCode, message: string) => json(STATUS_BY_CODE[code], { error: { code, message } })
+
+/** サーバの move と同じ意味: order は同じプロジェクトの移動先の列での挿入位置。両方の列を 0 から振り直す */
+function moveTask(tasks: Task[], taskId: string, column: TaskColumn, order: number): Task | undefined {
+  const moved = tasks.find((candidate) => candidate.id === taskId)
+  if (!moved) return undefined
+  const idsIn = (col: TaskColumn, excludeId?: string) =>
+    tasks
+      .filter((t) => t.projectId === moved.projectId && t.column === col && t.id !== excludeId)
+      .sort((a, b) => a.order - b.order)
+      .map((t) => t.id)
+  const origin = moved.column
+  const destination = idsIn(column, taskId)
+  destination.splice(Math.max(0, Math.min(Math.trunc(order), destination.length)), 0, taskId)
+  moved.column = column
+  moved.manualOverride = true
+  moved.updatedAt = new Date().toISOString()
+  const renumber = (ids: string[]) => ids.forEach((id, index) => (tasks.find((t) => t.id === id)!.order = index))
+  renumber(destination)
+  if (origin !== column) renumber(idsIn(origin))
+  return moved
+}
+
+export function createMockServer(state: MockFixtures = createFixtures()): MockServer {
+  let nextId = 1000
+  const newId = (prefix: string) => `${prefix}-${nextId++}`
+  const failures: Array<{ match: string; code: ApiErrorCode; message: string }> = []
+  const sockets = new Set<MockWebSocket>()
+  const requests: string[] = []
+
+  class MockWebSocket {
+    onopen: (() => void) | null = null
+    onmessage: ((event: { data: string }) => void) | null = null
+    onclose: (() => void) | null = null
+    onerror: (() => void) | null = null
+    readyState = 0
+    constructor(readonly url: string) {
+      sockets.add(this)
+      // 本物と同じく、接続は非同期に完了する
+      setTimeout(() => {
+        this.readyState = 1
+        this.onopen?.()
+      }, 0)
+    }
+    send(): void {}
+    close(): void {
+      this.readyState = 3
+      sockets.delete(this)
+      this.onclose?.()
+    }
+  }
+
+  const readBody = async (init?: RequestInit): Promise<Record<string, unknown>> =>
+    init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+
+  async function handle(method: string, url: URL, init?: RequestInit): Promise<Response> {
+    const path = url.pathname
+    requests.push(`${method} ${path}`)
+    const failureIndex = failures.findIndex((failure) => `${method} ${path}`.startsWith(failure.match))
+    if (failureIndex >= 0) {
+      const failure = failures.splice(failureIndex, 1)[0]!
+      return errorResponse(failure.code, failure.message)
+    }
+
+    const segments = path.split('/').filter(Boolean).slice(1) // 先頭の "api" を除く
+    const [resource, id, action] = segments.map(decodeURIComponent)
+    const body = await readBody(init)
+
+    switch (resource) {
+      case 'projects': {
+        if (id === 'rescan') return json(200, { projects: state.projects })
+        if (method === 'GET') return json(200, { projects: state.projects })
+        if (method === 'POST') {
+          const projectPath = String(body.path ?? '')
+          if (projectPath === '') return errorResponse('bad_request', 'path は必須です')
+          const project: Project = {
+            id: newId('p'),
+            name: String(body.name ?? projectPath.split('/').filter(Boolean).pop() ?? projectPath),
+            path: projectPath,
+            source: 'manual',
+          }
+          state.projects.push(project)
+          return json(201, { project })
+        }
+        break
+      }
+      case 'scan-roots': {
+        if (method === 'GET') return json(200, { scanRoots: state.scanRoots })
+        if (method === 'POST') {
+          const scanRoot = { id: newId('root'), path: String(body.path ?? '') }
+          state.scanRoots.push(scanRoot)
+          return json(201, { scanRoot })
+        }
+        if (method === 'DELETE' && id) {
+          state.scanRoots = state.scanRoots.filter((root) => root.id !== id)
+          return new Response(null, { status: 204 })
+        }
+        break
+      }
+      case 'tasks': {
+        if (!id && method === 'GET') {
+          const projectId = url.searchParams.get('projectId')
+          return json(200, { tasks: state.tasks.filter((t) => projectId === null || t.projectId === projectId) })
+        }
+        if (!id && method === 'POST') {
+          const title = String(body.title ?? '')
+          const projectId = String(body.projectId ?? '')
+          const order = state.tasks.filter((t) => t.projectId === projectId && t.column === 'todo').length
+          const now = new Date().toISOString()
+          const created: Task = {
+            id: newId('t'),
+            projectId,
+            title,
+            description: String(body.description ?? ''),
+            column: 'todo',
+            order,
+            manualOverride: false,
+            ...(body.createWorktree ? { branch: `task/${title.toLowerCase().replace(/\W+/g, '-')}` } : {}),
+            createdAt: now,
+            updatedAt: now,
+          }
+          state.tasks.push(created)
+          return json(201, { task: created })
+        }
+        if (id && action === 'move' && method === 'POST') {
+          const moved = moveTask(state.tasks, id, body.column as TaskColumn, Number(body.order))
+          return moved ? json(200, { task: moved }) : errorResponse('not_found', `タスク ${id} が見つかりません`)
+        }
+        if (id && action === 'media') return json(200, { media: state.media.filter((m) => m.taskId === id) })
+        break
+      }
+      case 'sessions': {
+        if (method === 'GET') {
+          const taskId = url.searchParams.get('taskId')
+          return json(200, { sessions: state.sessions.filter((s) => taskId === null || s.taskId === taskId) })
+        }
+        break
+      }
+      case 'presets': {
+        if (method === 'GET') return json(200, { presets: state.presets })
+        if (method === 'POST') {
+          const preset = { ...(body as Omit<AgentPreset, 'id'>), id: newId('preset') }
+          state.presets.push(preset)
+          return json(201, { preset })
+        }
+        const preset = state.presets.find((p) => p.id === id)
+        if (!preset) return errorResponse('not_found', `プリセット ${id} が見つかりません`)
+        if (method === 'PATCH') return json(200, { preset: Object.assign(preset, body) })
+        if (method === 'DELETE') {
+          state.presets = state.presets.filter((p) => p.id !== id)
+          return new Response(null, { status: 204 })
+        }
+        break
+      }
+    }
+    return errorResponse('not_found', `モック未対応: ${method} ${path}`)
+  }
+
+  return {
+    state,
+    requests,
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://mock.local')
+      return handle((init?.method ?? 'GET').toUpperCase(), url, init)
+    }) as typeof fetch,
+    WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
+    emit(message) {
+      const data = JSON.stringify(message)
+      for (const socket of sockets) socket.onmessage?.({ data })
+    },
+    failNext(match, code, message) {
+      failures.push({ match, code, message })
+    },
+  }
+}
+
+/** `fetch` と `WebSocket` をモックに差し替える（開発時の `?mock` 用） */
+export function installMockApi(): MockServer {
+  const server = createMockServer()
+  globalThis.fetch = server.fetch
+  globalThis.WebSocket = server.WebSocketImpl
+  return server
+}
