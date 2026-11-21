@@ -405,7 +405,7 @@ describe('body limits', () => {
       method: 'POST',
       headers: { Host: HOST, 'Transfer-Encoding': 'chunked', ...headers },
       body: chunkedBody(totalBytes),
-      // @ts-expect-error Node の fetch はストリーム本文に duplex 指定が必要（lib.dom の型に無い）
+      // Node の fetch はストリーム本文に duplex 指定が必要
       duplex: 'half',
     })
 
