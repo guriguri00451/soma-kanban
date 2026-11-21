@@ -34,7 +34,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/store/**`
 - 完成の条件: `npm test -w apps/server -- store` が通る（CRUD、並べ替え、再オープン後もデータが残ること）
 - 依存: T-002
-- 状態: pending
+- 状態: completed
 
 ### T-004 セキュリティと HTTP の骨組み
 - 種類: logic（Opus の最終レビュー対象）
