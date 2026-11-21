@@ -94,18 +94,3 @@ export async function loadStaticFile(
   const index = await readIfFile(path.join(root, 'index.html'))
   return index ? { body: index, contentType: CONTENT_TYPES['.html']! } : null
 }
-
-export const SECURITY_HEADERS: Record<string, string> = {
-  'X-Content-Type-Options': 'nosniff',
-  // ▶ Play の iframe は別オリジンなので、こちらが他サイトの iframe に埋め込まれるのだけを防ぐ
-  'X-Frame-Options': 'SAMEORIGIN',
-  'Content-Security-Policy': [
-    "default-src 'self'",
-    "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
-    "img-src 'self' data: blob:",
-    "media-src 'self' blob:",
-    'frame-src http://127.0.0.1:* http://localhost:*',
-    "style-src 'self' 'unsafe-inline'",
-    "script-src 'self'",
-  ].join('; '),
-}

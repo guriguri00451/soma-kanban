@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
 import { createApp } from './http/app.js'
-import { generateToken } from './http/security/guard.js'
+import { createAuthContext } from './http/security/auth.js'
 
 const DEFAULT_PORT = 4317
 // 外部から到達できないよう loopback のみで待ち受ける（アーキテクチャ上の必須要件）
@@ -15,17 +17,20 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(1)
 }
 
-const token = generateToken()
+// マスタートークンはブラウザにも画面にも出さない。ブラウザには 1 回限りの起動コードだけ渡す
+const token = randomBytes(32).toString('hex')
+const auth = createAuthContext({ token, port })
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
-const app = createApp({ token, port, webDistDir: existsSync(webDistDir) ? webDistDir : undefined })
+const app = createApp({ token, port, auth, webDistDir: existsSync(webDistDir) ? webDistDir : undefined })
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
-  const url = `http://${HOST}:${port}/?token=${token}`
-  // トークン付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
+  // フラグメントなのでサーバ・履歴・Referer に残らない
+  const url = `http://${HOST}:${port}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
+  // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
   console.log(`soma-kanban server listening. Open: ${url}`)
   if (process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin') {
     execFile('open', [url], (error) => {
-      // error.message にはコマンド引数（= トークン）が含まれるので出さない
+      // error.message にはコマンド引数（= 起動コード）が含まれるので出さない
       if (error) console.error('Could not open the browser automatically; use the URL above.')
     })
   }

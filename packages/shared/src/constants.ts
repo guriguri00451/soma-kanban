@@ -15,3 +15,8 @@ export const COLUMNS: ReadonlyArray<{ id: TaskColumn; label: string }> = [
 /** `pty:resize` の cols/rows の許容範囲。サーバ側の検証と画面側の送信で揃える */
 export const PTY_SIZE_MIN = 1
 export const PTY_SIZE_MAX = 1000
+
+/** WS 接続 URL の `?ticket=<ticket>`。ブラウザの WebSocket はヘッダを付けられないため */
+export const WS_TICKET_PARAM = 'ticket'
+/** 起動 URL のフラグメント `#code=<code>`。フラグメントはサーバに送られない */
+export const LAUNCH_CODE_FRAGMENT_KEY = 'code'
