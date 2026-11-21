@@ -7,6 +7,11 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
     const { installMockApi } = await import('./dev/mock-api')
     installMockApi()
+    if (new URLSearchParams(location.search).get('panel') === 'terminal') {
+      const { default: TerminalHarness } = await import('./features/terminal/TerminalHarness.svelte')
+      mount(TerminalHarness, { target: document.getElementById('app')! })
+      return
+    }
   }
   mount(App, { target: document.getElementById('app')! })
 }

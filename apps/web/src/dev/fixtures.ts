@@ -78,6 +78,10 @@ export function createFixtures(): MockFixtures {
     { id: 's-3', taskId: 't-7', presetId: 'preset-codex', status: 'exited', exitCode: 0, startedAt: BASE_TIME, endedAt: BASE_TIME },
     { id: 's-4', taskId: 't-8', presetId: 'preset-codex', status: 'exited', exitCode: 1, startedAt: BASE_TIME, endedAt: BASE_TIME },
     { id: 's-5', taskId: 't-6', presetId: 'preset-gemini', status: 'running', startedAt: BASE_TIME },
+    // t-4 は分割表示の確認用に 4 つ（running を含むので、カードの集約状態は running のまま）
+    { id: 's-6', taskId: 't-4', presetId: 'preset-codex', status: 'waiting', startedAt: BASE_TIME },
+    { id: 's-7', taskId: 't-4', presetId: 'preset-gemini', status: 'exited', exitCode: 0, startedAt: BASE_TIME, endedAt: BASE_TIME },
+    { id: 's-8', taskId: 't-4', presetId: 'preset-claude', status: 'exited', exitCode: 1, startedAt: BASE_TIME, endedAt: BASE_TIME },
   ]
 
   const presets: AgentPreset[] = [
