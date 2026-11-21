@@ -24,6 +24,7 @@
 
   /** ResizeObserver はドラッグ中に連発するので、まとめてから fit する */
   const FIT_DEBOUNCE_MS = 100
+  const HINT_TEXT = 'Esc のあと Tab でターミナルから抜けられます'
   const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'])
 
   let host: HTMLDivElement
@@ -172,7 +173,7 @@
         <button type="button" class="restart" onclick={onRestart}>再起動</button>
       {/if}
     {/if}
-    <span class="hint" id={hintId}>Esc のあと Tab でターミナルから抜けられます</span>
+    <span class="hint" id={hintId} title={HINT_TEXT}>{HINT_TEXT}</span>
   </div>
 </div>
 
@@ -228,7 +229,9 @@
     min-width: 0;
   }
 
+  /* 幅が足りないときは hint だけが縮む。終了コードと再起動ボタンは常に全部見せる */
   .ended {
+    flex-shrink: 0;
     color: var(--color-status-exited);
     font-weight: var(--font-weight-bold);
     white-space: nowrap;
@@ -239,6 +242,8 @@
   }
 
   .restart {
+    flex-shrink: 0;
+    white-space: nowrap;
     padding: 0 var(--space-3);
     font: inherit;
     line-height: 1.8;

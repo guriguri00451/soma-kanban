@@ -196,6 +196,12 @@ describe('TerminalPane: exited session', () => {
     expect(onRestart).toHaveBeenCalledTimes(1)
   })
 
+  it('gives the hint a title so the full text stays readable when it is truncated', () => {
+    render({ session: exitedSession, onRestart: vi.fn() })
+    const hint = document.querySelector('.hint')!
+    expect(hint.getAttribute('title')).toBe(hint.textContent)
+  })
+
   it('shows a restart button for an orphaned session', () => {
     render({ session: { ...exitedSession, status: 'orphaned', exitCode: undefined }, onRestart: vi.fn() })
     expect(document.querySelector('button')?.textContent).toContain('再起動')
