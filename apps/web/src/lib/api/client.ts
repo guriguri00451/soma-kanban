@@ -1,0 +1,206 @@
+import {
+  API_ERROR_CODES,
+  API_PATHS,
+  type AgentPreset,
+  type Annotation,
+  type ApiErrorCode,
+  type CreateAnnotationRequest,
+  type CreateAnnotationResponse,
+  type CreatePresetRequest,
+  type CreatePresetResponse,
+  type CreateProjectRequest,
+  type CreateProjectResponse,
+  type CreateScanRootRequest,
+  type CreateScanRootResponse,
+  type CreateTaskRequest,
+  type CreateTaskResponse,
+  type GetPlayConfigResponse,
+  type GetPlayStateResponse,
+  type GetSessionLogsResponse,
+  type ListMediaResponse,
+  type ListPresetsResponse,
+  type ListProjectsResponse,
+  type ListScanRootsResponse,
+  type ListSessionsResponse,
+  type ListTasksResponse,
+  type Media,
+  type MoveTaskRequest,
+  type MoveTaskResponse,
+  type PlayConfig,
+  type PlayState,
+  type Project,
+  type RescanResponse,
+  type ScanRoot,
+  type Session,
+  type SessionLog,
+  type StartPlayResponse,
+  type StartSessionRequest,
+  type StartSessionResponse,
+  type StopPlayResponse,
+  type StopSessionResponse,
+  type Task,
+  type UpdatePlayConfigRequest,
+  type UpdatePlayConfigResponse,
+  type UpdatePresetRequest,
+  type UpdatePresetResponse,
+  type UpdateTaskRequest,
+  type UpdateTaskResponse,
+} from '@soma-kanban/shared'
+
+export class ApiError extends Error {
+  readonly code: ApiErrorCode
+  readonly status: number
+
+  constructor(code: ApiErrorCode, status: number, message: string, options?: { cause?: unknown }) {
+    super(message, options)
+    this.name = 'ApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+export interface ApiClient {
+  listProjects(): Promise<Project[]>
+  createProject(request: CreateProjectRequest): Promise<Project>
+  rescanProjects(): Promise<Project[]>
+  listScanRoots(): Promise<ScanRoot[]>
+  createScanRoot(request: CreateScanRootRequest): Promise<ScanRoot>
+  deleteScanRoot(rootId: string): Promise<void>
+
+  listTasks(query?: { projectId?: string }): Promise<Task[]>
+  createTask(request: CreateTaskRequest): Promise<Task>
+  updateTask(taskId: string, request: UpdateTaskRequest): Promise<Task>
+  moveTask(taskId: string, request: MoveTaskRequest): Promise<Task>
+  deleteTask(taskId: string): Promise<void>
+
+  listSessions(query?: { taskId?: string }): Promise<Session[]>
+  startSession(request: StartSessionRequest): Promise<Session>
+  stopSession(sessionId: string): Promise<Session>
+  getSessionLogs(sessionId: string, query?: { afterSeq?: number }): Promise<SessionLog[]>
+
+  listPresets(): Promise<AgentPreset[]>
+  createPreset(request: CreatePresetRequest): Promise<AgentPreset>
+  updatePreset(presetId: string, request: UpdatePresetRequest): Promise<AgentPreset>
+  deletePreset(presetId: string): Promise<void>
+
+  startPlay(taskId: string): Promise<PlayState>
+  stopPlay(taskId: string): Promise<PlayState>
+  getPlayState(taskId: string): Promise<PlayState>
+  getPlayConfig(projectId: string): Promise<PlayConfig>
+  updatePlayConfig(projectId: string, request: UpdatePlayConfigRequest): Promise<PlayConfig>
+
+  listMedia(taskId: string): Promise<Media[]>
+  createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
+}
+
+type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+
+const isApiErrorCode = (value: unknown): value is ApiErrorCode =>
+  typeof value === 'string' && (API_ERROR_CODES as readonly string[]).includes(value)
+
+// API_PATHS は ID をエンコードしないので、"/" 等を含む ID が別パスにならないようここで包む
+const encodeId = encodeURIComponent
+
+function withQuery(path: string, params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) search.set(key, String(value))
+  }
+  const queryString = search.toString()
+  return queryString ? `${path}?${queryString}` : path
+}
+
+/** 失敗レスポンスから ApiError を作る。サーバ以外（プロキシ等）が返した本文でも原因を残す */
+async function toApiError(response: Response, method: HttpMethod, path: string): Promise<ApiError> {
+  const where = `${method} ${path}`
+  let text = ''
+  try {
+    text = await response.text()
+  } catch (cause) {
+    return new ApiError('internal_error', response.status, `${where}: HTTP ${response.status}（本文を読めませんでした）`, { cause })
+  }
+  try {
+    const body: unknown = JSON.parse(text)
+    const error = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error
+    if (error && isApiErrorCode(error.code) && typeof error.message === 'string') {
+      return new ApiError(error.code, response.status, error.message)
+    }
+  } catch {
+    // JSON でない本文は下で扱う
+  }
+  const snippet = text.slice(0, 200)
+  return new ApiError(
+    'internal_error',
+    response.status,
+    `${where}: HTTP ${response.status}（想定外の応答形式）${snippet ? `: ${snippet}` : ''}`,
+  )
+}
+
+export function createApiClient(options: { fetch?: typeof fetch } = {}): ApiClient {
+  // 呼び出し時に globalThis.fetch を引く（import 時に束縛するとテストの差し替えが効かない）
+  const fetchImpl: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+
+  async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+    let response: Response
+    try {
+      response = await fetchImpl(path, {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      throw new ApiError('internal_error', 0, `${method} ${path}: サーバに接続できませんでした（${reason}）`, { cause })
+    }
+    if (!response.ok) throw await toApiError(response, method, path)
+    if (response.status === 204) return undefined as T
+    try {
+      return (await response.json()) as T
+    } catch (cause) {
+      throw new ApiError('internal_error', response.status, `${method} ${path}: 成功応答の JSON を解釈できませんでした`, { cause })
+    }
+  }
+
+  return {
+    listProjects: async () => (await request<ListProjectsResponse>('GET', API_PATHS.projects)).projects,
+    createProject: async (req) => (await request<CreateProjectResponse>('POST', API_PATHS.projects, req)).project,
+    rescanProjects: async () => (await request<RescanResponse>('POST', API_PATHS.projectsRescan)).projects,
+    listScanRoots: async () => (await request<ListScanRootsResponse>('GET', API_PATHS.scanRoots)).scanRoots,
+    createScanRoot: async (req) => (await request<CreateScanRootResponse>('POST', API_PATHS.scanRoots, req)).scanRoot,
+    deleteScanRoot: (rootId) => request<void>('DELETE', API_PATHS.scanRoot(encodeId(rootId))),
+
+    listTasks: async (query = {}) =>
+      (await request<ListTasksResponse>('GET', withQuery(API_PATHS.tasks, { projectId: query.projectId }))).tasks,
+    createTask: async (req) => (await request<CreateTaskResponse>('POST', API_PATHS.tasks, req)).task,
+    updateTask: async (taskId, req) => (await request<UpdateTaskResponse>('PATCH', API_PATHS.task(encodeId(taskId)), req)).task,
+    moveTask: async (taskId, req) => (await request<MoveTaskResponse>('POST', API_PATHS.taskMove(encodeId(taskId)), req)).task,
+    deleteTask: (taskId) => request<void>('DELETE', API_PATHS.task(encodeId(taskId))),
+
+    listSessions: async (query = {}) =>
+      (await request<ListSessionsResponse>('GET', withQuery(API_PATHS.sessions, { taskId: query.taskId }))).sessions,
+    startSession: async (req) => (await request<StartSessionResponse>('POST', API_PATHS.sessions, req)).session,
+    stopSession: async (sessionId) =>
+      (await request<StopSessionResponse>('POST', API_PATHS.sessionStop(encodeId(sessionId)))).session,
+    getSessionLogs: async (sessionId, query = {}) =>
+      (await request<GetSessionLogsResponse>('GET', withQuery(API_PATHS.sessionLogs(encodeId(sessionId)), { afterSeq: query.afterSeq }))).logs,
+
+    listPresets: async () => (await request<ListPresetsResponse>('GET', API_PATHS.presets)).presets,
+    createPreset: async (req) => (await request<CreatePresetResponse>('POST', API_PATHS.presets, req)).preset,
+    updatePreset: async (presetId, req) =>
+      (await request<UpdatePresetResponse>('PATCH', API_PATHS.preset(encodeId(presetId)), req)).preset,
+    deletePreset: (presetId) => request<void>('DELETE', API_PATHS.preset(encodeId(presetId))),
+
+    startPlay: async (taskId) => (await request<StartPlayResponse>('POST', API_PATHS.taskPlay(encodeId(taskId)))).play,
+    stopPlay: async (taskId) => (await request<StopPlayResponse>('POST', API_PATHS.taskPlayStop(encodeId(taskId)))).play,
+    getPlayState: async (taskId) => (await request<GetPlayStateResponse>('GET', API_PATHS.taskPlay(encodeId(taskId)))).play,
+    getPlayConfig: async (projectId) =>
+      (await request<GetPlayConfigResponse>('GET', API_PATHS.projectPlayConfig(encodeId(projectId)))).config,
+    updatePlayConfig: async (projectId, req) =>
+      (await request<UpdatePlayConfigResponse>('PUT', API_PATHS.projectPlayConfig(encodeId(projectId)), req)).config,
+
+    listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
+    createAnnotation: async (req) =>
+      (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
+  }
+}

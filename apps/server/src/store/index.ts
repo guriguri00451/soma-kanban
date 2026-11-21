@@ -1,0 +1,45 @@
+import os from 'node:os'
+import path from 'node:path'
+import { openDatabase } from './db.js'
+import {
+  createAnnotationRepo, createLogRepo, createMediaRepo, createPlayConfigRepo, createPresetRepo,
+  createProjectRepo, createScanRootRepo, createSessionRepo, createTaskRepo,
+  type AnnotationRepo, type LogRepo, type MediaRepo, type PlayConfigRepo, type PresetRepo,
+  type ProjectRepo, type ScanRootRepo, type SessionRepo, type TaskRepo,
+} from './repos.js'
+
+export interface StoreOptions { home?: string }
+
+export interface Store {
+  close(): void
+  readonly home: string
+  projects: ProjectRepo
+  scanRoots: ScanRootRepo
+  presets: PresetRepo
+  tasks: TaskRepo
+  sessions: SessionRepo
+  logs: LogRepo
+  playConfigs: PlayConfigRepo
+  media: MediaRepo
+  annotations: AnnotationRepo
+}
+
+export function openStore(options: StoreOptions = {}): Store {
+  const home = path.resolve(options.home ?? process.env.SOMA_KANBAN_HOME ?? path.join(os.homedir(), '.soma-kanban'))
+  const db = openDatabase(home)
+  return {
+    home,
+    close: () => db.close(),
+    projects: createProjectRepo(db),
+    scanRoots: createScanRootRepo(db),
+    presets: createPresetRepo(db),
+    tasks: createTaskRepo(db),
+    sessions: createSessionRepo(db),
+    logs: createLogRepo(db),
+    playConfigs: createPlayConfigRepo(db),
+    media: createMediaRepo(db),
+    annotations: createAnnotationRepo(db),
+  }
+}
+
+export type * from './repos.js'

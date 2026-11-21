@@ -1,0 +1,87 @@
+export interface Migration {
+  version: number
+  sql: string
+}
+
+// 既存の migration は書き換えない。変更は新しい version を足す（適用済み DB と食い違うため）
+export const migrations: Migration[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE scan_roots (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE
+      );
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        source TEXT NOT NULL CHECK (source IN ('scan','manual')),
+        root_id TEXT REFERENCES scan_roots(id) ON DELETE SET NULL
+      );
+      CREATE TABLE presets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        args TEXT NOT NULL,
+        env TEXT NOT NULL
+      );
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        column_name TEXT NOT NULL CHECK (column_name IN ('todo','in_progress','review','done')),
+        position INTEGER NOT NULL,
+        manual_override INTEGER NOT NULL DEFAULT 0,
+        branch TEXT,
+        worktree_path TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_tasks_project ON tasks(project_id);
+      -- preset_id は FK にしない: プリセットを消しても過去セッションの履歴は残したいため
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        preset_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('starting','running','waiting','exited','orphaned')),
+        exit_code INTEGER,
+        pid INTEGER,
+        started_at TEXT NOT NULL,
+        ended_at TEXT
+      );
+      CREATE INDEX idx_sessions_task ON sessions(task_id);
+      CREATE TABLE session_logs (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        chunk TEXT NOT NULL,
+        PRIMARY KEY (session_id, seq)
+      );
+      CREATE TABLE play_configs (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        command TEXT,
+        ready_pattern TEXT
+      );
+      CREATE TABLE media (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('image','video')),
+        source TEXT NOT NULL CHECK (source IN ('capture','agent')),
+        path TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_media_task ON media(task_id);
+      CREATE TABLE annotations (
+        id TEXT PRIMARY KEY,
+        media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+        frame_ms INTEGER,
+        strokes TEXT NOT NULL,
+        comment TEXT NOT NULL,
+        rendered_path TEXT NOT NULL,
+        sent_at TEXT
+      );
+    `,
+  },
+]

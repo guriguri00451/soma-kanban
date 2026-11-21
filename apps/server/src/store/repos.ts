@@ -1,0 +1,296 @@
+import { randomUUID } from 'node:crypto'
+import type {
+  Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
+  ScanRoot, Session, SessionLog, SessionStatus, Stroke, Task, TaskColumn,
+} from '@soma-kanban/shared'
+import { transaction, type Db } from './db.js'
+
+type Row = Record<string, any>
+
+const now = () => new Date().toISOString()
+// node:sqlite は undefined をバインドできないので null に寄せる
+const nul = <T>(value: T | undefined): T | null => (value === undefined ? null : value)
+
+const ORPHANABLE: SessionStatus[] = ['starting', 'running', 'waiting']
+
+const toProject = (r: Row): Project => ({
+  id: r.id, name: r.name, path: r.path, source: r.source, ...(r.root_id !== null && { rootId: r.root_id }),
+})
+const toPreset = (r: Row): AgentPreset => ({
+  id: r.id, name: r.name, command: r.command, args: JSON.parse(r.args), env: JSON.parse(r.env),
+})
+const toTask = (r: Row): Task => ({
+  id: r.id, projectId: r.project_id, title: r.title, description: r.description,
+  column: r.column_name, order: r.position, manualOverride: r.manual_override === 1,
+  ...(r.branch !== null && { branch: r.branch }),
+  ...(r.worktree_path !== null && { worktreePath: r.worktree_path }),
+  createdAt: r.created_at, updatedAt: r.updated_at,
+})
+const toSession = (r: Row): Session => ({
+  id: r.id, taskId: r.task_id, presetId: r.preset_id, status: r.status,
+  ...(r.exit_code !== null && { exitCode: r.exit_code }),
+  ...(r.pid !== null && { pid: r.pid }),
+  startedAt: r.started_at,
+  ...(r.ended_at !== null && { endedAt: r.ended_at }),
+}) as Session
+const toMedia = (r: Row): Media => ({
+  id: r.id, taskId: r.task_id, ...(r.session_id !== null && { sessionId: r.session_id }),
+  kind: r.kind, source: r.source, path: r.path, createdAt: r.created_at,
+})
+const toAnnotation = (r: Row): Annotation => ({
+  id: r.id, mediaId: r.media_id, ...(r.frame_ms !== null && { frameMs: r.frame_ms }),
+  strokes: JSON.parse(r.strokes), comment: r.comment, renderedPath: r.rendered_path,
+  ...(r.sent_at !== null && { sentAt: r.sent_at }),
+})
+
+export function createProjectRepo(db: Db) {
+  return {
+    list: (): Project[] => (db.prepare('SELECT * FROM projects ORDER BY name, id').all() as Row[]).map(toProject),
+    get(id: string): Project | undefined {
+      const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined
+      return row && toProject(row)
+    },
+    findByPath(path: string): Project | undefined {
+      const row = db.prepare('SELECT * FROM projects WHERE path = ?').get(path) as Row | undefined
+      return row && toProject(row)
+    },
+    create(input: { name: string; path: string; source: ProjectSource; rootId?: string }): Project {
+      const id = randomUUID()
+      db.prepare('INSERT INTO projects (id, name, path, source, root_id) VALUES (?, ?, ?, ?, ?)')
+        .run(id, input.name, input.path, input.source, nul(input.rootId))
+      return this.get(id)!
+    },
+    delete(id: string): boolean {
+      return Number(db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes) > 0
+    },
+  }
+}
+
+export function createScanRootRepo(db: Db) {
+  return {
+    list: (): ScanRoot[] => db.prepare('SELECT id, path FROM scan_roots ORDER BY path').all() as unknown as ScanRoot[],
+    create(input: { path: string }): ScanRoot {
+      const id = randomUUID()
+      db.prepare('INSERT INTO scan_roots (id, path) VALUES (?, ?)').run(id, input.path)
+      return { id, path: input.path }
+    },
+    delete(id: string): boolean {
+      return Number(db.prepare('DELETE FROM scan_roots WHERE id = ?').run(id).changes) > 0
+    },
+  }
+}
+
+export function createPresetRepo(db: Db) {
+  return {
+    list: (): AgentPreset[] => (db.prepare('SELECT * FROM presets ORDER BY name, id').all() as Row[]).map(toPreset),
+    get(id: string): AgentPreset | undefined {
+      const row = db.prepare('SELECT * FROM presets WHERE id = ?').get(id) as Row | undefined
+      return row && toPreset(row)
+    },
+    create(input: Omit<AgentPreset, 'id'>): AgentPreset {
+      const id = randomUUID()
+      db.prepare('INSERT INTO presets (id, name, command, args, env) VALUES (?, ?, ?, ?, ?)')
+        .run(id, input.name, input.command, JSON.stringify(input.args), JSON.stringify(input.env))
+      return this.get(id)!
+    },
+    update(id: string, patch: Partial<Omit<AgentPreset, 'id'>>): AgentPreset | undefined {
+      const current = this.get(id)
+      if (!current) return undefined
+      const next = { ...current, ...patch }
+      db.prepare('UPDATE presets SET name = ?, command = ?, args = ?, env = ? WHERE id = ?')
+        .run(next.name, next.command, JSON.stringify(next.args), JSON.stringify(next.env), id)
+      return this.get(id)
+    },
+    delete(id: string): boolean {
+      return Number(db.prepare('DELETE FROM presets WHERE id = ?').run(id).changes) > 0
+    },
+  }
+}
+
+export function createTaskRepo(db: Db) {
+  const idsInColumn = (projectId: string, column: TaskColumn, excludeId?: string): string[] =>
+    (db.prepare('SELECT id FROM tasks WHERE project_id = ? AND column_name = ? ORDER BY position, created_at, id').all(projectId, column) as Row[])
+      .map((r) => r.id as string)
+      .filter((id) => id !== excludeId)
+
+  const renumber = (ids: string[]) => {
+    const stmt = db.prepare('UPDATE tasks SET position = ? WHERE id = ?')
+    ids.forEach((id, index) => stmt.run(index, id))
+  }
+
+  return {
+    list(filter: { projectId?: string } = {}): Task[] {
+      const rows = filter.projectId === undefined
+        ? db.prepare('SELECT * FROM tasks ORDER BY column_name, position, id').all()
+        : db.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY column_name, position, id').all(filter.projectId)
+      return (rows as Row[]).map(toTask)
+    },
+    get(id: string): Task | undefined {
+      const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
+      return row && toTask(row)
+    },
+    create(input: { projectId: string; title: string; description?: string; branch?: string; worktreePath?: string }): Task {
+      const id = randomUUID()
+      const timestamp = now()
+      const position = idsInColumn(input.projectId, 'todo').length
+      db.prepare(`INSERT INTO tasks (id, project_id, title, description, column_name, position, manual_override, branch, worktree_path, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'todo', ?, 0, ?, ?, ?, ?)`)
+        .run(id, input.projectId, input.title, input.description ?? '', position, nul(input.branch), nul(input.worktreePath), timestamp, timestamp)
+      return this.get(id)!
+    },
+    update(id: string, patch: { title?: string; description?: string; branch?: string; worktreePath?: string }): Task | undefined {
+      const current = this.get(id)
+      if (!current) return undefined
+      const next = { ...current, ...patch }
+      db.prepare('UPDATE tasks SET title = ?, description = ?, branch = ?, worktree_path = ?, updated_at = ? WHERE id = ?')
+        .run(next.title, next.description, nul(next.branch), nul(next.worktreePath), now(), id)
+      return this.get(id)
+    },
+    delete(id: string): boolean {
+      return transaction(db, () => {
+        const task = this.get(id)
+        if (!task) return false
+        db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+        renumber(idsInColumn(task.projectId, task.column))
+        return true
+      })
+    },
+    /** `order` は移動先の列での挿入位置（範囲外は端に丸める）。移動元・移動先とも 0 から振り直す */
+    move(id: string, column: TaskColumn, order: number, options: { manual: boolean }): Task | undefined {
+      return transaction(db, () => {
+        const task = this.get(id)
+        if (!task) return undefined
+        const destination = idsInColumn(task.projectId, column, id)
+        const index = Math.max(0, Math.min(Math.trunc(order), destination.length))
+        destination.splice(index, 0, id)
+        db.prepare('UPDATE tasks SET column_name = ?, manual_override = ?, updated_at = ? WHERE id = ?')
+          .run(column, options.manual ? 1 : 0, now(), id)
+        renumber(destination)
+        if (task.column !== column) renumber(idsInColumn(task.projectId, task.column))
+        return this.get(id)
+      })
+    },
+  }
+}
+
+export function createSessionRepo(db: Db) {
+  return {
+    list(filter: { taskId?: string } = {}): Session[] {
+      const rows = filter.taskId === undefined
+        ? db.prepare('SELECT * FROM sessions ORDER BY started_at, id').all()
+        : db.prepare('SELECT * FROM sessions WHERE task_id = ? ORDER BY started_at, id').all(filter.taskId)
+      return (rows as Row[]).map(toSession)
+    },
+    get(id: string): Session | undefined {
+      const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row | undefined
+      return row && toSession(row)
+    },
+    create(input: { taskId: string; presetId: string }): Session {
+      const id = randomUUID()
+      db.prepare("INSERT INTO sessions (id, task_id, preset_id, status, started_at) VALUES (?, ?, ?, 'starting', ?)")
+        .run(id, input.taskId, input.presetId, now())
+      return this.get(id)!
+    },
+    updateStatus(id: string, status: SessionStatus, extra: { exitCode?: number; pid?: number } = {}): Session | undefined {
+      if (extra.exitCode !== undefined && status !== 'exited') {
+        throw new Error(`exitCode can only be set when status is 'exited' (got '${status}')`)
+      }
+      const result = db.prepare(`UPDATE sessions SET status = ?,
+          exit_code = CASE WHEN ? = 'exited' THEN ? ELSE NULL END,
+          pid = COALESCE(?, pid),
+          ended_at = CASE WHEN ? = 'exited' THEN ? ELSE NULL END
+        WHERE id = ?`)
+        .run(status, status, nul(extra.exitCode), nul(extra.pid), status, now(), id)
+      return Number(result.changes) > 0 ? this.get(id) : undefined
+    },
+    markRunningAsOrphaned(): number {
+      const marks = ORPHANABLE.map(() => '?').join(', ')
+      return Number(db.prepare(`UPDATE sessions SET status = 'orphaned' WHERE status IN (${marks})`).run(...ORPHANABLE).changes)
+    },
+  }
+}
+
+export function createLogRepo(db: Db) {
+  return {
+    append(sessionId: string, chunk: string): SessionLog {
+      return transaction(db, () => {
+        const row = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM session_logs WHERE session_id = ?').get(sessionId) as Row
+        const seq = Number(row.next)
+        db.prepare('INSERT INTO session_logs (session_id, seq, chunk) VALUES (?, ?, ?)').run(sessionId, seq, chunk)
+        return { sessionId, seq, chunk }
+      })
+    },
+    list(sessionId: string, options: { afterSeq?: number } = {}): SessionLog[] {
+      const rows = db.prepare('SELECT session_id, seq, chunk FROM session_logs WHERE session_id = ? AND seq > ? ORDER BY seq')
+        .all(sessionId, options.afterSeq ?? 0) as Row[]
+      return rows.map((r) => ({ sessionId: r.session_id, seq: r.seq, chunk: r.chunk }))
+    },
+  }
+}
+
+export function createPlayConfigRepo(db: Db) {
+  return {
+    get(projectId: string): PlayConfig | undefined {
+      const r = db.prepare('SELECT * FROM play_configs WHERE project_id = ?').get(projectId) as Row | undefined
+      if (!r) return undefined
+      return {
+        projectId: r.project_id,
+        ...(r.command !== null && { command: r.command }),
+        ...(r.ready_pattern !== null && { readyPattern: r.ready_pattern }),
+      }
+    },
+    upsert(projectId: string, input: { command?: string; readyPattern?: string }): PlayConfig {
+      db.prepare(`INSERT INTO play_configs (project_id, command, ready_pattern) VALUES (?, ?, ?)
+        ON CONFLICT(project_id) DO UPDATE SET command = excluded.command, ready_pattern = excluded.ready_pattern`)
+        .run(projectId, nul(input.command), nul(input.readyPattern))
+      return this.get(projectId)!
+    },
+  }
+}
+
+export function createMediaRepo(db: Db) {
+  return {
+    create(input: { taskId: string; sessionId?: string; kind: MediaKind; source: MediaSource; path: string }): Media {
+      const id = randomUUID()
+      db.prepare('INSERT INTO media (id, task_id, session_id, kind, source, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, input.taskId, nul(input.sessionId), input.kind, input.source, input.path, now())
+      return this.get(id)!
+    },
+    list(filter: { taskId: string }): Media[] {
+      return (db.prepare('SELECT * FROM media WHERE task_id = ? ORDER BY created_at, id').all(filter.taskId) as Row[]).map(toMedia)
+    },
+    get(id: string): Media | undefined {
+      const row = db.prepare('SELECT * FROM media WHERE id = ?').get(id) as Row | undefined
+      return row && toMedia(row)
+    },
+  }
+}
+
+export function createAnnotationRepo(db: Db) {
+  return {
+    create(input: { mediaId: string; frameMs?: number; strokes: Stroke[]; comment: string; renderedPath: string }): Annotation {
+      const id = randomUUID()
+      db.prepare('INSERT INTO annotations (id, media_id, frame_ms, strokes, comment, rendered_path) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, input.mediaId, nul(input.frameMs), JSON.stringify(input.strokes), input.comment, input.renderedPath)
+      return this.get(id)!
+    },
+    get(id: string): Annotation | undefined {
+      const row = db.prepare('SELECT * FROM annotations WHERE id = ?').get(id) as Row | undefined
+      return row && toAnnotation(row)
+    },
+    markSent(id: string): Annotation | undefined {
+      db.prepare('UPDATE annotations SET sent_at = ? WHERE id = ?').run(now(), id)
+      return this.get(id)
+    },
+  }
+}
+
+export type ProjectRepo = ReturnType<typeof createProjectRepo>
+export type ScanRootRepo = ReturnType<typeof createScanRootRepo>
+export type PresetRepo = ReturnType<typeof createPresetRepo>
+export type TaskRepo = ReturnType<typeof createTaskRepo>
+export type SessionRepo = ReturnType<typeof createSessionRepo>
+export type LogRepo = ReturnType<typeof createLogRepo>
+export type PlayConfigRepo = ReturnType<typeof createPlayConfigRepo>
+export type MediaRepo = ReturnType<typeof createMediaRepo>
+export type AnnotationRepo = ReturnType<typeof createAnnotationRepo>
