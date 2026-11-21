@@ -1,0 +1,247 @@
+<script lang="ts">
+  import { COLUMNS, type Task, type TaskColumn } from '@soma-kanban/shared'
+  import { dndzone, SOURCES, TRIGGERS, type DndEvent } from 'svelte-dnd-action'
+  import { flip } from 'svelte/animate'
+  import type { Stores } from '../../lib/stores'
+  import { cssDurationMs } from './css'
+  import { isShadowItem, resolveMove, type MoveRequest } from './reorder'
+  import TaskCard from './TaskCard.svelte'
+
+  interface Props {
+    stores: Stores
+    thumbnailSrc?: (taskId: string) => string | undefined
+    onPlay: (taskId: string) => void
+    onOpenTerminal: (taskId: string) => void
+    onOpenReview: (taskId: string) => void
+  }
+
+  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview }: Props = $props()
+
+  type ColumnItems = Record<TaskColumn, Task[]>
+
+  /** ドラッグ中だけ、ライブラリが返す仮の並びを表示に使う。null のときはストアの内容をそのまま出す */
+  let dragOverride = $state<ColumnItems | null>(null)
+  /** キーボード操作は矢印を押すたびに finalize が来るので、確定（DRAG_STOPPED）まで API を呼ばずに溜める */
+  let pendingKeyboardMove: MoveRequest | undefined
+
+  const flipDurationMs = cssDurationMs('--duration-fast', 120)
+
+  const storeColumns = $derived<ColumnItems>({
+    todo: stores.tasks.byColumn('todo'),
+    in_progress: stores.tasks.byColumn('in_progress'),
+    review: stores.tasks.byColumn('review'),
+    done: stores.tasks.byColumn('done'),
+  })
+  const columns = $derived(dragOverride ?? storeColumns)
+
+  const projectNames = $derived(new Map(stores.projects.items.map((project) => [project.id, project.name])))
+
+  const isEmptyBoard = $derived(stores.tasks.items.length === 0)
+  const hasProjects = $derived(stores.projects.items.length > 0)
+
+  function handleConsider(column: TaskColumn, event: CustomEvent<DndEvent<Task>>): void {
+    dragOverride = { ...columns, [column]: event.detail.items }
+    if (event.detail.info.trigger === TRIGGERS.DRAG_STOPPED) finishKeyboardDrag()
+  }
+
+  function handleFinalize(column: TaskColumn, event: CustomEvent<DndEvent<Task>>): void {
+    const { items, info } = event.detail
+    dragOverride = { ...columns, [column]: items }
+
+    const move = resolveMove(column, items, info)
+    if (move && info.source === SOURCES.KEYBOARD) {
+      pendingKeyboardMove = move
+      return
+    }
+    if (move) void commit(move)
+    // 移動元の列（droppedIntoAnother）や枠外ドロップでは API を呼ばない。ストアの内容へ戻す
+    if (info.trigger !== TRIGGERS.DROPPED_INTO_ANOTHER) dragOverride = null
+  }
+
+  function finishKeyboardDrag(): void {
+    const move = pendingKeyboardMove
+    pendingKeyboardMove = undefined
+    dragOverride = null
+    if (move) void commit(move)
+  }
+
+  async function commit(move: MoveRequest): Promise<void> {
+    const current = stores.tasks.items.find((task) => task.id === move.taskId)
+    if (!current || (current.column === move.column && current.order === move.order)) {
+      dragOverride = null
+      return
+    }
+    const movePromise = stores.tasks.move(move.taskId, move.column, move.order)
+    // move() は同期的に楽観更新するので、この時点でストア側が新しい並びになっている
+    dragOverride = null
+    await movePromise
+    // ストアは動かしたカードの order しか更新しない。残りのカードの並びはサーバが振り直すので取り直す
+    if (stores.tasks.lastError === null) await stores.tasks.load()
+  }
+
+  const labelOf = (column: TaskColumn) => COLUMNS.find((c) => c.id === column)?.label ?? column
+</script>
+
+<section class="board" aria-label="ボード">
+  {#if isEmptyBoard}
+    <p class="guide" data-testid="empty-guide">
+      {hasProjects ? '新規タスクを作ってください' : '設定からプロジェクトを追加してください'}
+    </p>
+  {/if}
+
+  <div class="columns">
+    {#each COLUMNS as column (column.id)}
+      {@const items = columns[column.id]}
+      {@const count = items.filter((task) => !isShadowItem(task)).length}
+      <section class="column" aria-labelledby="col-{column.id}" data-column={column.id}>
+        <header>
+          <h2 id="col-{column.id}">{column.label}</h2>
+          <span class="count" data-testid="count-{column.id}" aria-label="{count} 件">{count}</span>
+        </header>
+
+        <div class="zone-wrap">
+          {#if items.length === 0}
+            <p class="drop-hint">ここにドロップ</p>
+          {/if}
+          <div
+            class="zone"
+            aria-label="{labelOf(column.id)} のタスク"
+            use:dndzone={{
+              items,
+              flipDurationMs,
+              type: 'task',
+              dropTargetStyle: {},
+              dropTargetClasses: ['is-drop-target'],
+            }}
+            onconsider={(event) => handleConsider(column.id, event)}
+            onfinalize={(event) => handleFinalize(column.id, event)}
+          >
+            {#each items as task (task.id)}
+              <div class="slot" animate:flip={{ duration: flipDurationMs }} data-is-dnd-shadow-item-hint={isShadowItem(task)}>
+                <TaskCard
+                  {task}
+                  projectName={projectNames.get(task.projectId)}
+                  status={stores.sessions.aggregateStatus(task.id)}
+                  {thumbnailSrc}
+                  {onPlay}
+                  {onOpenTerminal}
+                  {onOpenReview}
+                />
+              </div>
+            {/each}
+          </div>
+        </div>
+      </section>
+    {/each}
+  </div>
+</section>
+
+<style>
+  .board {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: var(--space-4);
+    gap: var(--space-3);
+  }
+
+  .guide {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    color: var(--color-text-muted);
+    background: var(--color-accent-bg);
+    border-radius: var(--radius-md);
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(var(--column-min-width), 1fr));
+    gap: var(--column-gap);
+    flex: 1;
+    min-height: 0;
+    overflow-x: auto;
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--color-surface-sunken);
+    border-radius: var(--radius-lg);
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-3) var(--space-3) var(--space-2);
+  }
+
+  h2 {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-bold);
+    letter-spacing: 0.02em;
+  }
+
+  .count {
+    min-width: 1.5rem;
+    padding: 0 var(--space-2);
+    text-align: center;
+    font-size: var(--font-size-xs);
+    line-height: 1.6;
+    color: var(--color-text-muted);
+    background: var(--color-surface);
+    border-radius: var(--radius-pill);
+  }
+
+  .zone-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 8rem;
+    overflow-y: auto;
+  }
+
+  .zone {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 100%;
+    padding: var(--space-1) var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    transition: background var(--duration-fast) var(--ease-standard);
+  }
+
+  .zone:global(.is-drop-target) {
+    background: var(--color-drop-target);
+  }
+
+  .slot {
+    border-radius: var(--radius-md);
+  }
+
+  .slot:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  /* ライブラリが挿入する仮の置き場。見分けがつけばよい */
+  .slot[data-is-dnd-shadow-item-hint='true'] {
+    opacity: 0.45;
+  }
+
+  .drop-hint {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: var(--space-2);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+    border: var(--border-width) dashed var(--color-border);
+    border-radius: var(--radius-md);
+    pointer-events: none;
+  }
+</style>

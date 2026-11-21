@@ -11,7 +11,10 @@
     "pretypecheck": "npm run build -w @soma-kanban/shared",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json"
   },
-  "dependencies": { "@soma-kanban/shared": "*" },
+  "dependencies": {
+    "@soma-kanban/shared": "*",
+    "svelte-dnd-action": "^0.9.80"
+  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^6.0.0",
     "@tsconfig/svelte": "^5.0.0",
