@@ -225,6 +225,30 @@ export function createLogRepo(db: Db) {
         .all(sessionId, options.afterSeq ?? 0) as Row[]
       return rows.map((r) => ({ sessionId: r.session_id, seq: r.seq, chunk: r.chunk }))
     },
+    /** 末尾から最大 `maxBytes`（UTF-8）分を返す。先頭がマルチバイト文字の途中にならないよう、はみ出した分も切り捨てる */
+    tail(sessionId: string, maxBytes: number): string {
+      if (maxBytes <= 0) return ''
+      const pageSize = 64
+      const parts: Buffer[] = []
+      let collectedBytes = 0
+      let beforeSeq = Number.MAX_SAFE_INTEGER
+      // 新しい側から必要な分だけ読む。終了済みセッションの全ログを読み込まないため
+      while (collectedBytes < maxBytes) {
+        const rows = db.prepare('SELECT seq, chunk FROM session_logs WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?')
+          .all(sessionId, beforeSeq, pageSize) as Row[]
+        if (rows.length === 0) break
+        for (const row of rows) {
+          const bytes = Buffer.from(row.chunk as string)
+          parts.unshift(bytes)
+          collectedBytes += bytes.length
+          beforeSeq = row.seq
+        }
+      }
+      const joined = Buffer.concat(parts)
+      let start = Math.max(0, joined.length - maxBytes)
+      while (start < joined.length && (joined[start]! & 0b1100_0000) === 0b1000_0000) start++
+      return joined.subarray(start).toString()
+    },
   }
 }
 

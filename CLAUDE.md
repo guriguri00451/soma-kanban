@@ -3,6 +3,7 @@
 ## セットアップ・確認
 - セットアップ: `npm install`
 - 確認: `npm run typecheck && npm test && npm run build`
+- shared は server の `pretest` / `pretypecheck` で自動ビルドされる
 - 開発: `npm run dev`（server :4317 + Vite。Vite は `/api` を server へ proxy）
 
 ## 構成

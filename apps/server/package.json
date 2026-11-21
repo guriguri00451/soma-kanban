@@ -7,13 +7,17 @@
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "build": "tsc -p tsconfig.build.json",
+    "pretest": "npm run build -w @soma-kanban/shared",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "pretypecheck": "npm run build -w @soma-kanban/shared",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/fix-pty-helper.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
     "@soma-kanban/shared": "*",
-    "hono": "^4.7.0"
+    "hono": "^4.7.0",
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
