@@ -2,6 +2,7 @@
   import type { ApiClient } from '../../lib/api/client'
   import type { Stores } from '../../lib/stores'
   import { modal } from '../board/modal'
+  import NotifySettings from '../notify/NotifySettings.svelte'
   import PresetsSection from './PresetsSection.svelte'
   import ProjectsSection from './ProjectsSection.svelte'
   import ScanRootsSection from './ScanRootsSection.svelte'
@@ -26,6 +27,7 @@
       <ScanRootsSection {api} {stores} />
       <ProjectsSection {api} {stores} />
       <PresetsSection {api} />
+      <NotifySettings />
     </div>
   </div>
 </div>

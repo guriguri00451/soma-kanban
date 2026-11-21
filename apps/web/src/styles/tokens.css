@@ -45,6 +45,12 @@
   --dialog-width-wide: 46rem;
   --toast-width: 22rem;
 
+  --color-preview-bg: #0b0d10;
+  --play-fill-height: 60vh;
+  --play-spinner-size: 1.25rem;
+  --notify-panel-width: 24rem;
+  --notify-panel-max-height: 60vh;
+
   --z-banner: 20;
   --z-modal: 40;
   --z-toast: 50;

@@ -7,6 +7,7 @@ import {
   type TaskColumn,
 } from '@soma-kanban/shared'
 import { createFixtures, type MockFixtures } from './fixtures'
+import { createMockPlay } from './mock-play'
 
 /**
  * サーバ無しで画面を動かすためのモック。`fetch` と `WebSocket` を差し替えるので、
@@ -68,6 +69,11 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
   const failures: Array<{ match: string; code: ApiErrorCode; message: string }> = []
   const sockets = new Set<MockWebSocket>()
   const requests: string[] = []
+  const emitMessage = (message: ServerMessage) => {
+    const data = JSON.stringify(message)
+    for (const socket of sockets) socket.onmessage?.({ data })
+  }
+  const playMock = createMockPlay(emitMessage)
 
   class MockWebSocket {
     onopen: (() => void) | null = null
@@ -102,6 +108,9 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
       const failure = failures.splice(failureIndex, 1)[0]!
       return errorResponse(failure.code, failure.message)
     }
+
+    const play = playMock.handle(method, path)
+    if (play) return json(200, { play })
 
     const segments = path.split('/').filter(Boolean).slice(1) // 先頭の "api" を除く
     const [resource, id, action] = segments.map(decodeURIComponent)
@@ -205,10 +214,7 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
       return handle((init?.method ?? 'GET').toUpperCase(), url, init)
     }) as typeof fetch,
     WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
-    emit(message) {
-      const data = JSON.stringify(message)
-      for (const socket of sockets) socket.onmessage?.({ data })
-    },
+    emit: emitMessage,
     failNext(match, code, message) {
       failures.push({ match, code, message })
     },
