@@ -1,0 +1,17 @@
+import type { TaskColumn } from './models.js'
+
+/** 最後の出力からこの時間が経つと `waiting` と判定する（T-007） */
+export const DEFAULT_IDLE_MS = 5000
+export const DEFAULT_PORT = 4317
+
+/** 配列の順序がそのまま画面の列の順序になる */
+export const COLUMNS: ReadonlyArray<{ id: TaskColumn; label: string }> = [
+  { id: 'todo', label: 'Todo' },
+  { id: 'in_progress', label: 'In Progress' },
+  { id: 'review', label: 'Review' },
+  { id: 'done', label: 'Done' },
+]
+
+/** `pty:resize` の cols/rows の許容範囲。サーバ側の検証と画面側の送信で揃える */
+export const PTY_SIZE_MIN = 1
+export const PTY_SIZE_MAX = 1000
