@@ -22,11 +22,11 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 
 ### T-002 共有の型と API 契約
 - 種類: logic
-- やること: `packages/shared` にデータモデル（architecture.md）、REST のリクエスト/レスポンスの型、WS メッセージの型（`pty:data` / `pty:input` / `pty:resize` / `session:status` / `task:moved` / `media:added` / `play:ready` / `notify`）を定義する。WS メッセージには型ガードを付ける
+- やること: `packages/shared` にデータモデル（architecture.md）、REST のリクエスト/レスポンスの型、WS メッセージの型（`pty:data` / `pty:input` / `pty:resize` / `session:status` / `task:moved` / `media:added` / `play:state` / `notify`）を定義する。WS メッセージには型ガードを付ける
 - 触ってよいファイル: `packages/shared/**`
 - 完成の条件: 型ガードのテストが通る
 - 依存: T-001
-- 状態: pending
+- 状態: completed
 
 ### T-003 Store（node:sqlite）
 - 種類: logic
