@@ -1,0 +1,184 @@
+import type {
+  AgentPreset,
+  Annotation,
+  Media,
+  PlayConfig,
+  Project,
+  ScanRoot,
+  Session,
+  SessionLog,
+  Stroke,
+  Task,
+  TaskColumn,
+} from './models.js'
+
+export const API_PATHS = {
+  projects: '/api/projects',
+  project: (projectId: string) => `/api/projects/${projectId}`,
+  projectsRescan: '/api/projects/rescan',
+  scanRoots: '/api/scan-roots',
+  scanRoot: (rootId: string) => `/api/scan-roots/${rootId}`,
+
+  tasks: '/api/tasks',
+  task: (taskId: string) => `/api/tasks/${taskId}`,
+  taskMove: (taskId: string) => `/api/tasks/${taskId}/move`,
+  taskSessions: (taskId: string) => `/api/tasks/${taskId}/sessions`,
+  taskMedia: (taskId: string) => `/api/tasks/${taskId}/media`,
+
+  sessions: '/api/sessions',
+  session: (sessionId: string) => `/api/sessions/${sessionId}`,
+  sessionStop: (sessionId: string) => `/api/sessions/${sessionId}/stop`,
+  sessionLogs: (sessionId: string) => `/api/sessions/${sessionId}/logs`,
+
+  presets: '/api/presets',
+  preset: (presetId: string) => `/api/presets/${presetId}`,
+
+  taskPlay: (taskId: string) => `/api/tasks/${taskId}/play`,
+  taskPlayStop: (taskId: string) => `/api/tasks/${taskId}/play/stop`,
+  projectPlayConfig: (projectId: string) => `/api/projects/${projectId}/play-config`,
+
+  mediaFile: (mediaId: string) => `/api/media/${mediaId}/file`,
+  annotations: '/api/annotations',
+
+  hook: (event: HookEvent) => `/api/hooks/${event}`,
+} as const
+
+// ---- 共通 ----
+
+export const API_ERROR_CODES = [
+  'unauthorized',
+  'forbidden',
+  'bad_request',
+  'not_found',
+  'conflict',
+  'session_not_running',
+  'git_error',
+  'play_failed',
+  'internal_error',
+] as const
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number]
+
+export interface ApiErrorBody {
+  error: { code: ApiErrorCode; message: string }
+}
+
+// ---- プロジェクト ----
+
+export type ListProjectsResponse = { projects: Project[] }
+export interface CreateProjectRequest {
+  path: string
+  name?: string
+}
+export type CreateProjectResponse = { project: Project }
+
+export type ListScanRootsResponse = { scanRoots: ScanRoot[] }
+export interface CreateScanRootRequest {
+  path: string
+}
+export type CreateScanRootResponse = { scanRoot: ScanRoot }
+/** DELETE /api/scan-roots/:id → 204 No Content */
+
+export type RescanResponse = { projects: Project[] }
+
+// ---- タスク ----
+
+/** GET /api/tasks?projectId=... （省略時は全件） */
+export interface ListTasksQuery {
+  projectId?: string
+}
+export type ListTasksResponse = { tasks: Task[] }
+
+export interface CreateTaskRequest {
+  projectId: string
+  title: string
+  description?: string
+  createWorktree: boolean
+}
+export type CreateTaskResponse = { task: Task }
+
+export interface UpdateTaskRequest {
+  title?: string
+  description?: string
+}
+export type UpdateTaskResponse = { task: Task }
+
+export interface MoveTaskRequest {
+  column: TaskColumn
+  order: number
+}
+export type MoveTaskResponse = { task: Task }
+/** DELETE /api/tasks/:id → 204 No Content */
+
+// ---- セッション ----
+
+export interface StartSessionRequest {
+  taskId: string
+  presetId: string
+}
+export type StartSessionResponse = { session: Session }
+export type StopSessionResponse = { session: Session }
+
+/** GET /api/sessions?taskId=... （省略時は全件） */
+export interface ListSessionsQuery {
+  taskId?: string
+}
+export type ListSessionsResponse = { sessions: Session[] }
+
+/** GET /api/sessions/:id/logs?afterSeq=N（afterSeq より後ろを返す） */
+export interface GetSessionLogsQuery {
+  afterSeq?: number
+}
+export type GetSessionLogsResponse = { logs: SessionLog[] }
+
+// ---- AgentPreset ----
+
+export type ListPresetsResponse = { presets: AgentPreset[] }
+export type CreatePresetRequest = Omit<AgentPreset, 'id'>
+export type CreatePresetResponse = { preset: AgentPreset }
+export type UpdatePresetRequest = Partial<Omit<AgentPreset, 'id'>>
+export type UpdatePresetResponse = { preset: AgentPreset }
+/** DELETE /api/presets/:id → 204 No Content */
+
+// ---- Play ----
+
+export type PlayStatus = 'stopped' | 'starting' | 'ready' | 'failed'
+
+export interface PlayState {
+  taskId: string
+  status: PlayStatus
+  url?: string
+  port?: number
+}
+
+/** POST /api/tasks/:id/play（起動。起動済みなら再起動） */
+export type StartPlayResponse = { play: PlayState }
+export type StopPlayResponse = { play: PlayState }
+/** GET /api/tasks/:id/play */
+export type GetPlayStateResponse = { play: PlayState }
+
+export type GetPlayConfigResponse = { config: PlayConfig }
+export type UpdatePlayConfigRequest = Omit<PlayConfig, 'projectId'>
+export type UpdatePlayConfigResponse = { config: PlayConfig }
+
+// ---- Media / 差し戻し ----
+
+export type ListMediaResponse = { media: Media[] }
+
+/** POST /api/annotations */
+export interface CreateAnnotationRequest {
+  mediaId: string
+  frameMs?: number
+  /** 書き込みを合成済みの PNG（base64、data: プレフィックスなし） */
+  renderedPngBase64: string
+  strokes: Stroke[]
+  comment: string
+}
+export type CreateAnnotationResponse = { annotation: Annotation }
+
+// ---- hooks ----
+
+export const HOOK_EVENTS = ['stop', 'notification'] as const
+export type HookEvent = (typeof HOOK_EVENTS)[number]
+export interface HookRequest {
+  sessionId: string
+}
