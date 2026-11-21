@@ -145,6 +145,13 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 依存: T-010, T-012〜T-015
 - 状態: pending
 
+## 後続タスクへの申し送り（レビューで決まったこと）
+- **T-010（結線）**: `createApp` の認証コンテキストから `hookTokens`・`consumeTicket`・`verifyUpgrade` を取り、`SessionManager` に `hookTokens` を渡す。`/api/hooks/:event` のハンドラでは、本文の `sessionId` を `isHookRequestForSession(c, sessionId)` で確認する。サーバ終了時は、`SessionManager.shutdown()` の完了を待ってからプロセスを終了する（`main.ts` の強制終了の3秒より長くかかり得るため、待ち時間を見直す）。ルートはすべて `/api/*` の下に置く（認証は既定で拒否）
+- **T-011 追加修正（T-004 マージ後に新規タスク）**: 起動時に URL の `#code=` を読み、**直後に `history.replaceState` で消して**、`POST /api/auth/exchange` でセッショントークンに交換し `localStorage` に保存する。すべての API に `Authorization: Bearer` を付ける。WS は `POST /api/auth/ws-ticket` で取ったチケットを `?ticket=` で渡す（再接続のたびに取り直す）。Cookie は使わない。`apps/web/package.json` にも `pretest` / `pretypecheck`（shared のビルド）を足す
+- **T-015（レビューUI）**: `<img>` / `<video>` は Bearer を付けられないので、メディアは `fetch`（Bearer）→ `Blob` → `URL.createObjectURL` で表示する。使い終わったら `revokeObjectURL`。CSP は `img-src blob:` / `media-src blob:` を許可済み
+- **T-007（状態判定）**: `SessionManager.markStatus` / `onOutput` / `onStatus` を使う
+- **既知の許容**: 起動コード（1回限り・120秒）が `open` の引数に載る。他ユーザーが `ps` で見て先に交換できる余地があるが、1人用のローカルツールなので許容する
+
 ## 決定事項（承認時）
 - パッケージマネージャは npm workspaces
 - ワーカーは `npx playwright install chromium` を実行してよい（撮影と E2E に必要）
