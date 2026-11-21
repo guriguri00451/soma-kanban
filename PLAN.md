@@ -66,7 +66,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/status/**`
 - 完成の条件: `npm test -w apps/server -- status` が通る（集約ルール、手動優先、hook の優先を偽のタイマーで検証する）
 - 依存: T-003, T-006
-- 状態: pending
+- 状態: completed
 
 ### T-008 PlayService
 - 種類: logic
@@ -86,7 +86,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 
 ### T-010 REST / WS ルートの結線
 - 種類: logic
-- やること: T-003〜T-009 を `apps/server/src/http/routes/**` で API に結線する。WS はセッションごとの購読、全体イベントの配信、`/api/hooks/:event` の受け口
+- やること（追加: **`pty:subscribe` は冪等にする**。実 WsClient が再接続で購読を自動再送するうえ、TerminalPane も再接続時に `reset` して `subscribe` するため、同じ接続・同じセッションの二重 `subscribe` が来る。replay は最初の1回だけ送り、2回目以降は無視する）: T-003〜T-009 を `apps/server/src/http/routes/**` で API に結線する。WS はセッションごとの購読、全体イベントの配信、`/api/hooks/:event` の受け口
 - 触ってよいファイル: `apps/server/src/http/routes/**`, `apps/server/src/main.ts`
 - 完成の条件: `npm test -w apps/server -- routes` が通る（主要な API の結合テスト）
 - 依存: T-004〜T-009
@@ -116,7 +116,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 完成の条件: コンポーネントテスト（WS はモック）が通る
 - 見た目の条件: カードを開いたターミナルのパネルを 1280px で確認
 - 依存: T-011
-- 状態: pending
+- 状態: needs-human-review
 
 ### T-014 web: Play プレビューと通知
 - 種類: ui
@@ -125,7 +125,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 完成の条件: コンポーネントテストが通る
 - 見た目の条件: プレビューのパネルを 1280px で確認
 - 依存: T-011
-- 状態: pending
+- 状態: needs-human-review
 
 ### T-015 web: レビューギャラリーと赤ペン
 - 種類: ui

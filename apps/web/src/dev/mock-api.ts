@@ -1,12 +1,16 @@
 import {
   type AgentPreset,
   type ApiErrorCode,
+  type ClientMessage,
   type Project,
   type ServerMessage,
+  type Session,
   type Task,
   type TaskColumn,
 } from '@soma-kanban/shared'
 import { createFixtures, type MockFixtures } from './fixtures'
+import { createMockPlay } from './mock-play'
+import { createMockTerminal } from './mock-terminal'
 
 /**
  * サーバ無しで画面を動かすためのモック。`fetch` と `WebSocket` を差し替えるので、
@@ -68,6 +72,12 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
   const failures: Array<{ match: string; code: ApiErrorCode; message: string }> = []
   const sockets = new Set<MockWebSocket>()
   const requests: string[] = []
+  const emitMessage = (message: ServerMessage) => {
+    const data = JSON.stringify(message)
+    for (const socket of sockets) socket.onmessage?.({ data })
+  }
+  const playMock = createMockPlay(emitMessage)
+  const terminal = createMockTerminal()
 
   class MockWebSocket {
     onopen: (() => void) | null = null
@@ -83,7 +93,9 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
         this.onopen?.()
       }, 0)
     }
-    send(): void {}
+    send(raw: string): void {
+      terminal.handle(JSON.parse(raw) as ClientMessage, (message) => this.onmessage?.({ data: JSON.stringify(message) }))
+    }
     close(): void {
       this.readyState = 3
       sockets.delete(this)
@@ -102,6 +114,9 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
       const failure = failures.splice(failureIndex, 1)[0]!
       return errorResponse(failure.code, failure.message)
     }
+
+    const play = playMock.handle(method, path)
+    if (play) return json(200, { play })
 
     const segments = path.split('/').filter(Boolean).slice(1) // 先頭の "api" を除く
     const [resource, id, action] = segments.map(decodeURIComponent)
@@ -175,6 +190,24 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
           const taskId = url.searchParams.get('taskId')
           return json(200, { sessions: state.sessions.filter((s) => taskId === null || s.taskId === taskId) })
         }
+        if (method === 'POST' && !id) {
+          const session: Session = {
+            id: newId('s'),
+            taskId: String(body.taskId),
+            presetId: String(body.presetId),
+            status: 'running',
+            startedAt: new Date().toISOString(),
+          }
+          state.sessions.push(session)
+          return json(201, { session })
+        }
+        if (method === 'POST' && action === 'stop') {
+          const index = state.sessions.findIndex((s) => s.id === id)
+          if (index < 0) return errorResponse('not_found', `セッション ${id} が見つかりません`)
+          const stopped: Session = { ...state.sessions[index]!, status: 'exited', exitCode: 0, endedAt: new Date().toISOString() }
+          state.sessions[index] = stopped
+          return json(200, { session: stopped })
+        }
         break
       }
       case 'presets': {
@@ -205,10 +238,7 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
       return handle((init?.method ?? 'GET').toUpperCase(), url, init)
     }) as typeof fetch,
     WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
-    emit(message) {
-      const data = JSON.stringify(message)
-      for (const socket of sockets) socket.onmessage?.({ data })
-    },
+    emit: emitMessage,
     failNext(match, code, message) {
       failures.push({ match, code, message })
     },
