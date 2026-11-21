@@ -1,0 +1,5 @@
+export { SessionManager, SessionNotRunningError, SessionStartError } from './manager.js'
+export type { SessionEvent, SessionManagerOptions } from './manager.js'
+export { buildClaudeHooksSettings } from './hooks.js'
+export { seedDefaultPresets } from './presets.js'
+export type { PtyExit, PtyFactory, PtyProcess, PtySpawnOptions } from './pty.js'
