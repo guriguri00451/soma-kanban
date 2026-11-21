@@ -7,7 +7,9 @@
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "build": "tsc -p tsconfig.build.json",
+    "pretest": "npm run build -w @soma-kanban/shared",
     "test": "vitest run",
+    "pretypecheck": "npm run build -w @soma-kanban/shared",
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/fix-pty-helper.mjs"
   },
