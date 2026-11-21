@@ -2,9 +2,10 @@ import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { createApp } from '../app.js'
+import { API_BODY_LIMIT_BYTES, EXCHANGE_BODY_LIMIT_BYTES, createApp, isHookRequestForSession } from '../app.js'
 import { LAUNCH_CODE_TTL_MS, WS_TICKET_TTL_MS, createAuthContext } from './auth.js'
 import { verifyUpgrade } from './upgrade.js'
+import { HookTokenRegistry } from './hook-tokens.js'
 
 const TOKEN = 'a'.repeat(64)
 const PORT = 4317
@@ -15,6 +16,12 @@ let clock = 1_000_000
 const auth = createAuthContext({ token: TOKEN, port: PORT, now: () => clock })
 const app = createApp({ token: TOKEN, port: PORT, auth })
 app.get('/api/test-new-route', (c) => c.json({ secret: true }))
+app.post('/api/hooks/stop', async (c) => {
+  const body = (await c.req.json()) as { sessionId: string }
+  return c.json({ matches: isHookRequestForSession(c, body.sessionId) })
+})
+app.post('/api/tasks', (c) => c.json({ created: true }))
+app.post('/api/echo', async (c) => c.json({ length: (await c.req.text()).length }))
 app.get('/api/boom', () => {
   throw new Error('boom')
 })
@@ -378,5 +385,120 @@ describe('static serving', () => {
   it('adds security headers to API responses too', async () => {
     const res = await request('/api/health')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  })
+})
+
+describe('body limits', () => {
+  const chunkedBody = (totalBytes: number, chunkBytes = 64 * 1024) => {
+    let sent = 0
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= totalBytes) return controller.close()
+        const size = Math.min(chunkBytes, totalBytes - sent)
+        sent += size
+        controller.enqueue(new Uint8Array(size))
+      },
+    })
+  }
+  const postChunked = (path: string, totalBytes: number, headers: Record<string, string> = {}) =>
+    app.request(`http://127.0.0.1:${PORT}${path}`, {
+      method: 'POST',
+      headers: { Host: HOST, 'Transfer-Encoding': 'chunked', ...headers },
+      body: chunkedBody(totalBytes),
+      // @ts-expect-error Node の fetch はストリーム本文に duplex 指定が必要（lib.dom の型に無い）
+      duplex: 'half',
+    })
+
+  it('returns 413 for an exchange body over 1KB', async () => {
+    const res = await request('/api/auth/exchange', {}, 'POST', { code: 'x'.repeat(EXCHANGE_BODY_LIMIT_BYTES + 1) })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({ error: { code: 'bad_request', message: expect.stringContaining('1024') } })
+  })
+
+  it('returns 413 for an API body over 25MB, before authentication', async () => {
+    const res = await request('/api/echo', { 'Content-Type': 'text/plain' }, 'POST', 'x'.repeat(API_BODY_LIMIT_BYTES))
+    // JSON.stringify が引用符 2 文字を足すので上限を超える
+    expect(res.status).toBe(413)
+    expect(res.headers.get('x-frame-options')).toBe('DENY')
+  })
+
+  it('accepts an authenticated API body under the limit', async () => {
+    const res = await request('/api/echo', bearer(TOKEN), 'POST', 'x'.repeat(1024 * 1024))
+    expect(res.status).toBe(200)
+  })
+
+  it('aborts chunked uploads without Content-Length once the limit is exceeded', async () => {
+    const res = await postChunked('/api/auth/exchange', EXCHANGE_BODY_LIMIT_BYTES * 4)
+    expect(res.status).toBe(413)
+  })
+
+  it('aborts chunked uploads over 25MB on other API paths even when unauthenticated', async () => {
+    const res = await postChunked('/api/echo', API_BODY_LIMIT_BYTES + 1)
+    expect(res.status).toBe(413)
+  })
+})
+
+describe('HookTokenRegistry', () => {
+  it('verifies an issued token and rejects unknown ones', () => {
+    const registry = new HookTokenRegistry()
+    const token = registry.issue('s1')
+    expect(token).toMatch(/^[0-9a-f]{64}$/)
+    expect(registry.verify(token)).toEqual({ sessionId: 's1' })
+    expect(registry.verify('f'.repeat(64))).toBeUndefined()
+  })
+
+  it('invalidates the old token when the same session is issued again', () => {
+    const registry = new HookTokenRegistry()
+    const oldToken = registry.issue('s1')
+    const newToken = registry.issue('s1')
+    expect(registry.verify(oldToken)).toBeUndefined()
+    expect(registry.verify(newToken)).toEqual({ sessionId: 's1' })
+  })
+
+  it('invalidates the token on revoke and ignores unknown sessions', () => {
+    const registry = new HookTokenRegistry()
+    const token = registry.issue('s1')
+    registry.revoke('unknown')
+    registry.revoke('s1')
+    expect(registry.verify(token)).toBeUndefined()
+  })
+})
+
+describe('hook tokens in the HTTP layer', () => {
+  const hookPost = (path: string, token: string, body: unknown = { sessionId: 's1' }) =>
+    request(path, bearer(token), 'POST', body)
+
+  it('lets a hook token call POST /api/hooks/stop and exposes the session match', async () => {
+    const token = auth.hookTokens.issue('s1')
+    const matching = await hookPost('/api/hooks/stop', token, { sessionId: 's1' })
+    const mismatching = await hookPost('/api/hooks/stop', token, { sessionId: 's2' })
+    expect(matching.status).toBe(200)
+    expect(await matching.json()).toEqual({ matches: true })
+    expect(await mismatching.json()).toEqual({ matches: false })
+  })
+
+  it('treats the master token as matching any session', async () => {
+    const res = await hookPost('/api/hooks/stop', TOKEN, { sessionId: 'anything' })
+    expect(await res.json()).toEqual({ matches: true })
+  })
+
+  it('rejects a hook token on other paths and methods', async () => {
+    const token = auth.hookTokens.issue('s1')
+    expect((await request('/api/health', bearer(token))).status).toBe(401)
+    expect((await hookPost('/api/tasks', token)).status).toBe(401)
+    expect((await request('/api/hooks/stop', bearer(token), 'GET')).status).toBe(401)
+    expect((await hookPost('/api/auth/ws-ticket', token)).status).toBe(401)
+    expect((await hookPost('/api/hooks/stop/extra', token)).status).toBe(401)
+    expect((await hookPost('/api/hooks/%2e%2e%2ftasks', token)).status).toBe(401)
+  })
+
+  it('rejects revoked, replaced and made-up hook tokens', async () => {
+    const revoked = auth.hookTokens.issue('s1')
+    auth.hookTokens.revoke('s1')
+    const replaced = auth.hookTokens.issue('s2')
+    auth.hookTokens.issue('s2')
+    expect((await hookPost('/api/hooks/stop', revoked)).status).toBe(401)
+    expect((await hookPost('/api/hooks/stop', replaced)).status).toBe(401)
+    expect((await hookPost('/api/hooks/stop', 'f'.repeat(64))).status).toBe(401)
   })
 })

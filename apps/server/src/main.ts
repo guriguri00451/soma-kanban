@@ -24,7 +24,7 @@ const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
 const app = createApp({ token, port, auth, webDistDir: existsSync(webDistDir) ? webDistDir : undefined })
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
-  // フラグメントなのでサーバ・履歴・Referer に残らない
+  // フラグメントはサーバにも Referer にも送られない（アクセスログに残らない）。ただしブラウザの履歴・セッション復元には残るので、web 側が読んだ直後に history.replaceState で消す
   const url = `http://${HOST}:${port}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
   // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
   console.log(`soma-kanban server listening. Open: ${url}`)

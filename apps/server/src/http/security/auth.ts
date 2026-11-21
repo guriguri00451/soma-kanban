@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { isValidToken } from './guard.js'
+import { HookTokenRegistry } from './hook-tokens.js'
 
 export const LAUNCH_CODE_TTL_MS = 120_000
 export const WS_TICKET_TTL_MS = 30_000
@@ -20,6 +21,8 @@ export interface AuthContext {
   exchangeLaunchCode(code: string): string | null
   /** マスターまたは発行済みセッショントークンか */
   isAuthorizedToken(candidate: string | undefined): boolean
+  /** hooks 専用トークン。T-010 が SessionManager に渡す */
+  readonly hookTokens: HookTokenRegistry
   issueWsTicket(): string
   consumeTicket(ticket: string): boolean
 }
@@ -43,6 +46,7 @@ export function createAuthContext(options: AuthContextOptions): AuthContext {
   return {
     port: options.port,
     launchCode,
+    hookTokens: new HookTokenRegistry(),
 
     exchangeLaunchCode(code) {
       if (isLaunchCodeConsumed || now() >= launchCodeExpiresAt) return null

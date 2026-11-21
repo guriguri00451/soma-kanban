@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import {
   API_PATHS,
   type ApiErrorBody,
@@ -17,6 +18,16 @@ import {
 import { SECURITY_HEADERS } from './security/headers.js'
 import { loadStaticFile } from './security/static.js'
 
+export interface AppEnv {
+  Variables: {
+    /** hook トークンで通ったときだけ入る。フル権限の認証では undefined */
+    hookSessionId?: string
+  }
+}
+
+export const EXCHANGE_BODY_LIMIT_BYTES = 1024
+export const API_BODY_LIMIT_BYTES = 25 * 1024 * 1024
+
 export interface AppOptions {
   /** マスタートークン（Bearer 専用。ブラウザには渡さない） */
   token: string
@@ -30,9 +41,22 @@ export interface AppOptions {
 // 注意: API は `/api` の下にだけ作る。`/api` 以外のルートは認証の外になる（GET/HEAD は静的配信扱い）
 const PUBLIC_API_PATHS: ReadonlySet<string> = new Set([API_PATHS.authExchange])
 
-function errorResponse(c: Context, status: 400 | 401 | 403 | 404 | 500, code: ApiErrorCode, message: string) {
+function errorResponse(c: Context, status: 400 | 413 | 401 | 403 | 404 | 500, code: ApiErrorCode, message: string) {
   const body: ApiErrorBody = { error: { code, message } }
   return c.json(body, status)
+}
+
+// POST /api/hooks/<event> だけが hook トークンの対象。生のパスで厳密に判定し、
+// 表記ゆれ（%2f・大文字小文字など）は fail closed（= hook トークンでは通さない）にする
+const HOOK_PATH_PATTERN = /^\/api\/hooks\/[A-Za-z0-9_-]+$/
+
+/**
+ * hooks のハンドラ用。本文の sessionId が、認証に使われた hook トークンのセッションと一致するか。
+ * フル権限（マスター・セッショントークン）で認証されたリクエストは確認なしで true（hooks のテスト用）
+ */
+export function isHookRequestForSession(c: Context<AppEnv>, bodySessionId: string): boolean {
+  const hookSessionId = c.get('hookSessionId')
+  return hookSessionId === undefined || hookSessionId === bodySessionId
 }
 
 function applySecurityHeaders(c: Context): void {
@@ -40,10 +64,10 @@ function applySecurityHeaders(c: Context): void {
   if (isApiLikePath(new URL(c.req.url).pathname)) c.header('Cache-Control', 'no-store')
 }
 
-export function createApp(options: AppOptions): Hono {
+export function createApp(options: AppOptions): Hono<AppEnv> {
   const { port, webDistDir } = options
   const auth = options.auth ?? createAuthContext({ token: options.token, port })
-  const app = new Hono()
+  const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
     await next()
@@ -60,6 +84,23 @@ export function createApp(options: AppOptions): Hono {
       return errorResponse(c, 403, 'forbidden', 'Origin is not allowed')
     }
     await next()
+  })
+
+  // 認証より前に本文サイズを制限する（未認証のリクエストに巨大な本文を読ませないため）。
+  // 公開の exchange は小さく、他は差し戻し PNG（base64）が入る分だけ大きくする
+  const limiters = new Map(
+    [EXCHANGE_BODY_LIMIT_BYTES, API_BODY_LIMIT_BYTES].map((maxSize) => [
+      maxSize,
+      bodyLimit({
+        maxSize,
+        onError: (c) =>
+          errorResponse(c, 413, 'bad_request', `Request body exceeds the limit of ${maxSize} bytes`),
+      }),
+    ]),
+  )
+  app.use('*', (c, next) => {
+    const isExchange = new URL(c.req.url).pathname === API_PATHS.authExchange
+    return limiters.get(isExchange ? EXCHANGE_BODY_LIMIT_BYTES : API_BODY_LIMIT_BYTES)!(c, next)
   })
 
   // WS の結線（T-010）が済むまでは、Upgrade を静的配信などに落とさず明示的に拒否する
@@ -79,8 +120,14 @@ export function createApp(options: AppOptions): Hono {
     const isPublicApi = method === 'POST' && PUBLIC_API_PATHS.has(pathname)
     const isPublicStatic = isReadMethod && !isApiLikePath(pathname)
     if (!isPublicApi && !isPublicStatic) {
-      if (!auth.isAuthorizedToken(extractBearerToken(c.req.header('authorization')))) {
-        return errorResponse(c, 401, 'unauthorized', 'Authentication required')
+      const bearer = extractBearerToken(c.req.header('authorization'))
+      if (!auth.isAuthorizedToken(bearer)) {
+        const hook =
+          bearer !== undefined && method === 'POST' && HOOK_PATH_PATTERN.test(pathname)
+            ? auth.hookTokens.verify(bearer)
+            : undefined
+        if (!hook) return errorResponse(c, 401, 'unauthorized', 'Authentication required')
+        c.set('hookSessionId', hook.sessionId)
       }
     }
     await next()
