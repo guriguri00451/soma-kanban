@@ -55,7 +55,9 @@
   let widthIndex = $state(DEFAULT_PEN_WIDTH_INDEX)
   let history = $state<StrokeHistory>(emptyHistory())
   let draft = $state<Stroke | undefined>()
-  let textDraft = $state<{ point: Point; value: string } | undefined>()
+  let textDraft = $state<{ point: Point } | undefined>()
+  // bind:value を textDraft の中に置くと、確定で textDraft が消えた瞬間にバインドが undefined を読んで落ちる
+  let textValue = $state('')
   let comment = $state('')
   let isSending = $state(false)
   let sendError = $state<string | undefined>()
@@ -170,13 +172,14 @@
 
   function startText(point: Point): void {
     commitText()
-    textDraft = { point, value: '' }
+    textValue = ''
+    textDraft = { point }
   }
 
   function commitText(): void {
     const current = textDraft
     textDraft = undefined
-    const text = current?.value.trim()
+    const text = textValue.trim()
     if (!current || !text) return
     history = addStroke(history, { tool: 'text', color, width: strokeWidth, points: [current.point], text })
   }
@@ -349,7 +352,7 @@
           class="text-input"
           type="text"
           aria-label="書き込む文字"
-          bind:value={textDraft.value}
+          bind:value={textValue}
           style:left="{textDisplay.left}px"
           style:top="{textDisplay.top}px"
           style:font-size="{textDisplay.fontSize}px"
