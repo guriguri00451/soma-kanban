@@ -52,12 +52,16 @@ export function resolveExecutable(command: string, env: Record<string, string>, 
  * node-pty の pid はセッションリーダーで、プロセスグループ ID でもある。
  * 子だけに送ると、SIGHUP を無視する孫（nohup など）が残るので、グループ全体に送る。
  * 親の終了後でも、グループに生き残りがいればシグナルは届く。いなければ ESRCH なので無視してよい。
+ * macOS は、すでに終了した（ゾンビだけ残った）グループへの kill(-pgid) に ESRCH ではなく EPERM を返すことがある。
+ * 対象は自分が起動した子のグループなので、権限が無いのではなく「グループが既に無い」ことを意味する。
+ * それ以外（EACCES など）は想定外なので握りつぶさず再 throw する。
  */
-function killProcessGroup(pid: number, signal: 'SIGHUP' | 'SIGKILL'): void {
+export function killProcessGroup(pid: number, signal: 'SIGHUP' | 'SIGKILL'): void {
   try {
     process.kill(-pid, signal)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== 'ESRCH' && code !== 'EPERM') throw error
   }
 }
 
