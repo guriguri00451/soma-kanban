@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import type { Server as HttpServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
@@ -8,6 +9,7 @@ import { createApp } from './http/app.js'
 import { createAuthContext } from './http/security/auth.js'
 import { createServices } from './services.js'
 import { openStore } from './store/index.js'
+import { attachWebSocket } from './ws/index.js'
 
 const DEFAULT_PORT = 4317
 // SessionManager が子プロセスを止めきるまでの猶予（SIGHUP→3秒→SIGKILL）より長くとる
@@ -49,6 +51,9 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   }
 })
 
+// serve() の戻り値は http.Server | Http2Server の union だが、createServer を渡していないので実体は http.Server
+const webSocket = attachWebSocket(server as HttpServer, services, auth)
+
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code === 'EADDRINUSE') {
     console.error(`Port ${port} is already in use on ${HOST}. Stop the other process or set PORT to a free port.`)
@@ -65,7 +70,14 @@ async function shutdown(): Promise<void> {
     process.exit(1)
   }, SHUTDOWN_TIMEOUT_MS)
   forceExit.unref()
-  // 開きっぱなしの接続（WS 等）で close が終わらなくても、サービスの停止は待つ
+  try {
+    // 最初に WS を 1001 で閉じる。開きっぱなしの WS があると server.close() が終わらないのと、
+    // サービス停止中に新しい購読が入らないようにするため
+    await webSocket.close()
+  } catch (error) {
+    console.error('websocket close failed:', error instanceof Error ? error.message : String(error))
+  }
+  // 残りの接続で close が終わらなくても、サービスの停止は待つ
   server.close()
   try {
     await services.shutdown()

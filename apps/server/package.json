@@ -17,10 +17,12 @@
     "@hono/node-server": "^1.14.0",
     "@soma-kanban/shared": "*",
     "hono": "^4.7.0",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
