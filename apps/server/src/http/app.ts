@@ -17,6 +17,8 @@ import {
 } from './security/guard.js'
 import { SECURITY_HEADERS } from './security/headers.js'
 import { loadStaticFile } from './security/static.js'
+import type { AppServices } from '../services.js'
+import { registerRoutes } from './routes/index.js'
 
 export interface AppEnv {
   Variables: {
@@ -35,6 +37,8 @@ export interface AppOptions {
   webDistDir?: string
   /** T-010 が app と verifyUpgrade / consumeTicket を同じ認証コンテキストから取るために渡す */
   auth?: AuthContext
+  /** 省略時は API ルートを足さない（認証まわりだけを試すテスト用） */
+  services?: AppServices
 }
 
 // 認証なしで通してよい API はここだけ（既定は拒否）。追加するときは必ずレビューを通すこと。
@@ -151,6 +155,8 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     const response: WsTicketResponse = { ticket: auth.issueWsTicket() }
     return c.json(response)
   })
+
+  if (options.services) registerRoutes(app, options.services)
 
   app.get('/api/health', (c) => c.json({ ok: true }))
 
