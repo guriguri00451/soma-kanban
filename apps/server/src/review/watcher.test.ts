@@ -61,7 +61,7 @@ let imported: Media[]
 
 const makeWatcher = (extra: Partial<ConstructorParameters<typeof ReviewWatcher>[0]> = {}) =>
   new ReviewWatcher({
-    store, storage, stableMs: STABLE_MS, timers: { set: timers.set, clear: timers.clear }, watchFs: fakeWatchFs(watchCalls), ...extra,
+    store, storage, stableMs: STABLE_MS, timers: { set: timers.set, clear: timers.clear }, watchFs: fakeWatchFs(watchCalls), rescanIntervalMs: 0, ...extra,
   })
 
 /** タイマーを 1 回発火して、始まった処理がすべて終わるまで待つ */
@@ -280,7 +280,7 @@ describe('ReviewWatcher', () => {
 
 describe('ReviewWatcher with the real fs.watch', () => {
   it('imports a file placed after watching started, once it is stable', async () => {
-    const real = new ReviewWatcher({ store, storage, stableMs: 20 })
+    const real = new ReviewWatcher({ store, storage, stableMs: 20, rescanIntervalMs: 100 })
     // イベントを待つ。タイムアウトは失敗時の打ち切りだけで、成功までの待ちには使わない
     const arrived = new Promise<Media>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('media was not imported')), REAL_EVENT_TIMEOUT_MS)

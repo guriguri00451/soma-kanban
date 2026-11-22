@@ -14,6 +14,7 @@ const DEFAULT_MAX_BYTES = 200 * 1024 * 1024
 const DEFAULT_MAX_COUNT_PER_TASK = 200
 const DEFAULT_MAX_TOTAL_BYTES_PER_TASK = 2 * 1024 * 1024 * 1024
 const CHUNK_BYTES = 64 * 1024
+const DEFAULT_RESCAN_INTERVAL_MS = 5_000
 
 export interface ReviewWatcherOptions {
   store: Store
@@ -27,6 +28,11 @@ export interface ReviewWatcherOptions {
   timers?: { set: typeof setTimeout; clear: typeof clearTimeout }
   /** テスト用。省略時は fs.watch。差し替えると、走査は rescan() を明示的に呼んだときだけ起きる */
   watchFs?: typeof fs.watch
+  /**
+   * 取りこぼし対策の定期走査の間隔（ms、0 で無効）。macOS の fs.watch は、監視開始の直後や高負荷時にイベントを
+   * 落とすことがあるため。本物の setInterval を使うので、timers を差し替えたテストでは 0 にする
+   */
+  rescanIntervalMs?: number
 }
 
 interface Snapshot { size: number; mtimeMs: number }
@@ -49,6 +55,9 @@ interface WatchState {
   fsWatcher: fs.FSWatcher | undefined
   timers: Map<string, NodeJS.Timeout>
   snapshots: Map<string, Snapshot>
+  /** 処理済み（取り込み・拒否・重複のいずれか）の状態。同じ状態のまま定期走査で何度もコピーしないため */
+  handled: Map<string, Snapshot>
+  rescanTimer: NodeJS.Timeout | undefined
 }
 
 class DuplicateMediaError extends Error {}
@@ -84,6 +93,7 @@ export class ReviewWatcher {
   private readonly maxTotalBytes: number
   private readonly timers: { set: typeof setTimeout; clear: typeof clearTimeout }
   private readonly watchFs: typeof fs.watch
+  private readonly rescanIntervalMs: number
   private readonly states = new Map<string, WatchState>()
   /** watch / unwatch のたびに進める世代。await をまたいだ古い watch が状態を作らないようにする */
   private readonly generations = new Map<string, number>()
@@ -102,6 +112,7 @@ export class ReviewWatcher {
     this.maxTotalBytes = options.maxTotalBytesPerTask ?? DEFAULT_MAX_TOTAL_BYTES_PER_TASK
     this.timers = options.timers ?? { set: setTimeout, clear: clearTimeout }
     this.watchFs = options.watchFs ?? fs.watch
+    this.rescanIntervalMs = options.rescanIntervalMs ?? DEFAULT_RESCAN_INTERVAL_MS
   }
 
   /** `workdir` は `task.worktreePath ?? project.path`。監視するのは `<workdir>/.soma/review` */
@@ -157,6 +168,7 @@ export class ReviewWatcher {
 
   private deactivate(state: WatchState): void {
     state.active = false
+    clearInterval(state.rescanTimer)
     state.fsWatcher?.close()
     for (const timer of state.timers.values()) this.timers.clear(timer)
     state.timers.clear()
@@ -188,7 +200,7 @@ export class ReviewWatcher {
 
     const state: WatchState = {
       taskId, sessionId, reviewDir, ledger, active: true, fsWatcher: undefined,
-      timers: new Map(), snapshots: new Map(),
+      timers: new Map(), snapshots: new Map(), handled: new Map(), rescanTimer: undefined,
     }
     this.states.set(taskId, state)
     try {
@@ -208,6 +220,10 @@ export class ReviewWatcher {
       for (const name of await fsp.readdir(reviewDir)) await this.observe(state, name)
     } catch (error) {
       warn(`scan-failed:${errorCode(error)}`)
+    }
+    if (this.rescanIntervalMs > 0 && state.active) {
+      state.rescanTimer = setInterval(() => { void this.rescan(taskId) }, this.rescanIntervalMs)
+      state.rescanTimer.unref()
     }
   }
 
@@ -239,6 +255,11 @@ export class ReviewWatcher {
       return
     }
     if (!state.active) return
+    const handled = state.handled.get(name)
+    if (handled && handled.size === snapshot.size && handled.mtimeMs === snapshot.mtimeMs) return
+    const waiting = state.snapshots.get(name)
+    // 同じ状態でタイマーが既に待っているなら張り直さない（定期走査で安定待ちが延び続けないように）
+    if (waiting && state.timers.has(name) && waiting.size === snapshot.size && waiting.mtimeMs === snapshot.mtimeMs) return
     this.arm(state, name, snapshot)
   }
 
@@ -269,6 +290,7 @@ export class ReviewWatcher {
       return
     }
     state.snapshots.delete(name)
+    state.handled.set(name, current)
     const job = this.importQueue.catch(() => undefined).then(() => this.importFile(state, name))
     this.importQueue = job
     try {
