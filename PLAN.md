@@ -7,6 +7,28 @@
 - Opus の最終レビュー対象: T-004（認証まわり）、T-006（プロセス起動・外部入力をPTYへ流す処理）
 - 全タスク共通の完成条件: `npm run typecheck && npm test` が通ること（下の各条件に追加で必要）
 
+## 再開メモ（2026-11-22 に一時停止）
+**再開のしかた**: このリポジトリで Claude Code を開き、`/coordinator`（または `/coordinator-sonnet`）で「PLAN.md と PROGRESS.md を読んで、再開メモの続きから進めて」と頼む。状態はすべてファイルとブランチにある（統合ブランチ `orch/v1`、Run `run_101f8f813aef`）。
+
+**止めた時点の状態**
+- 完了・`orch/v1` にマージ済み: T-001〜T-008、T-011、T-011b、T-012〜T-015、T-010a。統合テストは server 367 / web 371 / shared 64 で、すべて通っている
+- 見た目の確認待ち（`needs-human-review`）: T-012 ボード、T-013 ターミナル、T-014 Play・通知、T-015 レビュー・赤ペン。確認用 URL は `npm run dev -w @soma-kanban/web` → `http://localhost:5173/?mock`（`&panel=terminal` / `&panel=play` / `&notify` / `&panel=review`）。**`localhost` で開くこと**（Vite は `127.0.0.1` で待ち受けない）
+- 作業中だったもの（止める直前）: T-009 の再レビュー（Opus、dispatch `ctx_0dc1f06db24e`、worktree `t-009-review`）と、T-010b WebSocket（Sonnet、dispatch `ctx_ebea2d1490de`、worktree `t-010b-ws`）。この2つの結果が出たら判定とマージまでやって止める、という指示だった。結果の確認は `orca orchestration check --run run_101f8f813aef`。受信済みの報告は `orca orchestration inbox --run run_101f8f813aef`
+- T-009 はまだ `orch/v1` に**入っていない**（ブランチ `t-009-review`、最新コミット `675ed87`）。再レビューが OK なら `git merge --no-ff t-009-review`、指摘があれば直してから
+
+**再開後の手順**
+1. 上の2つの結果を確認する。T-009 は OK ならマージ（指摘があれば修正依頼）。T-010b は `rm -rf packages/shared/dist` → `npm run typecheck && npm test && npm run build`、`npm test -w @soma-kanban/server` を連続で複数回、実サーバと `ws` で実際に接続して確かめてからマージ
+2. T-010c（メディア・差し戻しのルートと撮影・取り込みの結線）。T-009 のマージ後。上の「T-010c への追加の注意」を指示に入れる
+3. T-016（`App.svelte` への結線と E2E）。`npm run dev` で実サーバにつなぐとき、Vite の proxy 経由だと Host が `localhost:5173` になり T-004 の Host/Origin 検証で 403 になる。dev 用の許可オリジン（環境変数）と proxy 設定を入れる。web の `aggregateSessionStatus` を shared のものに置き換える。T-011 の `tasks.move` は他のカードの order を返さないので、画面側は成功後に `tasks.load()` している
+4. 全体の最終確認（実サーバで、ボード→セッション→Play→レビュー→赤ペンの差し戻しまで）と、人間による見た目の確認。`master` への統合・push は人間が行う
+
+**運用上の注意（今回わかったこと）**
+- 判定はワーカーの報告を信用せず、必ず自分で `rm -rf packages/shared/dist` のあとに typecheck・test・build を実行する。**テストは1回では足りない**: T-006・T-009 で、macOS 固有の `kill` の EPERM や、偽タイマーと実 I/O の競合による不安定さが、繰り返し回して初めて見つかった（server 全体を5〜6回連続）
+- セキュリティに関わるタスク（認証・プロセス起動・外部入力の取り込み・撮影）は、Opus の読み取り専用レビューを必ず挟む。T-004 と T-009 で、自分の確認では見つからなかった high が見つかっている
+- 並行ワーカーが同じ `main.ts` / `mock-api.ts` に追記すると衝突する。意味の変わらない衝突でなければ、マージを取り消してワーカーに解消を頼む
+- ワーカーは Mac のスリープやネットワーク断・使用量の上限で止まることがある（`escalation` の `stopReason=errored`）。作業は worktree に残っているので、`orca orchestration send` で再開を頼む。作業が長いタスクは「こまめに commit」を指示に入れる
+- 指示文は、バッククォートを含む文章を `--body "..."` に直接入れるとシェルに実行される。長い指示はファイルに書いて `$(cat file)` で渡す
+
 ## 進め方
 T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と web（T-011〜T-015）を並行して進め、最後に T-016 で結合する。各タスクの依存は、それぞれの「依存」欄に書いてある。
 
