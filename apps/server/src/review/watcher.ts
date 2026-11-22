@@ -3,40 +3,61 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { Media } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
-import { MediaRejectedError, MediaTooLargeError, mediaTypeOf, type MediaStorage } from './media-storage.js'
+import {
+  extensionMatchesContentType, hashFile, MediaRejectedError, MediaTooLargeError, mediaTypeOf, sniffMediaType,
+  type MediaStorage,
+} from './media-storage.js'
+import { ensureSafeDirectory, UnsafePathError } from './safe-dir.js'
 
 const DEFAULT_STABLE_MS = 500
 const DEFAULT_MAX_BYTES = 200 * 1024 * 1024
+const DEFAULT_MAX_COUNT_PER_TASK = 200
+const DEFAULT_MAX_TOTAL_BYTES_PER_TASK = 2 * 1024 * 1024 * 1024
+const CHUNK_BYTES = 64 * 1024
 
 export interface ReviewWatcherOptions {
   store: Store
   storage: MediaStorage
   stableMs?: number
   maxBytes?: number
+  /** タスクごとの件数・合計サイズの上限（テストで小さくするため） */
+  maxCountPerTask?: number
+  maxTotalBytesPerTask?: number
 }
 
 interface Snapshot { size: number; mtimeMs: number }
 
+/** タスクの取り込み済みメディアの台帳。重複判定（内容のハッシュ）と容量の上限に使う */
+interface Ledger {
+  hashes: Set<string>
+  count: number
+  bytes: number
+  hasWarnedLimit: boolean
+}
+
 interface WatchState {
   taskId: string
   sessionId: string | undefined
+  /** `<workdir>/.soma/review` の realpath。ここ以外からは取り込まない */
   reviewDir: string
-  /** watch 時点の realpath。以降に reviewDir がすり替えられても、ここ以外からは取り込まない */
-  realDir: string
+  ledger: Ledger
   active: boolean
   fsWatcher: fs.FSWatcher | undefined
   timers: Map<string, NodeJS.Timeout>
   snapshots: Map<string, Snapshot>
 }
 
-/**
- * ファイル名・内容はエージェント由来の外部入力なので、ログには種類だけ出す。
- */
+class DuplicateMediaError extends Error {}
+class RejectedContentError extends Error {}
+class QuotaExceededError extends Error {}
+
+/** ファイル名・内容はエージェント由来の外部入力なので、ログには種類だけ出す */
 function warn(kind: string): void {
   console.warn(`[review] ${kind}`)
 }
 
-const CHUNK_BYTES = 64 * 1024
+const errorCode = (error: unknown): string =>
+  (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : 'unknown')
 
 /** サイズ分だけ読む。確認済みの fd から読むので、パスの差し替えの影響を受けない */
 async function* readChunks(handle: fsp.FileHandle, size: number): AsyncGenerator<Buffer> {
@@ -50,20 +71,20 @@ async function* readChunks(handle: fsp.FileHandle, size: number): AsyncGenerator
   }
 }
 
-function isSameSnapshot(a: Snapshot, b: Snapshot): boolean {
-  return a.size === b.size && a.mtimeMs === b.mtimeMs
-}
-
 export class ReviewWatcher {
   private readonly store: Store
   private readonly storage: MediaStorage
   private readonly stableMs: number
   private readonly maxBytes: number
+  private readonly maxCount: number
+  private readonly maxTotalBytes: number
   private readonly states = new Map<string, WatchState>()
+  /** watch / unwatch のたびに進める世代。await をまたいだ古い watch が状態を作らないようにする */
+  private readonly generations = new Map<string, number>()
   private readonly listeners = new Set<(media: Media) => void>()
-  /** 取り込み済みの「パス＋サイズ＋更新時刻」。unwatch → watch でも二重に取り込まないよう、タスクをまたいで保持する */
-  private readonly imported = new Map<string, Set<string>>()
   private readonly inFlight = new Set<Promise<unknown>>()
+  /** 取り込みは 1 つずつ。重複判定と容量の確認を、並行する取り込みがすり抜けないようにするため */
+  private importQueue: Promise<unknown> = Promise.resolve()
   private isDisposed = false
 
   constructor(options: ReviewWatcherOptions) {
@@ -71,15 +92,20 @@ export class ReviewWatcher {
     this.storage = options.storage
     this.stableMs = options.stableMs ?? DEFAULT_STABLE_MS
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
+    this.maxCount = options.maxCountPerTask ?? DEFAULT_MAX_COUNT_PER_TASK
+    this.maxTotalBytes = options.maxTotalBytesPerTask ?? DEFAULT_MAX_TOTAL_BYTES_PER_TASK
   }
 
-  watch(taskId: string, sessionId: string | undefined, reviewDir: string): void {
+  /** `workdir` は `task.worktreePath ?? project.path`。監視するのは `<workdir>/.soma/review` */
+  watch(taskId: string, sessionId: string | undefined, workdir: string): void {
     if (this.isDisposed) return
     this.unwatch(taskId)
-    this.track(this.start(taskId, sessionId, reviewDir))
+    const generation = (this.generations.get(taskId) ?? 0)
+    this.track(this.start(taskId, sessionId, workdir, generation))
   }
 
   unwatch(taskId: string): void {
+    this.generations.set(taskId, (this.generations.get(taskId) ?? 0) + 1)
     const state = this.states.get(taskId)
     if (!state) return
     this.deactivate(state)
@@ -100,8 +126,8 @@ export class ReviewWatcher {
     this.isDisposed = true
     for (const state of this.states.values()) this.deactivate(state)
     this.states.clear()
+    this.generations.clear()
     this.listeners.clear()
-    this.imported.clear()
   }
 
   private deactivate(state: WatchState): void {
@@ -117,22 +143,26 @@ export class ReviewWatcher {
     this.inFlight.add(tracked)
   }
 
-  private async start(taskId: string, sessionId: string | undefined, reviewDir: string): Promise<void> {
-    let realDir: string
+  private isCurrent(taskId: string, generation: number): boolean {
+    return !this.isDisposed && this.generations.get(taskId) === generation
+  }
+
+  private async start(taskId: string, sessionId: string | undefined, workdir: string, generation: number): Promise<void> {
+    let reviewDir: string
+    let ledger: Ledger
     try {
-      await fsp.mkdir(reviewDir, { recursive: true, mode: 0o700 })
-      // 監視対象自体がシンボリックリンクなら、別の場所を見に行ってしまうので拒否する
-      if ((await fsp.lstat(reviewDir)).isSymbolicLink()) { warn('review-dir-is-symlink'); return }
-      realDir = await fsp.realpath(reviewDir)
+      reviewDir = (await ensureSafeDirectory(workdir, ['.soma', 'review'])).realDir
+      if (!this.isCurrent(taskId, generation)) return
+      ledger = await this.buildLedger(taskId)
     } catch (error) {
-      warn(`watch-setup-failed:${(error as NodeJS.ErrnoException).code ?? 'unknown'}`)
+      warn(error instanceof UnsafePathError ? `unsafe-review-dir:${error.reason}` : `watch-setup-failed:${errorCode(error)}`)
       return
     }
-    // await の間に unwatch / 再 watch / dispose された場合は何もしない
-    if (this.isDisposed || this.states.has(taskId)) return
+    // 上の await の間に unwatch / 再 watch / dispose された場合は何も作らない
+    if (!this.isCurrent(taskId, generation)) return
 
     const state: WatchState = {
-      taskId, sessionId, reviewDir, realDir, active: true, fsWatcher: undefined,
+      taskId, sessionId, reviewDir, ledger, active: true, fsWatcher: undefined,
       timers: new Map(), snapshots: new Map(),
     }
     this.states.set(taskId, state)
@@ -142,18 +172,33 @@ export class ReviewWatcher {
         if (filename) this.track(this.observe(state, filename.toString()))
       })
       state.fsWatcher.on('error', (error: NodeJS.ErrnoException) => {
-        warn(`watch-error:${error.code ?? 'unknown'}`)
+        warn(`watch-error:${errorCode(error)}`)
         state.fsWatcher?.close()
       })
     } catch (error) {
-      warn(`watch-failed:${(error as NodeJS.ErrnoException).code ?? 'unknown'}`)
+      warn(`watch-failed:${errorCode(error)}`)
     }
 
     try {
       for (const name of await fsp.readdir(reviewDir)) await this.observe(state, name)
     } catch (error) {
-      warn(`scan-failed:${(error as NodeJS.ErrnoException).code ?? 'unknown'}`)
+      warn(`scan-failed:${errorCode(error)}`)
     }
+  }
+
+  /** 既存メディアのハッシュと容量を数える。サーバ再起動後に同じファイルを二重に取り込まないため */
+  private async buildLedger(taskId: string): Promise<Ledger> {
+    const ledger: Ledger = { hashes: new Set(), count: 0, bytes: 0, hasWarnedLimit: false }
+    for (const media of this.store.media.list({ taskId })) {
+      ledger.count++
+      try {
+        ledger.bytes += (await fsp.stat(media.path)).size
+        ledger.hashes.add(await hashFile(media.path))
+      } catch {
+        // 消えている・読めないメディアは重複判定の対象にできないだけ
+      }
+    }
+    return ledger
   }
 
   /** 変化を検知したら現在のサイズを記録し、stableMs 変化が無ければ取り込む */
@@ -165,7 +210,7 @@ export class ReviewWatcher {
       if (!stat.isFile()) return
       snapshot = { size: stat.size, mtimeMs: stat.mtimeMs }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') warn(`stat-failed:${(error as NodeJS.ErrnoException).code ?? 'unknown'}`)
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') warn(`stat-failed:${errorCode(error)}`)
       return
     }
     if (!state.active) return
@@ -194,76 +239,105 @@ export class ReviewWatcher {
       return
     }
     if (!state.active || state.timers.has(name)) return // 待っている間に新しい変化があった
-    if (!isSameSnapshot(before, current)) {
+    if (before.size !== current.size || before.mtimeMs !== current.mtimeMs) {
       this.arm(state, name, current) // まだ書き込み中
       return
     }
     state.snapshots.delete(name)
+    const job = this.importQueue.catch(() => undefined).then(() => this.importFile(state, name))
+    this.importQueue = job
     try {
-      await this.importFile(state, name)
+      await job
     } catch (error) {
-      warn(`import-failed:${(error as NodeJS.ErrnoException).code ?? (error as Error).name}`)
+      warn(`import-failed:${errorCode(error)}`)
     }
   }
 
   private async importFile(state: WatchState, name: string): Promise<void> {
-    const type = mediaTypeOf(path.extname(name))
-    if (!type) return
+    if (!state.active) return
+    const extension = path.extname(name)
+    if (!mediaTypeOf(extension)) return
     const filePath = path.join(state.reviewDir, name)
 
     const linkStat = await fsp.lstat(filePath)
     if (linkStat.isSymbolicLink()) { warn('symlink-rejected'); return }
     if (!linkStat.isFile()) return
     if (linkStat.size > this.maxBytes) { warn('too-large'); return }
+    if (this.isOverQuota(state, linkStat.size)) return
 
-    // reviewDir 自体が別の場所にすり替えられていないか、ファイルがその配下にあるかを確認する
+    // ディレクトリがすり替えられていないか、ファイルがその直下にあるかを確認する
     const realFile = await fsp.realpath(filePath)
-    if (await fsp.realpath(state.reviewDir) !== state.realDir || path.dirname(realFile) !== state.realDir) {
+    if (await fsp.realpath(state.reviewDir) !== state.reviewDir || path.dirname(realFile) !== state.reviewDir) {
       warn('outside-review-dir'); return
     }
 
     // lstat と open の間にすり替えられても、開いたあとの fstat で同じ実体か再確認する。
-    // O_NOFOLLOW で最終要素がシンボリックリンクなら open 自体を失敗させ、O_NONBLOCK で FIFO に塞がれないようにする
+    // O_NOFOLLOW で最終要素が symlink なら open 自体を失敗させ、O_NONBLOCK で FIFO に塞がれないようにする
     const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
     const handle = await fsp.open(filePath, flags)
     try {
       const opened = await handle.stat()
       if (!opened.isFile() || opened.dev !== linkStat.dev || opened.ino !== linkStat.ino) { warn('file-swapped'); return }
+      // ハードリンクは lstat では通常ファイルに見え、外のファイル（鍵など）の中身を読めてしまう
+      if (opened.nlink !== 1) { warn('hardlink-rejected'); return }
       if (opened.size > this.maxBytes) { warn('too-large'); return }
 
-      const key = `${realFile}|${opened.size}|${opened.mtimeMs}`
-      const seen = this.imported.get(state.taskId) ?? new Set<string>()
-      this.imported.set(state.taskId, seen)
-      if (seen.has(key)) return
-
-      let media: Media
-      try {
-        media = await this.storage.save({
-          taskId: state.taskId,
-          ...(state.sessionId !== undefined && { sessionId: state.sessionId }),
-          source: 'agent',
-          extension: path.extname(name),
-          content: readChunks(handle, opened.size),
-          maxBytes: this.maxBytes,
-          verify: async () => {
-            const after = await handle.stat()
-            return after.size === opened.size && after.mtimeMs === opened.mtimeMs && state.active && !this.isDisposed
-          },
-        })
-      } catch (error) {
-        if (error instanceof MediaRejectedError) {
-          // コピー中に書き換えられた。まだ監視中なら、安定してから取り込み直す
-          if (state.active) await this.observe(state, name)
-          return
-        }
-        if (error instanceof MediaTooLargeError) { warn('too-large'); return }
-        throw error
-      }
-      seen.add(key)
-      this.emit(media)
+      const media = await this.saveVerified(state, name, handle, opened)
+      if (media) this.emit(media)
+    } catch (error) {
+      if (error instanceof DuplicateMediaError) return
+      if (error instanceof RejectedContentError) { warn('content-mismatch'); return }
+      if (error instanceof QuotaExceededError) return
+      if (error instanceof MediaTooLargeError) { warn('too-large'); return }
+      throw error
     } finally {
       await handle.close()
     }
+  }
+
+  private async saveVerified(state: WatchState, name: string, handle: fsp.FileHandle, opened: fs.Stats): Promise<Media | undefined> {
+    const extension = path.extname(name)
+    let sha256 = ''
+    try {
+      const media = await this.storage.save({
+        taskId: state.taskId,
+        ...(state.sessionId !== undefined && { sessionId: state.sessionId }),
+        source: 'agent',
+        extension,
+        content: readChunks(handle, opened.size),
+        maxBytes: this.maxBytes,
+        verify: async (info) => {
+          // 拡張子と中身が合わないものは、画像・動画として配信させない
+          const sniffed = sniffMediaType(info.header)
+          if (!sniffed || !extensionMatchesContentType(extension, sniffed.contentType)) throw new RejectedContentError()
+          if (state.ledger.hashes.has(info.sha256)) throw new DuplicateMediaError()
+          sha256 = info.sha256
+          const after = await handle.stat()
+          return after.size === opened.size && after.mtimeMs === opened.mtimeMs && state.active && !this.isDisposed
+        },
+      })
+      state.ledger.hashes.add(sha256)
+      state.ledger.count++
+      state.ledger.bytes += opened.size
+      return media
+    } catch (error) {
+      if (error instanceof MediaRejectedError) {
+        // コピー中に書き換えられた。まだ監視中なら、安定してから取り込み直す
+        if (state.active) await this.observe(state, name)
+        return undefined
+      }
+      throw error
+    }
+  }
+
+  private isOverQuota(state: WatchState, incomingBytes: number): boolean {
+    const { ledger } = state
+    if (ledger.count < this.maxCount && ledger.bytes + incomingBytes <= this.maxTotalBytes) return false
+    if (!ledger.hasWarnedLimit) {
+      ledger.hasWarnedLimit = true
+      warn('task-media-limit-reached')
+    }
+    return true
   }
 
   private emit(media: Media): void {

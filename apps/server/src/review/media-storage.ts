@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -17,8 +17,31 @@ const MEDIA_TYPES: Readonly<Record<string, { kind: MediaKind; contentType: strin
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const HEADER_BYTES = 32
+const HASH_CHUNK_BYTES = 64 * 1024
 const DIR_MODE = 0o700
 const FILE_MODE = 0o600
+
+/** 中身（先頭バイト）から種類を判定する。拡張子は信用しない */
+export function sniffMediaType(header: Buffer): { kind: MediaKind; contentType: string } | undefined {
+  const startsWith = (bytes: number[], offset = 0) => bytes.every((byte, index) => header[offset + index] === byte)
+  const ascii = (offset: number, text: string) => header.subarray(offset, offset + text.length).toString('latin1') === text
+  if (startsWith([0x89, 0x50, 0x4e, 0x47])) return { kind: 'image', contentType: 'image/png' }
+  if (startsWith([0xff, 0xd8, 0xff])) return { kind: 'image', contentType: 'image/jpeg' }
+  if (ascii(0, 'GIF87a') || ascii(0, 'GIF89a')) return { kind: 'image', contentType: 'image/gif' }
+  if (ascii(0, 'RIFF') && ascii(8, 'WEBP')) return { kind: 'image', contentType: 'image/webp' }
+  if (ascii(4, 'ftyp')) return { kind: 'video', contentType: ascii(8, 'qt  ') ? 'video/quicktime' : 'video/mp4' }
+  if (startsWith([0x1a, 0x45, 0xdf, 0xa3])) return { kind: 'video', contentType: 'video/webm' }
+  return undefined
+}
+
+/** 拡張子と判定した種類が矛盾しないか。mp4 と mov は ftyp のブランド違いなので相互に許す */
+export function extensionMatchesContentType(extension: string, contentType: string): boolean {
+  const expected = mediaTypeOf(extension)?.contentType
+  if (!expected) return false
+  if (expected === 'video/mp4' || expected === 'video/quicktime') return contentType === 'video/mp4' || contentType === 'video/quicktime'
+  return expected === contentType
+}
 
 export class MediaTooLargeError extends Error {
   constructor(maxBytes: number) {
@@ -48,10 +71,20 @@ export interface SaveMediaInput {
   content: Buffer | AsyncIterable<Buffer | string>
   /** ストリームの場合の上限。超えたら途中で打ち切って保存を取り消す */
   maxBytes?: number
-  /** 書き込み後・DB 登録前の最終確認。false なら保存を取り消す（Store に media の削除が無く、DB 行を残さないため） */
-  verify?: () => Promise<boolean>
+  /**
+   * 書き込み後・DB 登録前の最終確認。false を返すか例外を投げると保存を取り消す
+   * （Store に media の削除が無く、DB 行を残さないため）。内容の SHA-256 と先頭バイトは書き込み中に計算済み
+   */
+  verify?: (info: { sha256: string; header: Buffer }) => boolean | Promise<boolean>
 }
 
+/**
+ * メディアの保存と配信用の解決。
+ *
+ * 配信（T-010）では、中身がエージェントやゲーム由来で信頼できないため、必ず
+ * `X-Content-Type-Options: nosniff` と `Content-Security-Policy: sandbox` を付けること。
+ * `Content-Type` は `resolveMediaFile` が返した値（中身から判定した種類）をそのまま使う。
+ */
 export class MediaStorage {
   constructor(private readonly store: Store) {}
 
@@ -72,8 +105,8 @@ export class MediaStorage {
     const filePath = path.join(taskDir, `${randomUUID()}${input.extension.toLowerCase()}`)
 
     try {
-      await this.writeExclusive(filePath, input.content, input.maxBytes)
-      if (input.verify && !(await input.verify())) throw new MediaRejectedError()
+      const info = await this.writeExclusive(filePath, input.content, input.maxBytes)
+      if (input.verify && !(await input.verify(info))) throw new MediaRejectedError()
       return this.store.media.create({
         taskId: input.taskId,
         ...(input.sessionId !== undefined && { sessionId: input.sessionId }),
@@ -96,32 +129,78 @@ export class MediaStorage {
       const resolved = fs.realpathSync(media.path)
       if (!resolved.startsWith(root + path.sep)) return undefined
       if (!fs.statSync(resolved).isFile()) return undefined
-      const type = mediaTypeOf(path.extname(resolved))
-      return type ? { path: resolved, contentType: type.contentType } : undefined
+      // 拡張子ではなく中身で種類を決める（DB には拡張子で保存してあるが、配信時に再確認する）
+      const sniffed = sniffMediaType(readHeader(resolved))
+      if (!sniffed || !extensionMatchesContentType(path.extname(resolved), sniffed.contentType)) return undefined
+      return { path: resolved, contentType: sniffed.contentType }
     } catch {
       // ファイルが消えている等。配信しないだけで十分なので理由は伝えない
       return undefined
     }
   }
 
-  private async writeExclusive(filePath: string, content: Buffer | AsyncIterable<Buffer | string>, maxBytes?: number): Promise<void> {
+  private async writeExclusive(
+    filePath: string, content: Buffer | AsyncIterable<Buffer | string>, maxBytes?: number,
+  ): Promise<{ sha256: string; header: Buffer }> {
     // 'wx' = O_EXCL: 既存ファイルやシンボリックリンクの先を上書きしない
     const handle = await fsp.open(filePath, 'wx', FILE_MODE)
+    const hash = createHash('sha256')
+    const headerParts: Buffer[] = []
+    let headerBytes = 0
+    const write = async (bytes: Buffer) => {
+      hash.update(bytes)
+      if (headerBytes < HEADER_BYTES) {
+        headerParts.push(bytes.subarray(0, HEADER_BYTES - headerBytes))
+        headerBytes += headerParts.at(-1)!.length
+      }
+      await handle.writeFile(bytes)
+    }
     try {
       if (Buffer.isBuffer(content)) {
-        await handle.writeFile(content)
-        return
-      }
-      let written = 0
-      // pipeline + FileHandle.createWriteStream は autoClose:false で handle.close() が戻らなくなるため、チャンクを直接書く
-      for await (const chunk of content) {
-        const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer)
-        written += bytes.length
-        if (maxBytes !== undefined && written > maxBytes) throw new MediaTooLargeError(maxBytes)
-        await handle.writeFile(bytes)
+        await write(content)
+      } else {
+        let written = 0
+        // pipeline + FileHandle.createWriteStream は autoClose:false で handle.close() が戻らなくなるため、チャンクを直接書く
+        for await (const chunk of content) {
+          const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+          written += bytes.length
+          if (maxBytes !== undefined && written > maxBytes) throw new MediaTooLargeError(maxBytes)
+          await write(bytes)
+        }
       }
     } finally {
       await handle.close()
     }
+    return { sha256: hash.digest('hex'), header: Buffer.concat(headerParts) }
+  }
+}
+
+function readHeader(filePath: string): Buffer {
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const buffer = Buffer.alloc(HEADER_BYTES)
+    const bytesRead = fs.readSync(fd, buffer, 0, HEADER_BYTES, 0)
+    return buffer.subarray(0, bytesRead)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** ファイル全体の SHA-256（既存メディアの重複判定用） */
+export async function hashFile(filePath: string): Promise<string> {
+  const handle = await fsp.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const hash = createHash('sha256')
+    const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES)
+    let position = 0
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+      if (bytesRead === 0) break
+      hash.update(buffer.subarray(0, bytesRead))
+      position += bytesRead
+    }
+    return hash.digest('hex')
+  } finally {
+    await handle.close()
   }
 }
