@@ -43,6 +43,15 @@ async function settle(): Promise<void> {
   await watcher.whenIdle()
 }
 
+/** 遅れて届く fs.watch のイベントでタイマーが張り直されても取りこぼさないよう、タイマーが空になるまで進める */
+async function drain(target: ReviewWatcher): Promise<void> {
+  for (let round = 0; round < 20; round++) {
+    await vi.advanceTimersByTimeAsync(STABLE_MS)
+    await target.whenIdle()
+    if (vi.getTimerCount() === 0) return
+  }
+}
+
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'soma-review-'))
@@ -393,8 +402,7 @@ describe('ReviewWatcher security', () => {
     for (const name of ['a', 'b', 'c', 'd']) await fs.writeFile(path.join(reviewDir, `${name}.png`), png(name))
     limited.watch(taskId, undefined, workdir)
     await until(() => vi.getTimerCount() >= 4, 'timers armed')
-    await vi.advanceTimersByTimeAsync(STABLE_MS)
-    await limited.whenIdle()
+    await drain(limited)
     limited.dispose()
 
     expect(store.media.list({ taskId })).toHaveLength(2)
@@ -409,8 +417,7 @@ describe('ReviewWatcher security', () => {
     await fs.writeFile(path.join(reviewDir, 'b.png'), png('y'.repeat(10)))
     limited.watch(taskId, undefined, workdir)
     await until(() => vi.getTimerCount() >= 2, 'timers armed')
-    await vi.advanceTimersByTimeAsync(STABLE_MS)
-    await limited.whenIdle()
+    await drain(limited)
     limited.dispose()
 
     expect(store.media.list({ taskId })).toHaveLength(1)
