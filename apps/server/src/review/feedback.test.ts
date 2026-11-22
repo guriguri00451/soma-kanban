@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -63,9 +64,10 @@ describe('FeedbackService.send', () => {
     const session = addSession('running')
     const { annotation } = await service.send(request())
 
-    const written = await fs.readFile(path.join(workdir, '.soma', 'feedback', `${path.basename(annotation.renderedPath)}`))
+    const written = await fs.readFile(annotation.renderedPath)
     expect(written.equals(PNG_BYTES)).toBe(true)
-    expect(annotation.renderedPath).toBe(path.join(workdir, '.soma', 'feedback', `${path.basename(annotation.renderedPath)}`))
+    expect(annotation.renderedPath).toBe(path.join(await fs.realpath(workdir), '.soma', 'feedback', path.basename(annotation.renderedPath)))
+    expect(path.basename(annotation.renderedPath)).toMatch(/^[0-9a-f-]{36}\.png$/)
     expect(store.annotations.get(annotation.id)?.renderedPath).toBe(annotation.renderedPath)
     expect(execFileSync('git', ['check-ignore', '.soma/feedback/x.png'], { cwd: workdir }).toString()).toContain('.soma')
     expect(write).toHaveBeenCalledWith(session.id, expect.any(String))
@@ -78,7 +80,7 @@ describe('FeedbackService.send', () => {
     addSession('running')
     const { annotation } = await service.send(request())
 
-    expect(annotation.renderedPath.startsWith(path.join(worktree, '.soma', 'feedback') + path.sep)).toBe(true)
+    expect(annotation.renderedPath.startsWith(path.join(await fs.realpath(worktree), '.soma', 'feedback') + path.sep)).toBe(true)
   })
 
   it.each([
@@ -159,14 +161,53 @@ describe('FeedbackService.send', () => {
     expect(store.tasks.get(taskId)?.manualOverride).toBe(true)
   })
 
-  it('refuses to write through a .soma symlink that points outside the working directory', async () => {
+  it('refuses a .soma symlink pointing outside and creates nothing outside', async () => {
     const outside = path.join(root, 'outside')
     await fs.mkdir(outside)
     await fs.symlink(outside, path.join(workdir, '.soma'))
     addSession('running')
 
     await expect(service.send(request())).rejects.toMatchObject({ code: 'bad_request' })
-    expect(await fs.readdir(path.join(outside, 'feedback'))).toEqual([])
+    expect(await fs.readdir(outside)).toEqual([])
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('refuses a .soma/feedback symlink pointing outside and writes nothing outside', async () => {
+    const outside = path.join(root, 'outside')
+    await fs.mkdir(outside)
+    await fs.mkdir(path.join(workdir, '.soma'))
+    await fs.symlink(outside, path.join(workdir, '.soma', 'feedback'))
+    addSession('running')
+
+    await expect(service.send(request())).rejects.toMatchObject({ code: 'bad_request' })
+    expect(await fs.readdir(outside)).toEqual([])
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('removes the png and creates no annotation when writing to the session fails', async () => {
+    write.mockImplementation(() => { throw new Error('pty closed at /secret/path') })
+    addSession('running')
+    const error = await service.send(request()).catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: 'session_not_running' })
+    expect((error as Error).message).not.toContain('/secret/path')
+    expect(await feedbackFiles()).toEqual([])
+    expect(store.annotations.get('x')).toBeUndefined()
+    expect(store.tasks.get(taskId)?.column).toBe('todo')
+  })
+
+  it('writes the png before sending, and records the annotation only after the send succeeded', async () => {
+    addSession('running')
+    let filesAtSend: string[] = []
+    let annotationExistedAtSend = true
+    write.mockImplementation(() => {
+      filesAtSend = fsSync.readdirSync(path.join(workdir, '.soma', 'feedback'))
+      annotationExistedAtSend = store.annotations.get(filesAtSend[0]!.replace('.png', '')) !== undefined
+    })
+    const { annotation } = await service.send(request())
+
+    expect(filesAtSend).toEqual([path.basename(annotation.renderedPath)])
+    expect(annotationExistedAtSend).toBe(false)
   })
 })
 
@@ -194,6 +235,14 @@ describe('text sent to the terminal', () => {
     expect(text.endsWith('\r')).toBe(true)
     expect(text.split('\r')).toHaveLength(2)
     expect(text).toContain('a[31mred]0;title rm -rf / bcde')
+  })
+
+  it('removes bidi controls, zero-width characters and BOM (Unicode Cf)', async () => {
+    const hostile = 'a\u202Eevil\u202C\u2066x\u2069\u200Bb\u200D\uFEFFc'
+    const { text } = await sentText({ comment: hostile })
+
+    expect(text).toContain('レビュー指摘: aevilxbc。')
+    expect(/[\p{Cf}]/u.test(text)).toBe(false)
   })
 
   it('turns line breaks into single spaces and trims the ends', async () => {
