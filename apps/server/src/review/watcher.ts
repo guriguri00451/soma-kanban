@@ -23,6 +23,10 @@ export interface ReviewWatcherOptions {
   /** タスクごとの件数・合計サイズの上限（テストで小さくするため） */
   maxCountPerTask?: number
   maxTotalBytesPerTask?: number
+  /** テスト用。省略時は本物の setTimeout / clearTimeout */
+  timers?: { set: typeof setTimeout; clear: typeof clearTimeout }
+  /** テスト用。省略時は fs.watch。差し替えると、走査は rescan() を明示的に呼んだときだけ起きる */
+  watchFs?: typeof fs.watch
 }
 
 interface Snapshot { size: number; mtimeMs: number }
@@ -78,6 +82,8 @@ export class ReviewWatcher {
   private readonly maxBytes: number
   private readonly maxCount: number
   private readonly maxTotalBytes: number
+  private readonly timers: { set: typeof setTimeout; clear: typeof clearTimeout }
+  private readonly watchFs: typeof fs.watch
   private readonly states = new Map<string, WatchState>()
   /** watch / unwatch のたびに進める世代。await をまたいだ古い watch が状態を作らないようにする */
   private readonly generations = new Map<string, number>()
@@ -94,6 +100,8 @@ export class ReviewWatcher {
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
     this.maxCount = options.maxCountPerTask ?? DEFAULT_MAX_COUNT_PER_TASK
     this.maxTotalBytes = options.maxTotalBytesPerTask ?? DEFAULT_MAX_TOTAL_BYTES_PER_TASK
+    this.timers = options.timers ?? { set: setTimeout, clear: clearTimeout }
+    this.watchFs = options.watchFs ?? fs.watch
   }
 
   /** `workdir` は `task.worktreePath ?? project.path`。監視するのは `<workdir>/.soma/review` */
@@ -117,7 +125,24 @@ export class ReviewWatcher {
     return () => { this.listeners.delete(listener) }
   }
 
-  /** 進行中の stat / 取り込み処理がすべて終わるまで待つ（テスト・終了処理用。タイマーの待ちは含まない） */
+  /**
+   * 監視ディレクトリを今すぐ走査して、変化の検知（タイマーの設定）まで行う。
+   * fs.watch のイベントは遅れて届くことがあり、テストでは待てないため、その代わりに呼べる入口。
+   */
+  async rescan(taskId: string): Promise<void> {
+    const state = this.states.get(taskId)
+    if (!state) return
+    const job = (async () => {
+      for (const name of await fsp.readdir(state.reviewDir)) await this.observe(state, name)
+    })()
+    this.track(job)
+    await job.catch(() => undefined)
+  }
+
+  /**
+   * 保留中の走査・stat・コピーがすべて終わったら解決する。
+   * 安定待ちのタイマーは含まない（発火は呼び出し側がタイマーを進めて行う。待つと進められずに止まるため）。
+   */
   async whenIdle(): Promise<void> {
     while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight])
   }
@@ -133,7 +158,7 @@ export class ReviewWatcher {
   private deactivate(state: WatchState): void {
     state.active = false
     state.fsWatcher?.close()
-    for (const timer of state.timers.values()) clearTimeout(timer)
+    for (const timer of state.timers.values()) this.timers.clear(timer)
     state.timers.clear()
     state.snapshots.clear()
   }
@@ -168,7 +193,7 @@ export class ReviewWatcher {
     this.states.set(taskId, state)
     try {
       // 先に監視を張ってから走査する。走査中に置かれたファイルを取りこぼさないため
-      state.fsWatcher = fs.watch(reviewDir, { persistent: false }, (_event, filename) => {
+      state.fsWatcher = this.watchFs(reviewDir, { persistent: false }, (_event, filename) => {
         if (filename) this.track(this.observe(state, filename.toString()))
       })
       state.fsWatcher.on('error', (error: NodeJS.ErrnoException) => {
@@ -218,9 +243,9 @@ export class ReviewWatcher {
   }
 
   private arm(state: WatchState, name: string, snapshot: Snapshot): void {
-    clearTimeout(state.timers.get(name))
+    this.timers.clear(state.timers.get(name))
     state.snapshots.set(name, snapshot)
-    state.timers.set(name, setTimeout(() => {
+    state.timers.set(name, this.timers.set(() => {
       state.timers.delete(name)
       this.track(this.settle(state, name))
     }, this.stableMs))

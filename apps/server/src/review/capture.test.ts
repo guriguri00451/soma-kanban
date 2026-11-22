@@ -372,9 +372,10 @@ describe('CaptureService timeout', () => {
     const taskB = await makeTask('<h1>b</h1>')
     const closed: string[] = []
     const launchedFor: string[] = []
-    let hangStarted = false
+    let markHangStarted: () => void = () => undefined
+    const hangStarted = new Promise<void>((resolve) => { markHangStarted = resolve })
     const hangingBrowser = {
-      newContext: () => { hangStarted = true; return new Promise(() => undefined) },
+      newContext: () => { markHangStarted(); return new Promise(() => undefined) },
       close: async () => { closed.push('hang') },
     } as unknown as Browser
     const nextBrowser = {
@@ -386,11 +387,8 @@ describe('CaptureService timeout', () => {
     const { service, warnings } = makeService(async () => (call++ === 0 ? hangingBrowser : nextBrowser))
     const first = service.captureTask(taskA)
     const second = service.captureTask(taskB)
-    const deadline = Date.now() + 15_000
-    while (!hangStarted) {
-      if (Date.now() > deadline) throw new Error('capture did not start')
-      await new Promise<void>((resolve) => setImmediate(resolve))
-    }
+    // ハングする処理が始まったこと（＝撮影全体のタイマーが張られたあと）をイベントで待つ
+    await hangStarted
 
     await vi.advanceTimersByTimeAsync(120_000)
 
