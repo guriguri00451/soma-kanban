@@ -87,7 +87,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 ### T-010 は 3 つに分割した（1タスク30分以内にするため）
 - **T-010a**: サービスの束ね（`services.ts`、`EventBus`）と REST ルート（プロジェクト・ScanRoot・タスク・セッション・プリセット・Play・hooks）、`main.ts` の結線と終了処理。依存: T-003〜T-008、T-011b
 - **T-010b**: WebSocket（`ws`。チケットの検証、`pty:subscribe` の冪等化と replay、`pty:input` → `write` と `noteUserInput`、`EventBus` の配信、バックプレッシャ、ping）。依存: T-010a
-- **T-010c**: メディア・差し戻しのルート（`mediaFile` の配信は `nosniff` と `Content-Security-Policy: sandbox`、`annotations`）と、撮影・取り込みの結線（セッション終了で `captureTask`、セッション開始で `ReviewWatcher.watch`、`media:added` の配信）。依存: T-009（マージ後）、T-010a
+- **T-010c**（T-010a のワーカーからの申し送りを含む）: メディア・差し戻しのルート（`mediaFile` の配信は `nosniff` と `Content-Security-Policy: sandbox`、`annotations`）と、撮影・取り込みの結線（セッション終了で `captureTask`、セッション開始で `ReviewWatcher.watch`、`media:added` の配信）。依存: T-009（マージ後）、T-010a
 以下は、元の T-010 の記述（3つに分けた上で、各部分に読み替える）。
 
 ### T-010 REST / WS ルートの結線
@@ -157,6 +157,8 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - **T-015（レビューUI）**: `<img>` / `<video>` は Bearer を付けられないので、メディアは `fetch`（Bearer）→ `Blob` → `URL.createObjectURL` で表示する。使い終わったら `revokeObjectURL`。CSP は `img-src blob:` / `media-src blob:` を許可済み
 - **T-007（状態判定）**: `SessionManager.markStatus` / `onOutput` / `onStatus` を使う
 - **既知の許容**: 起動コード（1回限り・120秒）が `open` の引数に載る。他ユーザーが `ps` で見て先に交換できる余地があるが、1人用のローカルツールなので許容する
+
+- **T-010c への追加の注意（T-010a で判明）**: (1) `createServices` では `SessionManager` の `prepareWorkdir`（`.soma/` の git 除外登録）が**未結線**。`createWorktree: false` のタスク（プロジェクト直下で動く）では `.soma/review` が git の未追跡ファイルとして現れてしまう。T-010c で、`ReviewWatcher.watch` の前に `ensureSomaExcluded(workdir)`（T-005）を呼ぶ。(2) `SessionManager.start` が `<cwd>/.soma/review` を `mkdir -p` している（T-006）。エージェントが `.soma` を symlink に差し替えていると、外にディレクトリが作られる（空ディレクトリのみで影響は小さいが、T-009 の `safe-dir.ts` と整合させたい）。T-010c で、`prepareWorkdir` に `safe-dir` の確認付き `mkdir` を結線して、`SessionManager` の `mkdir -p` を置き換えるか、`SOMA_REVIEW_DIR` の作成を `safe-dir` 経由にする。(3) エラー変換は `app.onError` ではなくサブアプリの `onError` に置いてある（T-004 の `onError` は未変更）。T-010b・T-010c のルートも、同じサブアプリに登録するか、同じ変換を使う
 
 ## 決定事項（承認時）
 - パッケージマネージャは npm workspaces
