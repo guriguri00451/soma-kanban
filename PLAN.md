@@ -11,9 +11,9 @@
 **再開のしかた**: このリポジトリで Claude Code を開き、`/coordinator`（または `/coordinator-sonnet`）で「PLAN.md と PROGRESS.md を読んで、再開メモの続きから進めて」と頼む。状態はすべてファイルとブランチにある（統合ブランチ `orch/v1`、Run `run_101f8f813aef`）。
 
 **止めた時点の状態**
-- 完了・`orch/v1` にマージ済み: T-001〜T-008、T-011、T-011b、T-012〜T-015、T-010a。統合テストは server 367 / web 371 / shared 64 で、すべて通っている
+- 完了・`orch/v1` にマージ済み: T-001〜T-008、T-011、T-011b、T-012〜T-015、T-010a、T-010b。統合テストは server 413 / web 371 / shared 64 で、すべて通っている（server は5回連続で失敗0）。**T-009 に含まれていた `pty.ts` の EPERM の修正（`ef11e7e`、元は `7f2f814`）だけは、独立した小さな修正なので先に `orch/v1` へ cherry-pick 済み**（T-009 を後でマージするときは、同じ変更が重なるが、内容は同一なので衝突しないはず）
 - 見た目の確認待ち（`needs-human-review`）: T-012 ボード、T-013 ターミナル、T-014 Play・通知、T-015 レビュー・赤ペン。確認用 URL は `npm run dev -w @soma-kanban/web` → `http://localhost:5173/?mock`（`&panel=terminal` / `&panel=play` / `&notify` / `&panel=review`）。**`localhost` で開くこと**（Vite は `127.0.0.1` で待ち受けない）
-- 作業中だったもの（止める直前）: T-009 の再レビュー（Opus、dispatch `ctx_0dc1f06db24e`、worktree `t-009-review`）と、T-010b WebSocket（Sonnet、dispatch `ctx_ebea2d1490de`、worktree `t-010b-ws`）。この2つの結果が出たら判定とマージまでやって止める、という指示だった。結果の確認は `orca orchestration check --run run_101f8f813aef`。受信済みの報告は `orca orchestration inbox --run run_101f8f813aef`
+- 作業中のもの: **なし**（すべての worker は解放済み。worktree も `t-009-review` 以外は片付け済み）。受信済みの報告は `orca orchestration inbox --run run_101f8f813aef`
 - T-009 はまだ `orch/v1` に**入っていない**（ブランチ `t-009-review`、最新コミット `675ed87`）。**再レビュー（Opus）の結果は「要修正（high 1 / medium 2）」**。前回の H1・H2・H3・H5・M1・M2 は塞がっていた。残りは次の3つ（**これが「同じ方法で2回続けて失敗」にあたるので、方針は Opus の調査結果＝下の修正方針に従い、Sonnet に最終依頼する**）:
   - **[high] `capture.ts:331-341`**: `route.fetch` は本文を全部メモリに読んでから上限と比べる。`Content-Length` なしの chunked を無限に返すゲームで、サーバのプロセスが 1.6 秒で RSS 2.5GB を超えて落ちる（再現済み）。→ `route.fetch` をやめ、`node:http` で `127.0.0.1:<port>` に自分で取得し、**読みながら上限（50MB）で打ち切る**＋タイムアウトを付ける。`maxRedirects: 0` の扱いと `Location` の検査は今のまま維持する
   - **[medium] `watcher.ts:309-327`（H4 の再突破）**: `lstat→realpath→open` がそれぞれパスを解決し直すため、`.soma` を実ディレクトリと外への symlink に入れ替え続けると、40 秒で外の PNG の中身がコピーされた（`renamex_np(RENAME_SWAP)` で再現済み）。→ **`realpath` 済みの reviewDir からの絶対パスで開き、macOS では `open` に `O_NOFOLLOW_ANY`（`0x20000000`）を付ける**（パスの途中の symlink で `ELOOP` になることを Node で確認済み）。`hashFile`・`readHeader` も同様。Linux など `O_NOFOLLOW_ANY` が無い環境では、`open` したあとの fd に対して `/proc/self/fd/<n>` を `readlink` して、worktree の配下かを確認する
@@ -22,7 +22,7 @@
   - 直したら、`watcher.test.ts` を30回連続、server 全体を6回連続で回してから、もう一度 Opus に再々レビューを依頼する
 
 **再開後の手順**
-1. T-010b の結果を確認する。T-009 は、上の修正方針で Sonnet に最終依頼（fix3）→ 再々レビュー → OK ならマージ。T-010b は `rm -rf packages/shared/dist` → `npm run typecheck && npm test && npm run build`、`npm test -w @soma-kanban/server` を連続で複数回、実サーバと `ws` で実際に接続して確かめてからマージ
+1. T-009 を、上の修正方針で Sonnet に最終依頼（fix3。worktree `t-009-review` に `send` するか、新しく起動する）→ 再々レビュー（Opus）→ OK ならマージ。T-010b は `rm -rf packages/shared/dist` → `npm run typecheck && npm test && npm run build`、`npm test -w @soma-kanban/server` を連続で複数回、実サーバと `ws` で実際に接続して確かめてからマージ
 2. T-010c（メディア・差し戻しのルートと撮影・取り込みの結線）。T-009 のマージ後。上の「T-010c への追加の注意」を指示に入れる
 3. T-016（`App.svelte` への結線と E2E）。`npm run dev` で実サーバにつなぐとき、Vite の proxy 経由だと Host が `localhost:5173` になり T-004 の Host/Origin 検証で 403 になる。dev 用の許可オリジン（環境変数）と proxy 設定を入れる。web の `aggregateSessionStatus` を shared のものに置き換える。T-011 の `tasks.move` は他のカードの order を返さないので、画面側は成功後に `tasks.load()` している
 4. 全体の最終確認（実サーバで、ボード→セッション→Play→レビュー→赤ペンの差し戻しまで）と、人間による見た目の確認。`master` への統合・push は人間が行う
