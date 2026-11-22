@@ -84,6 +84,12 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 依存: T-003, T-006, T-008
 - 状態: pending
 
+### T-010 は 3 つに分割した（1タスク30分以内にするため）
+- **T-010a**: サービスの束ね（`services.ts`、`EventBus`）と REST ルート（プロジェクト・ScanRoot・タスク・セッション・プリセット・Play・hooks）、`main.ts` の結線と終了処理。依存: T-003〜T-008、T-011b
+- **T-010b**: WebSocket（`ws`。チケットの検証、`pty:subscribe` の冪等化と replay、`pty:input` → `write` と `noteUserInput`、`EventBus` の配信、バックプレッシャ、ping）。依存: T-010a
+- **T-010c**: メディア・差し戻しのルート（`mediaFile` の配信は `nosniff` と `Content-Security-Policy: sandbox`、`annotations`）と、撮影・取り込みの結線（セッション終了で `captureTask`、セッション開始で `ReviewWatcher.watch`、`media:added` の配信）。依存: T-009（マージ後）、T-010a
+以下は、元の T-010 の記述（3つに分けた上で、各部分に読み替える）。
+
 ### T-010 REST / WS ルートの結線
 - 種類: logic
 - やること（追加: **`pty:subscribe` は冪等にする**。実 WsClient が再接続で購読を自動再送するうえ、TerminalPane も再接続時に `reset` して `subscribe` するため、同じ接続・同じセッションの二重 `subscribe` が来る。replay は最初の1回だけ送り、2回目以降は無視する）: T-003〜T-009 を `apps/server/src/http/routes/**` で API に結線する。WS はセッションごとの購読、全体イベントの配信、`/api/hooks/:event` の受け口
