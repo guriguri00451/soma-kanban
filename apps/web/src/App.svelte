@@ -159,7 +159,7 @@
 
   .drawer {
     flex: none;
-    width: min(72vw, calc(var(--dialog-width-wide) * 1.5));
+    width: min(62vw, calc(var(--dialog-width-wide) * 1.5));
     min-height: 0;
     overflow: auto;
     background: var(--color-surface);
