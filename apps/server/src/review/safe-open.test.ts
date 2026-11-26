@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openWithin, OutsideRootError } from './safe-open.js'
 
 let root: string
@@ -52,5 +52,40 @@ describe('openWithin', () => {
     const error = await openWithin(path.join(workdir, '.soma', 'review', 'new.png'), flags, workdir, 0o600).catch((e: unknown) => e)
     expect(isRejection(error)).toBe(true)
     expect(await fsp.readdir(path.join(outside, 'review'))).toEqual(['shot.png'])
+  })
+})
+
+describe('openWithin where the fd path cannot be verified', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.resetModules()
+  })
+
+  async function loadOn(platform: string) {
+    vi.resetModules()
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform)
+    return import('./safe-open.js')
+  }
+
+  const createFlags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
+
+  it('fails with OutsideRootError and removes the created file on an unsupported platform', async () => {
+    const mod = await loadOn('freebsd')
+    const file = path.join(workdir, '.soma', 'review', 'new.png')
+    const error = await mod.openWithin(file, createFlags, workdir, 0o600).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(mod.OutsideRootError)
+    expect(fs.existsSync(file)).toBe(false)
+  })
+
+  it('fails with the fixed OutsideRootError message, not a raw error, when /proc cannot be read on linux', async () => {
+    const mod = await loadOn('linux')
+    vi.spyOn(fsp, 'readlink').mockRejectedValue(Object.assign(new Error(`ENOENT: no such file, readlink '/proc/self/fd/9'`), { code: 'ENOENT' }))
+    const file = path.join(workdir, '.soma', 'review', 'new.png')
+    const error = await mod.openWithin(file, createFlags, workdir, 0o600).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(mod.OutsideRootError)
+    expect((error as Error).message).toBe('opened file is outside the allowed directory')
+    expect(fs.existsSync(file)).toBe(false)
   })
 })

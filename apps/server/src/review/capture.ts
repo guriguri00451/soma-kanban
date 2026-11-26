@@ -15,6 +15,8 @@ const READY_TIMEOUT_MS = 60_000
 const PAGE_LOAD_TIMEOUT_MS = 30_000
 const MAX_RESPONSE_BYTES = 50 * 1024 * 1024
 const GAME_REQUEST_TIMEOUT_MS = 30_000
+const MAX_CONCURRENT_FETCHES = 6
+const TOTAL_BODY_BUDGET_BYTES = 128 * 1024 * 1024
 const VIEWPORT = { width: 1280, height: 720 }
 /** ページのフレーム外（Worker 内の WebSocket・SharedWorker）は routeWebSocket が効かないため、CSP でも接続先を同一オリジンに絞る */
 const CONTAINMENT_CSP = "connect-src 'self'; worker-src 'self' blob:"
@@ -103,15 +105,60 @@ function isLocalOnlyUrl(rawUrl: string): boolean {
 
 interface GameResponse { status: number; headers: Record<string, string>; body: Buffer }
 
-/** 127.0.0.1:<port> へ取得する。本文は MAX_RESPONSE_BYTES を超えた時点で接続ごと打ち切る */
-function fetchFromGame(request: Request, port: number): Promise<GameResponse | 'too-large'> {
+/**
+ * ゲームからの取得を同時 MAX_CONCURRENT_FETCHES 本に絞り、取得中の本文の合計も TOTAL_BODY_BUDGET_BYTES までにする。
+ * 1 リクエストごとの上限だけだと、ページが無限 chunked を大量に並列 fetch したとき RSS が本数に比例して増える。
+ */
+class GameFetchLimiter {
+  private active = 0
+  private heldBytes = 0
+  private readonly waiters: Array<() => void> = []
+
+  /** 空きができるまで順番待ちする。signal が abort されたら待ちをやめて reject する */
+  acquire(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new Error('game request timed out'))
+    if (this.active < MAX_CONCURRENT_FETCHES) { this.active++; return Promise.resolve() }
+    return new Promise<void>((resolve, reject) => {
+      const grant = () => { signal.removeEventListener('abort', onAbort); resolve() }
+      const onAbort = () => {
+        const index = this.waiters.indexOf(grant)
+        if (index >= 0) this.waiters.splice(index, 1)
+        reject(new Error('game request timed out'))
+      }
+      this.waiters.push(grant)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  /** 予算内なら確保して true。超えるなら何も確保せず false */
+  tryReserve(lease: FetchLease, bytes: number): boolean {
+    if (this.heldBytes + bytes > TOTAL_BODY_BUDGET_BYTES) return false
+    this.heldBytes += bytes
+    lease.bytes += bytes
+    return true
+  }
+
+  /** 枠とバイトを返す。fulfill が終わるまで本文はメモリにあるので、呼ぶのはその後 */
+  release(lease: FetchLease): void {
+    this.heldBytes -= lease.bytes
+    lease.bytes = 0
+    const next = this.waiters.shift()
+    if (next) next() // 枠は待っている側へ引き継ぐ（active は減らさない）
+    else this.active--
+  }
+}
+
+interface FetchLease { bytes: number }
+
+/** 127.0.0.1:<port> へ取得する。本文は 1 本あたり MAX_RESPONSE_BYTES、全体で予算を超えた時点で接続ごと打ち切る */
+function fetchFromGame(request: Request, port: number, limiter: GameFetchLimiter, lease: FetchLease, signal: AbortSignal): Promise<GameResponse | 'too-large'> {
   return new Promise((resolve, reject) => {
     const url = new URL(request.url())
     // 圧縮は頼まない（fulfill に渡す本文を展開済みにするため）。Host は接続先に合わせる
     const { 'accept-encoding': _encoding, host: _host, connection: _connection, ...headers } = request.headers()
     const outgoing = http.request({
       host: '127.0.0.1', port, method: request.method(), path: `${url.pathname}${url.search}`,
-      headers: { ...headers, host: `127.0.0.1:${port}` }, timeout: GAME_REQUEST_TIMEOUT_MS,
+      headers: { ...headers, host: `127.0.0.1:${port}` }, timeout: GAME_REQUEST_TIMEOUT_MS, signal,
     }, (incoming) => {
       const declaredLength = Number(incoming.headers['content-length'] ?? 0)
       if (declaredLength > MAX_RESPONSE_BYTES) { outgoing.destroy(); resolve('too-large'); return }
@@ -119,7 +166,7 @@ function fetchFromGame(request: Request, port: number): Promise<GameResponse | '
       let received = 0
       incoming.on('data', (chunk: Buffer) => {
         received += chunk.length
-        if (received > MAX_RESPONSE_BYTES) {
+        if (received > MAX_RESPONSE_BYTES || !limiter.tryReserve(lease, chunk.length)) {
           chunks.length = 0
           outgoing.destroy()
           resolve('too-large')
@@ -132,9 +179,7 @@ function fetchFromGame(request: Request, port: number): Promise<GameResponse | '
       })
       incoming.on('error', reject)
     })
-    // timeout は無通信の上限。ゆっくり送り続ける応答にも全体の上限を付ける
-    const overallTimer = setTimeout(() => outgoing.destroy(new Error('game request timed out')), GAME_REQUEST_TIMEOUT_MS)
-    outgoing.on('close', () => clearTimeout(overallTimer))
+    // timeout は無通信の上限。全体の上限（待ち時間を含む）は呼び出し側の signal が担う
     outgoing.on('timeout', () => outgoing.destroy(new Error('game request timed out')))
     outgoing.on('error', reject)
     const postData = request.postDataBuffer()
@@ -180,6 +225,7 @@ export class CaptureService {
   private readonly running = new Map<string, Promise<Media[]>>()
   /** 同時に動くブラウザを 1 つに保つ直列キュー（メモリ節約） */
   private queueTail: Promise<unknown> = Promise.resolve()
+  private readonly fetchLimiter = new GameFetchLimiter()
   private currentBrowser: Browser | undefined
   private isDisposed = false
 
@@ -392,10 +438,18 @@ export class CaptureService {
     const requestUrl = route.request().url()
     if (isLocalOnlyUrl(requestUrl)) return route.continue()
     if (!isAllowedOrigin(requestUrl, port)) return route.abort('blockedbyclient')
+    // 待ち時間も含めた全体の上限。順番待ちの間に切れたら待ちをやめる
+    const abortController = new AbortController()
+    const timer = setTimeout(() => abortController.abort(), GAME_REQUEST_TIMEOUT_MS)
+    const lease: FetchLease = { bytes: 0 }
+    let hasSlot = false
     try {
       // route.fetch は本文を全部メモリに読んでから返すため、終わらない chunked 応答でサーバが落ちる。
       // 自分で取得して、読みながら上限で打ち切る（リダイレクトも追わない）
-      const response = await fetchFromGame(route.request(), port)
+      await this.fetchLimiter.acquire(abortController.signal)
+      hasSlot = true
+      const response = await fetchFromGame(route.request(), port, this.fetchLimiter, lease, abortController.signal)
+      clearTimeout(timer)
       if (response === 'too-large') return await route.abort('blockedbyclient')
       const location = response.headers['location']
       if (response.status >= 300 && response.status < 400 && location !== undefined) {
@@ -406,6 +460,9 @@ export class CaptureService {
       await route.fulfill({ status: response.status, headers: addContainmentCsp(response.headers), body: response.body })
     } catch {
       await route.abort('failed').catch(() => undefined)
+    } finally {
+      clearTimeout(timer)
+      if (hasSlot) this.fetchLimiter.release(lease)
     }
   }
 

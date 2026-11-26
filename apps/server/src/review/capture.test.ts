@@ -277,6 +277,36 @@ describe.skipIf(!chromiumAvailable)('CaptureService redirect and UDP containment
     expect((await fs.readFile(path.join(dir, 'closed.log'), 'utf8').catch(() => '')).length).toBeGreaterThan(0)
   }, TEST_TIMEOUT_MS)
 
+  it('keeps server memory within the total budget when the page fetches 60 endless responses in parallel', async () => {
+    const BUDGET_BYTES = 128 * 1024 * 1024
+    const MAX_RSS_GROWTH_BYTES = BUDGET_BYTES + 200 * 1024 * 1024
+    const { taskId, dir } = await makeGameTask('<!doctype html><body><script>for (let i = 0; i < 60; i++) fetch("/endless?i=" + i).then((r) => r.arrayBuffer()).catch(() => {})</script></body>')
+    const { service } = makeService()
+    const rssBefore = process.memoryUsage().rss
+    let peakRss = rssBefore
+    const sampler = setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage().rss) }, 20)
+    try {
+      await service.captureTask(taskId)
+    } finally {
+      clearInterval(sampler)
+    }
+
+    expect(peakRss - rssBefore).toBeLessThan(MAX_RSS_GROWTH_BYTES)
+    expect((await fs.readFile(path.join(dir, 'closed.log'), 'utf8').catch(() => '')).length).toBeGreaterThan(0)
+  }, TEST_TIMEOUT_MS)
+
+  it('still captures a normal game that loads many small files', async () => {
+    const FILE_COUNT = 30
+    const { taskId, dir } = await makeGameTask(`<!doctype html><body><script>for (let i = 0; i < ${FILE_COUNT}; i++) fetch("/ok?i=" + i)</script></body>`)
+    const { service, warnings } = makeService()
+
+    const result = await service.captureTask(taskId)
+
+    expect(warnings).toEqual([])
+    expect(result).toHaveLength(2)
+    expect((await fs.readFile(path.join(dir, 'ok.log'), 'utf8')).length).toBe(FILE_COUNT)
+  }, TEST_TIMEOUT_MS)
+
   it('opens no TCP connection to another port from a Worker or SharedWorker', async () => {
     let connections = 0
     const external = net.createServer((socket) => { connections++; socket.destroy() })

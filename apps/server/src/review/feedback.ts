@@ -64,6 +64,15 @@ function formatFrame(frameMs: number): string {
   return `（動画の ${(frameMs / 1000).toFixed(1)} 秒付近）`
 }
 
+async function removeIfSameFile(handle: fsp.FileHandle, filePath: string): Promise<void> {
+  try {
+    const [opened, current] = await Promise.all([handle.stat(), fsp.lstat(filePath)])
+    if (opened.dev === current.dev && opened.ino === current.ino) await fsp.unlink(filePath)
+  } catch {
+    // 消せなくても中身は空にしてある
+  }
+}
+
 export class FeedbackService {
   private readonly store: Store
   private readonly sessions: Pick<SessionManager, 'write'>
@@ -163,12 +172,20 @@ export class FeedbackService {
       if (error instanceof OutsideRootError || (error as NodeJS.ErrnoException).code === 'ELOOP') {
         throw new FeedbackError('bad_request', '.soma/feedback が作業ディレクトリの外を指しています')
       }
-      throw error
+      // ENOTDIR など。fs のエラー文には絶対パスが入るので、利用者には固定文言だけ見せる
+      console.error('[review] failed to open feedback png:', (error as NodeJS.ErrnoException).code ?? error)
+      throw new FeedbackError('bad_request', '.soma/feedback に画像を書けません')
     }
     try {
       await handle.writeFile(png)
+    } catch (error) {
+      console.error('[review] failed to write feedback png:', (error as NodeJS.ErrnoException).code ?? error)
+      // 途中まで書けたファイルを残さない。open 済みの fd で空にしたうえで、同じファイルを指している場合だけ消す
+      await handle.truncate(0).catch(() => undefined)
+      await removeIfSameFile(handle, filePath)
+      throw new FeedbackError('bad_request', '画像の書き込みに失敗しました')
     } finally {
-      await handle.close()
+      await handle.close().catch(() => undefined)
     }
     return filePath
   }

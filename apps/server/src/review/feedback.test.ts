@@ -197,6 +197,39 @@ describe('FeedbackService.send', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('wraps a non-ELOOP open error (ENOTDIR) in a fixed message without the absolute path', async () => {
+    addSession('running')
+    const failure = Object.assign(new Error(`ENOTDIR: not a directory, open '${workdir}/.soma/feedback/x.png'`), { code: 'ENOTDIR' })
+    const spy = vi.spyOn(fs, 'open').mockRejectedValue(failure)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const error = await service.send(request()).catch((e: unknown) => e)
+    spy.mockRestore()
+
+    expect(error).toBeInstanceOf(FeedbackError)
+    expect((error as Error).message).not.toContain(workdir)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('removes the partial png and throws a fixed message when writing fails', async () => {
+    addSession('running')
+    const realOpen = fs.open.bind(fs)
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await realOpen(...args)
+      handle.writeFile = async () => {
+        await handle.write('partial')
+        throw Object.assign(new Error(`ENOSPC: no space left on device, write '${workdir}'`), { code: 'ENOSPC' })
+      }
+      return handle
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const error = await service.send(request()).catch((e: unknown) => e)
+    spy.mockRestore()
+
+    expect(error).toBeInstanceOf(FeedbackError)
+    expect((error as Error).message).not.toContain(workdir)
+    expect(await feedbackFiles()).toEqual([])
+  })
+
   it('never leaves a png outside the worktree while .soma is swapped between a real directory and a symlink', async () => {
     const SWAP_DURATION_MS = 1500
     const outside = path.join(root, 'outside')
