@@ -10,7 +10,7 @@ import type { Media } from '@soma-kanban/shared'
 import { PlayService } from '../play/index.js'
 import { openStore, type Store } from '../store/index.js'
 import { MediaStorage } from './media-storage.js'
-import { CaptureService, CHROMIUM_LAUNCH_OPTIONS, type ChromiumLauncher } from './capture.js'
+import { CaptureService, CHROMIUM_LAUNCH_OPTIONS, GameFetchLimiter, type ChromiumLauncher } from './capture.js'
 
 const VIDEO_MS = 400
 const TEST_TIMEOUT_MS = 60_000
@@ -65,7 +65,65 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
+describe('GameFetchLimiter', () => {
+  const MB = 1024 * 1024
+  const never = new AbortController().signal
+
+  it('makes a declared-length reservation wait for space and grants it once released', async () => {
+    const limiter = new GameFetchLimiter()
+    const first = { bytes: 0 }
+    const second = { bytes: 0 }
+    expect(await limiter.reserveDeclared(first, 100 * MB, never)).toBe(true)
+    let isGranted = false
+    const waiting = limiter.reserveDeclared(second, 100 * MB, never).then((granted) => { isGranted = granted })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(isGranted).toBe(false)
+
+    limiter.release(first)
+    await waiting
+
+    expect(isGranted).toBe(true)
+  })
+
+  it('refuses a declared length above the whole budget instead of waiting forever', async () => {
+    expect(await new GameFetchLimiter().reserveDeclared({ bytes: 0 }, 129 * MB, never)).toBe(false)
+  })
+
+  it('rejects a waiting reservation when its signal aborts', async () => {
+    const limiter = new GameFetchLimiter()
+    await limiter.reserveDeclared({ bytes: 0 }, 100 * MB, never)
+    const controller = new AbortController()
+    const waiting = limiter.reserveDeclared({ bytes: 0 }, 100 * MB, controller.signal)
+    controller.abort()
+    await expect(waiting).rejects.toThrow('timed out')
+  })
+
+  it('runs large fulfills one at a time but lets small ones overlap', async () => {
+    const limiter = new GameFetchLimiter()
+    let running = 0
+    let peak = 0
+    const task = async () => { running++; peak = Math.max(peak, running); await new Promise((r) => setTimeout(r, 10)); running-- }
+
+    await Promise.all([1, 2, 3].map(() => limiter.fulfillExclusively(9 * MB, task)))
+    expect(peak).toBe(1)
+
+    peak = 0
+    await Promise.all([1, 2, 3].map(() => limiter.fulfillExclusively(1 * MB, task)))
+    expect(peak).toBe(3)
+  })
+})
+
 describe('CaptureService without Chromium', () => {
+  it('skips (and does not start Play) when shouldStartPlay is false and Play is stopped', async () => {
+    const taskId = await makeTask('<h1>hi</h1>')
+    const fakeBrowser = { close: async () => undefined } as unknown as Browser
+    const { service, warnings } = makeService(async () => fakeBrowser)
+
+    expect(await service.captureTask(taskId, undefined, { shouldStartPlay: false })).toEqual([])
+    expect(play.get(taskId).status).toBe('stopped')
+    expect(warnings).toEqual([])
+  })
+
   it('returns [] and warns with install instructions when the browser cannot launch', async () => {
     const taskId = await makeTask('<h1>hi</h1>')
     const { service, warnings, media } = makeService(() => Promise.reject(new Error('Executable doesn\'t exist')))
@@ -203,6 +261,13 @@ http.createServer((req, res) => {
     res.on('close', () => { clearInterval(timer); fs.appendFileSync('closed.log', 'x') })
     return
   }
+  if (u.pathname === '/big') {
+    // 宣言長つきの大きい正常ファイル。最後まで送れたか（クライアントが途中で切っていないか）を記録する
+    const size = Number(u.searchParams.get('mb')) * 1024 * 1024
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': size, 'access-control-allow-origin': '*' })
+    res.on('close', () => fs.appendFileSync(res.writableFinished ? 'big-done.log' : 'big-aborted.log', 'x'))
+    return res.end(Buffer.alloc(size))
+  }
   if (u.pathname === '/ok') { fs.appendFileSync('ok.log', 'x'); res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' }); return res.end('ok') }
   res.writeHead(200, { 'content-type': 'text/html' }); res.end(fs.readFileSync('index.html'))
 }).listen(Number(process.env.PORT), '127.0.0.1')
@@ -294,6 +359,19 @@ describe.skipIf(!chromiumAvailable)('CaptureService redirect and UDP containment
     expect(peakRss - rssBefore).toBeLessThan(MAX_RSS_GROWTH_BYTES)
     expect((await fs.readFile(path.join(dir, 'closed.log'), 'utf8').catch(() => '')).length).toBeGreaterThan(0)
   }, TEST_TIMEOUT_MS)
+
+  it('delivers every large declared-length file when 4 x 33MB are loaded in parallel (waits for budget instead of aborting)', async () => {
+    const COUNT = 4
+    // <img> は load イベントを遅らせるので、撮影は全部の取得が終わるまで待つ
+    const images = Array.from({ length: COUNT }, (_, i) => `<img src="/big?mb=33&i=${i}">`).join('')
+    const { taskId, dir } = await makeGameTask(`<!doctype html><body>${images}</body>`)
+    const { service } = makeService()
+
+    await service.captureTask(taskId)
+
+    expect((await fs.readFile(path.join(dir, 'big-done.log'), 'utf8').catch(() => '')).length).toBe(COUNT)
+    expect(await fs.readFile(path.join(dir, 'big-aborted.log'), 'utf8').catch(() => '')).toBe('')
+  }, 120_000)
 
   it('still captures a normal game that loads many small files', async () => {
     const FILE_COUNT = 30

@@ -19,6 +19,7 @@ export function ensureReviewDirSync(cwd: string): string {
     if (!stat) {
       try {
         fs.mkdirSync(current, { mode: DIR_MODE })
+        removeIfCreatedOutside(current, realCwd)
       } catch (error) {
         // 同時に作られた場合は許し、直後の lstat で改めて検査する
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -33,6 +34,21 @@ export function ensureReviewDirSync(cwd: string): string {
     throw new UnsafePathError('outside_workdir')
   }
   return realDir
+}
+
+/**
+ * lstat から mkdir までの間に親が外への symlink に差し替えられると、外に空のディレクトリができる。
+ * 作った直後に実体を確認し、外なら片付ける（起動自体は後段の realpath 検査で拒否される）。
+ */
+function removeIfCreatedOutside(created: string, realCwd: string): void {
+  try {
+    if (isInside(realCwd, fs.realpathSync(created))) return
+    fs.rmdirSync(created)
+  } catch {
+    // 片付けに失敗しても空ディレクトリが残るだけ。起動は後段の検査で拒否される
+    return
+  }
+  throw new UnsafePathError('outside_workdir')
 }
 
 function lstatOrUndefined(target: string): fs.Stats | undefined {

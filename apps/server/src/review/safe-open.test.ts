@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { openWithin, OutsideRootError } from './safe-open.js'
+import { discardCreatedFile, openWithin, OutsideRootError } from './safe-open.js'
 
 let root: string
 let workdir: string
@@ -87,5 +87,36 @@ describe('openWithin where the fd path cannot be verified', () => {
     expect(error).toBeInstanceOf(mod.OutsideRootError)
     expect((error as Error).message).toBe('opened file is outside the allowed directory')
     expect(fs.existsSync(file)).toBe(false)
+  })
+})
+
+describe('discardCreatedFile (fallback when /proc is unavailable)', () => {
+  it('removes a file created outside when the parent directory was swapped for a symlink after open', async () => {
+    const file = path.join(workdir, '.soma', 'review', 'new.png')
+    const handle = await fsp.open(file, 'wx')
+    await handle.write('data')
+    // open の後で親が外への symlink に入れ替わり、パス上の dev/ino は別ファイル（ここでは無い）になる
+    await fsp.rename(file, path.join(outside, 'review', 'new.png'))
+    await fsp.rename(path.join(workdir, '.soma', 'review'), path.join(workdir, 'review-real'))
+    await fsp.symlink(path.join(outside, 'review'), path.join(workdir, '.soma', 'review'))
+
+    await discardCreatedFile(handle, file)
+    await handle.close()
+
+    await expect(fsp.stat(path.join(outside, 'review', 'new.png'))).rejects.toThrow()
+  })
+
+  it('leaves an unrelated file at the path alone (dev/ino mismatch) but empties the created one', async () => {
+    const file = path.join(workdir, '.soma', 'review', 'new.png')
+    const handle = await fsp.open(file, 'wx')
+    await handle.write('data')
+    await fsp.rename(file, path.join(workdir, 'moved.png'))
+    await fsp.writeFile(file, 'someone else')
+
+    await discardCreatedFile(handle, file)
+    await handle.close()
+
+    expect(await fsp.readFile(file, 'utf8')).toBe('someone else')
+    expect((await fsp.stat(path.join(workdir, 'moved.png'))).size).toBe(0)
   })
 })
