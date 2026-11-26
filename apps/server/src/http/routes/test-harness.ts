@@ -5,7 +5,7 @@ import path from 'node:path'
 import type { ServerMessage } from '@soma-kanban/shared'
 import { createApp } from '../app.js'
 import { createAuthContext, type AuthContext } from '../security/auth.js'
-import { createServices, type AppServices } from '../../services.js'
+import { createServices, type AppServices, type CreateServicesOptions } from '../../services.js'
 import { openStore } from '../../store/index.js'
 
 export const TOKEN = 'a'.repeat(64)
@@ -25,6 +25,7 @@ export interface RequestOptions {
   body?: unknown
   token?: string | null
   contentType?: string | null
+  headers?: Record<string, string>
 }
 
 export interface Harness {
@@ -67,11 +68,11 @@ export function initRepo(dir: string, options: { commit?: boolean; files?: Recor
   return dir
 }
 
-export function createHarness(): Harness {
+export function createHarness(options: Pick<CreateServicesOptions, 'reviewOptions' | 'captureLauncher'> = {}): Harness {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'soma-routes-')))
   const store = openStore({ home: path.join(root, 'home') })
   const auth = createAuthContext({ token: TOKEN, port: PORT })
-  const services = createServices({ store, auth, serverUrl: ORIGIN, enableMacNotification: false })
+  const services = createServices({ store, auth, serverUrl: ORIGIN, enableMacNotification: false, ...options })
   const app = createApp({ token: TOKEN, port: PORT, auth, services })
   const events: ServerMessage[] = []
   services.events.subscribe((message) => events.push(message))
@@ -79,7 +80,7 @@ export function createHarness(): Harness {
   return {
     root, auth, services, events,
     async call(method, urlPath, options = {}) {
-      const headers: Record<string, string> = { Host: `127.0.0.1:${PORT}` }
+      const headers: Record<string, string> = { Host: `127.0.0.1:${PORT}`, ...options.headers }
       const token = options.token === undefined ? TOKEN : options.token
       if (token !== null) headers.Authorization = `Bearer ${token}`
       const hasBody = options.body !== undefined && method !== 'GET' && method !== 'HEAD'
