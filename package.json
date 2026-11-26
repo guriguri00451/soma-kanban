@@ -9,6 +9,7 @@
     "build": "npm run build -w @soma-kanban/shared && npm run build -w @soma-kanban/web && npm run build -w @soma-kanban/server",
     "start": "npm run build -w @soma-kanban/shared && npm run build -w @soma-kanban/web && npm run start -w @soma-kanban/server",
     "test": "npm test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "e2e": "npm run build && vitest run -c e2e/vitest.config.ts"
   }
 }
