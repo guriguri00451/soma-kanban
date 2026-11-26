@@ -297,6 +297,57 @@ describe('ReviewWatcher with the real fs.watch', () => {
   }, REAL_EVENT_TEST_TIMEOUT_MS)
 })
 
+describe('ReviewWatcher periodic rescan', () => {
+  it('forgets handled files that were removed, so a file put back in the same state is imported again', async () => {
+    await fs.mkdir(reviewDir, { recursive: true })
+    const file = path.join(reviewDir, 'shot.png')
+    const fixedTime = new Date('2026-01-01T00:00:00Z')
+    await fs.writeFile(file, png('aaaa'))
+    await fs.utimes(file, fixedTime, fixedTime)
+    watcher.watch(taskId, undefined, workdir)
+    await watcher.whenIdle()
+    await drain()
+    expect(imported).toHaveLength(1)
+
+    await fs.rm(file)
+    await scan()
+    await fs.writeFile(file, png('bbbb')) // 同じサイズ・同じ mtime で中身だけ違う
+    await fs.utimes(file, fixedTime, fixedTime)
+    await scan()
+    await drain()
+
+    expect(imported).toHaveLength(2)
+  })
+
+  it('does not start a new rescan while the previous one is still running', async () => {
+    const SETTLE_WAIT_MS = 100
+    await fs.mkdir(reviewDir, { recursive: true })
+    const original = fs.readdir.bind(fs)
+    let calls = 0
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const spy = vi.spyOn(fs, 'readdir').mockImplementation((async (...args: Parameters<typeof fs.readdir>) => {
+      calls++
+      if (calls === 2) await gate // 1 回目は watch 開始時の初回走査。2 回目が最初の定期走査
+      return original(...args)
+    }) as typeof fs.readdir)
+    const periodic = makeWatcher({ rescanIntervalMs: 5 })
+    try {
+      periodic.watch(taskId, undefined, workdir)
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_WAIT_MS))
+      const callsWhileBlocked = calls
+      release()
+      await periodic.whenIdle()
+
+      expect(callsWhileBlocked).toBe(2)
+    } finally {
+      periodic.dispose()
+      release()
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('ReviewWatcher security', () => {
   const outsideDir = () => path.join(root, 'outside')
 

@@ -59,6 +59,8 @@ interface WatchState {
   /** 処理済み（取り込み・拒否・重複のいずれか）の状態。同じ状態のまま定期走査で何度もコピーしないため */
   handled: Map<string, Snapshot>
   rescanTimer: NodeJS.Timeout | undefined
+  /** 定期走査が実行中か。遅いディスクで前の走査が終わる前に次が重ならないようにする */
+  isRescanning: boolean
 }
 
 class DuplicateMediaError extends Error {}
@@ -145,7 +147,11 @@ export class ReviewWatcher {
     const state = this.states.get(taskId)
     if (!state) return
     const job = (async () => {
-      for (const name of await fsp.readdir(state.reviewDir)) await this.observe(state, name)
+      const names = await fsp.readdir(state.reviewDir)
+      // 消えたファイルの処理済み記録を残すと、同じ名前・同じサイズ・同じ時刻で置き直されたときに取り込まれず、Map も増え続ける
+      const present = new Set(names)
+      for (const handledName of state.handled.keys()) if (!present.has(handledName)) state.handled.delete(handledName)
+      for (const name of names) await this.observe(state, name)
     })()
     this.track(job)
     await job.catch(() => undefined)
@@ -201,7 +207,7 @@ export class ReviewWatcher {
 
     const state: WatchState = {
       taskId, sessionId, reviewDir, ledger, active: true, fsWatcher: undefined,
-      timers: new Map(), snapshots: new Map(), handled: new Map(), rescanTimer: undefined,
+      timers: new Map(), snapshots: new Map(), handled: new Map(), rescanTimer: undefined, isRescanning: false,
     }
     this.states.set(taskId, state)
     try {
@@ -223,7 +229,11 @@ export class ReviewWatcher {
       warn(`scan-failed:${errorCode(error)}`)
     }
     if (this.rescanIntervalMs > 0 && state.active) {
-      state.rescanTimer = setInterval(() => { void this.rescan(taskId) }, this.rescanIntervalMs)
+      state.rescanTimer = setInterval(() => {
+        if (state.isRescanning) return
+        state.isRescanning = true
+        void this.rescan(taskId).finally(() => { state.isRescanning = false })
+      }, this.rescanIntervalMs)
       state.rescanTimer.unref()
     }
   }
