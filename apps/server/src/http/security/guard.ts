@@ -8,15 +8,40 @@ export function isValidToken(candidate: string | undefined | null, expected: str
   return timingSafeEqual(a, b)
 }
 
-export function isAllowedHost(host: string | undefined, port: number): boolean {
+export const DEV_ORIGINS_ENV = 'SOMA_KANBAN_DEV_ORIGINS'
+
+// ワイルドカード・他ホスト・パス付きは受け付けない。許すのは loopback のオリジンだけ
+const DEV_ORIGIN_PATTERN = /^http:\/\/(?:localhost|127\.0\.0\.1):([1-9]\d{0,4})$/
+const MAX_PORT = 65535
+
+/**
+ * 開発時に Vite の proxy 経由（Host が `localhost:5173` になる）で繋ぐための追加許可オリジン。
+ * カンマ区切り。1 つでも形式が不正なら黙って無視せず投げる（設定ミスで意図せず緩むのを防ぐ）
+ */
+export function parseDevOrigins(raw: string | undefined): readonly string[] {
+  if (raw === undefined || raw.trim() === '') return []
+  return raw.split(',').map((entry) => {
+    const origin = entry.trim()
+    const match = DEV_ORIGIN_PATTERN.exec(origin)
+    if (!match || Number(match[1]) > MAX_PORT) {
+      throw new Error(
+        `${DEV_ORIGINS_ENV} accepts only http://localhost:<port> or http://127.0.0.1:<port> (got "${origin}")`,
+      )
+    }
+    return origin
+  })
+}
+
+export function isAllowedHost(host: string | undefined, port: number, devOrigins: readonly string[] = []): boolean {
   if (typeof host !== 'string') return false
   const normalized = host.toLowerCase()
-  return normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`
+  if (normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`) return true
+  return devOrigins.some((origin) => origin === `http://${normalized}`)
 }
 
 // Origin は大文字小文字・末尾スラッシュ等の揺れを許さず完全一致だけ通す（"null" も弾かれる）
-export function isAllowedOrigin(origin: string, port: number): boolean {
-  return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`
+export function isAllowedOrigin(origin: string, port: number, devOrigins: readonly string[] = []): boolean {
+  return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}` || devOrigins.includes(origin)
 }
 
 export function extractBearerToken(authorizationHeader: string | undefined): string | undefined {

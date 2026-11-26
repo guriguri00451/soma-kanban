@@ -5,31 +5,40 @@
   import Board from './features/board/Board.svelte'
   import ErrorBanner, { type BannerError } from './features/board/ErrorBanner.svelte'
   import NewTaskDialog, { type SubmitResult } from './features/board/NewTaskDialog.svelte'
+  import NotificationCenter from './features/notify/NotificationCenter.svelte'
+  import { startNotifyEffects } from './features/notify/notify-effects'
+  import { getNotifySettings } from './features/notify/settings.svelte'
+  import PlayPanel from './features/play/PlayPanel.svelte'
+  import ReviewPanel from './features/review/ReviewPanel.svelte'
   import SettingsDialog from './features/settings/SettingsDialog.svelte'
+  import TerminalPanel from './features/terminal/TerminalPanel.svelte'
   import { createApiClient, type ApiClient } from './lib/api/client'
   import { createWsClient, type WsClient } from './lib/api/ws'
-  import { createStores } from './lib/stores'
+  import { createStores, type Stores } from './lib/stores'
 
-  // テストでモックを差し込めるように prop で受ける。本番は既定値の本物のクライアント
+  // テストでモックを差し込めるように prop で受ける。本番は main.ts が認証つきのものを渡す
   interface Props {
     api?: ApiClient
     ws?: WsClient
+    /** 認証つきの api / ws と同じ組で作ったもの。省略時は api / ws から作る */
+    stores?: Stores
   }
-  let { api = createApiClient(), ws = createWsClient() }: Props = $props()
+  let { api = createApiClient(), ws = createWsClient(), stores: givenStores }: Props = $props()
 
-  // api / ws は起動時に 1 回だけ使う（途中で差し替えない）
+  // api / ws / stores は起動時に 1 回だけ使う（途中で差し替えない）
   // svelte-ignore state_referenced_locally
-  const stores = createStores({ api, ws })
+  const stores = givenStores ?? createStores({ api, ws })
+
+  type PanelKind = 'terminal' | 'play' | 'review'
 
   let isNewTaskOpen = $state(false)
   let isSettingsOpen = $state(false)
-  /** T-016 が結線するまでの仮表示 */
-  let stubNotice = $state<string | null>(null)
+  // 横のパネルは同時に 1 つだけ開く（ボードを隠さず、カードから続けて操作できるようにするため）
+  let openPanel = $state<{ kind: PanelKind; taskId: string } | null>(null)
 
-  const titleOf = (taskId: string) => stores.tasks.items.find((task) => task.id === taskId)?.title ?? taskId
-  const showStub = (action: string) => (taskId: string) => {
-    stubNotice = `(未接続) ${titleOf(taskId)} の${action}を開く`
-  }
+  const titleOf = (taskId: string) => stores.tasks.items.find((task) => task.id === taskId)?.title
+  const open = (kind: PanelKind) => (taskId: string) => (openPanel = { kind, taskId })
+  const closePanel = () => (openPanel = null)
 
   const errors = $derived<BannerError[]>(
     [
@@ -60,9 +69,17 @@
   onMount(() => {
     void Promise.all([stores.projects.load(), stores.tasks.load(), stores.sessions.load()])
     ws.connect()
+    stopNotifyEffects = startNotifyEffects({
+      stores,
+      settings: getNotifySettings(),
+      onOpenTask: open('terminal'),
+    })
   })
 
+  let stopNotifyEffects: (() => void) | undefined
+
   onDestroy(() => {
+    stopNotifyEffects?.()
     stores.dispose()
     ws.close()
   })
@@ -75,21 +92,30 @@
     onSelectProject={(projectId) => stores.projects.select(projectId)}
     onNewTask={() => (isNewTaskOpen = true)}
     onOpenSettings={() => (isSettingsOpen = true)}
-  />
+  >
+    {#snippet actions()}
+      <NotificationCenter notifications={stores.notifications} taskTitleOf={titleOf} onOpenTask={open('terminal')} />
+    {/snippet}
+  </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
-  <Board
-    {stores}
-    onPlay={showStub('Play')}
-    onOpenTerminal={showStub('ターミナル')}
-    onOpenReview={showStub('レビュー')}
-  />
+  <div class="main">
+    <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} />
 
-  {#if stubNotice}
-    <div class="notice" role="status">
-      <span>{stubNotice}</span>
-      <button type="button" aria-label="通知を閉じる" onclick={() => (stubNotice = null)}>×</button>
-    </div>
-  {/if}
+    {#if openPanel}
+      <aside class="drawer" aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル">
+        <!-- key: 別のカード・別の種類へ切り替えたとき、前のパネルの状態を引き継がない -->
+        {#key `${openPanel.kind}:${openPanel.taskId}`}
+          {#if openPanel.kind === 'terminal'}
+            <TerminalPanel taskId={openPanel.taskId} {stores} {ws} {api} onClose={closePanel} />
+          {:else if openPanel.kind === 'play'}
+            <PlayPanel taskId={openPanel.taskId} {stores} onClose={closePanel} />
+          {:else}
+            <ReviewPanel taskId={openPanel.taskId} {stores} {api} onClose={closePanel} />
+          {/if}
+        {/key}
+      </aside>
+    {/if}
+  </div>
 
   {#if isNewTaskOpen}
     <NewTaskDialog
@@ -120,28 +146,23 @@
     min-height: 0;
   }
 
-  .notice {
-    position: fixed;
-    right: var(--space-4);
-    bottom: var(--space-4);
+  .main {
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    max-width: var(--toast-width);
-    padding: var(--space-2) var(--space-3);
-    background: var(--color-surface);
-    border: var(--border-width) solid var(--color-border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-md);
-    font-size: var(--font-size-sm);
-    z-index: var(--z-toast);
+    flex: 1;
+    min-height: 0;
   }
 
-  .notice button {
-    padding: 0 var(--space-2);
-    color: inherit;
-    background: transparent;
-    border: none;
-    cursor: pointer;
+  .main > :global(:first-child) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .drawer {
+    flex: none;
+    width: min(62vw, calc(var(--dialog-width-wide) * 1.5));
+    min-height: 0;
+    overflow: auto;
+    background: var(--color-surface);
+    border-left: var(--border-width) solid var(--color-border);
   }
 </style>

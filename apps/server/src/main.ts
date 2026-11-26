@@ -7,6 +7,7 @@ import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
 import { createApp } from './http/app.js'
 import { createAuthContext } from './http/security/auth.js'
+import { DEV_ORIGINS_ENV, parseDevOrigins } from './http/security/guard.js'
 import { createServices } from './services.js'
 import { openStore } from './store/index.js'
 import { attachWebSocket } from './ws/index.js'
@@ -25,7 +26,20 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 
 // マスタートークンはブラウザにも画面にも出さない。ブラウザには 1 回限りの起動コードだけ渡す
 const token = randomBytes(32).toString('hex')
-const auth = createAuthContext({ token, port })
+// 本番（`npm start` が NODE_ENV=production を付ける）では、設定されていても効かせない
+const isProduction = process.env.NODE_ENV === 'production'
+let devOrigins: readonly string[] = []
+if (isProduction) {
+  if (process.env[DEV_ORIGINS_ENV]) console.warn(`${DEV_ORIGINS_ENV} is ignored in production`)
+} else {
+  try {
+    devOrigins = parseDevOrigins(process.env[DEV_ORIGINS_ENV])
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
+const auth = createAuthContext({ token, port, devOrigins })
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
 // SOMA_KANBAN_HOME は openStore が見る
 const store = openStore()
@@ -40,7 +54,9 @@ const app = createApp({
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   // フラグメントはサーバにも Referer にも送られない（アクセスログに残らない）。ただしブラウザの履歴・セッション復元には残るので、web 側が読んだ直後に history.replaceState で消す
-  const url = `http://${HOST}:${port}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
+  // 開発時は Vite の画面（dev 許可オリジン）を開く。その画面が proxy 経由でこのサーバへ繋ぐ
+  const baseUrl = devOrigins[0] ?? `http://${HOST}:${port}`
+  const url = `${baseUrl}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
   // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
   console.log(`soma-kanban server listening. Open: ${url}`)
   if (process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin') {

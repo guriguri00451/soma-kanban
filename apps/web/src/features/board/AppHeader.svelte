@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { APP_NAME, type Project } from '@soma-kanban/shared'
 
   interface Props {
@@ -7,9 +8,11 @@
     onSelectProject: (projectId: string | null) => void
     onNewTask: () => void
     onOpenSettings: () => void
+    /** 通知ベルなど、ヘッダー右側に足す部品 */
+    actions?: Snippet
   }
 
-  let { projects, selectedProjectId, onSelectProject, onNewTask, onOpenSettings }: Props = $props()
+  let { projects, selectedProjectId, onSelectProject, onNewTask, onOpenSettings, actions }: Props = $props()
 </script>
 
 <header class="bar">
@@ -30,6 +33,7 @@
 
   <div class="spacer"></div>
 
+  {@render actions?.()}
   <button type="button" class="primary" onclick={onNewTask}>＋ 新規タスク</button>
   <button type="button" onclick={onOpenSettings}>⚙ 設定</button>
 </header>
