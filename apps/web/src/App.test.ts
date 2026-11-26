@@ -121,11 +121,17 @@ describe('App', () => {
     expect(document.activeElement).toBe(opener)
   })
 
-  it('shows an unconnected notice when a card action is used', async () => {
+  it.each([
+    ['button[aria-label^="Play"]', 'Play プレビュー'],
+    ['button[aria-label^="ターミナル"]', 'ターミナル'],
+    ['button[aria-label^="レビュー"]', 'レビュー'],
+  ])('opens the panel from the card action %s and closes it again', async (selector, panelLabel) => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
-    document.querySelector<HTMLButtonElement>('button[aria-label^="Play"]')!.click()
-    await tick()
-    expect(document.querySelector('[role="status"]')?.textContent).toContain('(未接続)')
+    const opener = document.querySelector<HTMLButtonElement>(selector)
+    expect(opener, `card action ${selector}`).not.toBeNull()
+    opener!.click()
+    await vi.waitFor(() => expect(document.querySelector(`aside section[aria-label="${panelLabel}"]`)).not.toBeNull())
+    expect(document.querySelectorAll('aside section.panel').length).toBe(1)
   })
 })

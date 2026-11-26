@@ -4,6 +4,7 @@ import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { API_BODY_LIMIT_BYTES, EXCHANGE_BODY_LIMIT_BYTES, createApp, isHookRequestForSession } from '../app.js'
 import { LAUNCH_CODE_TTL_MS, WS_TICKET_TTL_MS, createAuthContext } from './auth.js'
+import { parseDevOrigins } from './guard.js'
 import { verifyUpgrade } from './upgrade.js'
 import { HookTokenRegistry } from './hook-tokens.js'
 
@@ -519,5 +520,62 @@ describe('hook tokens in the HTTP layer', () => {
     expect((await hookPost('/api/hooks/stop', revoked)).status).toBe(401)
     expect((await hookPost('/api/hooks/stop', replaced)).status).toBe(401)
     expect((await hookPost('/api/hooks/stop', 'f'.repeat(64))).status).toBe(401)
+  })
+})
+
+describe('dev origins (SOMA_KANBAN_DEV_ORIGINS)', () => {
+  const DEV_ORIGIN = 'http://localhost:5173'
+  const DEV_HOST = 'localhost:5173'
+  const devApp = createApp({ token: TOKEN, port: PORT, devOrigins: parseDevOrigins(`${DEV_ORIGIN},http://127.0.0.1:5173`) })
+  const requestVia = (target: typeof app, headers: Record<string, string>) =>
+    target.request(`http://127.0.0.1:${PORT}/api/health`, { headers: { ...bearer(TOKEN), ...headers } })
+
+  it('returns 403 for a Vite Host/Origin when nothing is configured', async () => {
+    expect((await requestVia(app, { Host: DEV_HOST })).status).toBe(403)
+    expect((await requestVia(app, { Host: HOST, Origin: DEV_ORIGIN })).status).toBe(403)
+  })
+
+  it('allows the configured Host and Origin', async () => {
+    expect((await requestVia(devApp, { Host: DEV_HOST, Origin: DEV_ORIGIN })).status).toBe(200)
+    expect((await requestVia(devApp, { Host: '127.0.0.1:5173', Origin: 'http://127.0.0.1:5173' })).status).toBe(200)
+  })
+
+  it('still rejects hosts and origins that were not configured', async () => {
+    expect((await requestVia(devApp, { Host: 'localhost:5174' })).status).toBe(403)
+    expect((await requestVia(devApp, { Host: DEV_HOST, Origin: 'http://localhost:5174' })).status).toBe(403)
+    expect((await requestVia(devApp, { Host: 'evil.com', Origin: DEV_ORIGIN })).status).toBe(403)
+  })
+
+  it('lets a websocket upgrade through only with the configured origin', () => {
+    const verify = (devOrigins: readonly string[]) =>
+      verifyUpgrade(
+        { headers: { host: DEV_HOST, origin: DEV_ORIGIN }, url: '/ws?ticket=x' },
+        { port: PORT, devOrigins, consumeTicket: () => true },
+      )
+    expect(verify([])).toEqual({ ok: false, status: 403 })
+    expect(verify([DEV_ORIGIN])).toEqual({ ok: true })
+  })
+
+  it('treats unset or empty values as no extra origins', () => {
+    expect(parseDevOrigins(undefined)).toEqual([])
+    expect(parseDevOrigins('')).toEqual([])
+  })
+
+  it.each([
+    '*',
+    'http://*:5173',
+    'http://evil.com:5173',
+    'https://localhost:5173',
+    'http://localhost',
+    'http://localhost:0',
+    'http://localhost:65536',
+    'http://localhost:05173',
+    'http://localhost:5173/',
+    'http://localhost:5173/path',
+    'http://user@localhost:5173',
+    'http://localhost.evil.com:5173',
+    'http://localhost:5173,http://evil.com:1',
+  ])('rejects the invalid value %s', (value) => {
+    expect(() => parseDevOrigins(value)).toThrow(/SOMA_KANBAN_DEV_ORIGINS/)
   })
 })

@@ -8,11 +8,11 @@ export type UpgradeVerdict = { ok: true } | { ok: false; status: 400 | 401 | 403
 // 認証は 1 回限りの ticket のみ。Cookie・マスタートークン・セッショントークンは見ない
 export function verifyUpgrade(
   req: { headers: IncomingHttpHeaders; url?: string },
-  config: { port: number; consumeTicket: (ticket: string) => boolean },
+  config: { port: number; devOrigins?: readonly string[]; consumeTicket: (ticket: string) => boolean },
 ): UpgradeVerdict {
   const { host, origin } = req.headers
-  if (!isAllowedHost(host, config.port)) return { ok: false, status: 403 }
-  if (typeof origin !== 'string' || !isAllowedOrigin(origin, config.port)) {
+  if (!isAllowedHost(host, config.port, config.devOrigins)) return { ok: false, status: 403 }
+  if (typeof origin !== 'string' || !isAllowedOrigin(origin, config.port, config.devOrigins)) {
     return { ok: false, status: 403 }
   }
   let ticket: string | null

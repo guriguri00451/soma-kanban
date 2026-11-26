@@ -1,6 +1,8 @@
-import { mount } from 'svelte'
+import { mount, unmount } from 'svelte'
 import './styles/tokens.css'
 import App from './App.svelte'
+import AuthNotice from './AuthNotice.svelte'
+import { createApp } from './lib/stores'
 
 async function bootstrap(): Promise<void> {
   const target = document.getElementById('app')!
@@ -32,7 +34,40 @@ async function bootstrap(): Promise<void> {
       return
     }
   }
-  mount(App, { target })
+  // `?mock` で開いたときは上で差し替えた fetch / WebSocket を使うので、認証なしの既定クライアントで動かす
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
+    mount(App, { target })
+    return
+  }
+  await start(target)
+}
+
+async function start(target: HTMLElement): Promise<void> {
+  const app = createApp()
+  await boot(app, target)
+}
+
+async function boot(app: ReturnType<typeof createApp>, target: HTMLElement): Promise<void> {
+  await app.start()
+  if (app.auth.status === 'ready') {
+    mount(App, { target, props: { api: app.api, ws: app.ws, stores: app.stores } })
+    return
+  }
+  // 'checking' のまま返るのは、起動コードの交換が一時的に失敗したとき。リロードすると
+  // （消してある）起動コードを失うので、メモリ上のコードで同じ app から再試行する
+  const canRetry = app.auth.status === 'checking'
+  const notice = mount(AuthNotice, {
+    target,
+    props: {
+      message: app.auth.message ?? '認証できませんでした',
+      onRetry: canRetry
+        ? () => {
+            void unmount(notice)
+            void boot(app, target)
+          }
+        : undefined,
+    },
+  })
 }
 
 void bootstrap()

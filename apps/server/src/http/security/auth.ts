@@ -9,12 +9,15 @@ export interface AuthContextOptions {
   /** マスタートークン。hooks スクリプトとテスト用で、ブラウザには渡さない */
   token: string
   port: number
+  /** 開発時だけ足す許可オリジン（parseDevOrigins の結果）。未指定なら厳格なまま */
+  devOrigins?: readonly string[]
   /** 失効判定用の時計。テストで差し替えられるようにしてある（setTimeout を使わない） */
   now?: () => number
 }
 
 export interface AuthContext {
   readonly port: number
+  readonly devOrigins: readonly string[]
   /** 起動 URL に入れる 1 回限りのコード */
   readonly launchCode: string
   /** コードが正しければ消費してセッショントークンを返す。それ以外は null */
@@ -45,6 +48,7 @@ export function createAuthContext(options: AuthContextOptions): AuthContext {
 
   return {
     port: options.port,
+    devOrigins: options.devOrigins ?? [],
     launchCode,
     hookTokens: new HookTokenRegistry(),
 

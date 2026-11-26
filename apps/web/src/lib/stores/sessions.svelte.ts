@@ -1,21 +1,8 @@
-import type { ServerMessage, Session } from '@soma-kanban/shared'
+import { aggregateSessionStatus, type AggregateSessionStatus, type ServerMessage, type Session } from '@soma-kanban/shared'
 import type { ApiClient, ApiError } from '../api/client'
 import { toApiError } from './errors'
 
-/** `failed` は exited のうち異常終了（exitCode≠0）や orphaned を含むときのエラー表示用 */
-export type AggregateSessionStatus = 'none' | 'running' | 'waiting' | 'exited' | 'failed'
-
-/**
- * requirements.md「複数セッションの集約」。running > waiting > 終了系の順。
- * starting は起動直後で出力待ちなので running 側に寄せる。
- */
-export function aggregateSessionStatus(sessions: readonly Session[]): AggregateSessionStatus {
-  if (sessions.length === 0) return 'none'
-  if (sessions.some((s) => s.status === 'running' || s.status === 'starting')) return 'running'
-  if (sessions.some((s) => s.status === 'waiting')) return 'waiting'
-  const hasFailure = sessions.some((s) => s.status === 'orphaned' || (s.status === 'exited' && s.exitCode !== 0))
-  return hasFailure ? 'failed' : 'exited'
-}
+export { aggregateSessionStatus, type AggregateSessionStatus }
 
 export class SessionsStore {
   items = $state<Session[]>([])

@@ -34,6 +34,8 @@ export interface AppOptions {
   /** マスタートークン（Bearer 専用。ブラウザには渡さない） */
   token: string
   port: number
+  /** 開発時だけ足す許可オリジン。`auth` を渡す場合はそちらの devOrigins が使われる */
+  devOrigins?: readonly string[]
   webDistDir?: string
   /** T-010 が app と verifyUpgrade / consumeTicket を同じ認証コンテキストから取るために渡す */
   auth?: AuthContext
@@ -77,7 +79,7 @@ function applySecurityHeaders(c: Context): void {
 
 export function createApp(options: AppOptions): Hono<AppEnv> {
   const { port, webDistDir } = options
-  const auth = options.auth ?? createAuthContext({ token: options.token, port })
+  const auth = options.auth ?? createAuthContext({ token: options.token, port, devOrigins: options.devOrigins })
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -87,11 +89,11 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
 
   // 認証より先に Host / Origin を検証する（DNS rebinding・CSRF 対策）
   app.use('*', async (c, next) => {
-    if (!isAllowedHost(c.req.header('host'), port)) {
+    if (!isAllowedHost(c.req.header('host'), port, auth.devOrigins)) {
       return errorResponse(c, 403, 'forbidden', 'Host header is not allowed')
     }
     const origin = c.req.header('origin')
-    if (origin !== undefined && !isAllowedOrigin(origin, port)) {
+    if (origin !== undefined && !isAllowedOrigin(origin, port, auth.devOrigins)) {
       return errorResponse(c, 403, 'forbidden', 'Origin is not allowed')
     }
     await next()

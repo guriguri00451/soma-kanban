@@ -49,7 +49,7 @@ function rejectUpgrade(socket: Duplex, status: number): void {
 export function attachWebSocket(
   server: Pick<Server, 'on' | 'off'>,
   services: WsServices,
-  auth: Pick<AuthContext, 'port' | 'consumeTicket'>,
+  auth: Pick<AuthContext, 'port' | 'consumeTicket'> & Partial<Pick<AuthContext, 'devOrigins'>>,
   options: WsOptions = {},
 ): WsHandle {
   const maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS
@@ -77,7 +77,7 @@ export function attachWebSocket(
     if (pathname !== WS_PATH) return rejectUpgrade(socket, 400)
 
     // 先に検証する。成功した接続だけがチケットを消費する（Host/Origin で弾いたときは消費されない）
-    const verdict = verifyUpgrade(req, { port: auth.port, consumeTicket: auth.consumeTicket })
+    const verdict = verifyUpgrade(req, { port: auth.port, devOrigins: auth.devOrigins, consumeTicket: auth.consumeTicket })
     if (!verdict.ok) return rejectUpgrade(socket, verdict.status)
 
     if (connections.size + pendingSockets.size >= maxConnections) return rejectUpgrade(socket, 503)
