@@ -184,6 +184,52 @@ describe('FeedbackService.send', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('wraps an unexpected fs error from preparing the directory without leaking the path', async () => {
+    addSession('running')
+    const failure = Object.assign(new Error(`EINVAL: invalid argument, realpath '${workdir}'`), { code: 'EINVAL' })
+    const spy = vi.spyOn(fs, 'realpath').mockRejectedValue(failure)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const error = await service.send(request()).catch((e: unknown) => e)
+    spy.mockRestore()
+
+    expect(error).toBeInstanceOf(FeedbackError)
+    expect((error as Error).message).not.toContain(workdir)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('never leaves a png outside the worktree while .soma is swapped between a real directory and a symlink', async () => {
+    const SWAP_DURATION_MS = 1500
+    const outside = path.join(root, 'outside')
+    await fs.mkdir(path.join(outside, 'feedback'), { recursive: true })
+    addSession('running')
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const soma = path.join(workdir, '.soma')
+    const aside = path.join(workdir, '.soma-real')
+    await service.send(request()) // .soma/feedback を先に作っておく
+    let isSwapping = true
+    const swapper = (async () => {
+      while (isSwapping) {
+        // send() が不在の .soma を作り直すことがあるため、各段の失敗は無視して次の周回で整える
+        if (await fs.rename(soma, aside).then(() => false, () => true)) { await fs.rm(aside, { recursive: true, force: true }); continue }
+        await fs.symlink(outside, soma).catch(() => undefined)
+        await new Promise((resolve) => setImmediate(resolve))
+        await fs.rm(soma, { recursive: true, force: true })
+        await fs.rename(aside, soma).catch(() => fs.rm(aside, { recursive: true, force: true }))
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    })()
+    try {
+      // vi.setSystemTime で Date が止まっているため、経過は実時間（performance.now）で測る
+      const start = performance.now()
+      while (performance.now() - start < SWAP_DURATION_MS) await service.send(request()).catch(() => undefined)
+    } finally {
+      isSwapping = false
+      await swapper
+    }
+
+    expect(await fs.readdir(path.join(outside, 'feedback'))).toEqual([])
+  })
+
   it('removes the png and creates no annotation when writing to the session fails', async () => {
     write.mockImplementation(() => { throw new Error('pty closed at /secret/path') })
     addSession('running')

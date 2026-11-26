@@ -300,6 +300,48 @@ describe('ReviewWatcher with the real fs.watch', () => {
 describe('ReviewWatcher security', () => {
   const outsideDir = () => path.join(root, 'outside')
 
+  it('never copies an outside file while .soma is swapped between a real directory and a symlink', async () => {
+    const FILE_COUNT = 600
+    const outsideReview = path.join(outsideDir(), 'review')
+    await fs.mkdir(reviewDir, { recursive: true })
+    await fs.mkdir(outsideReview, { recursive: true })
+    for (let index = 0; index < FILE_COUNT; index++) {
+      const name = `shot-${index}.png`
+      await fs.writeFile(path.join(reviewDir, name), png(`inside-${index}`))
+      await fs.writeFile(path.join(outsideReview, name), png(`OUTSIDE-SECRET-${index}`))
+    }
+    watcher.watch(taskId, undefined, workdir)
+    await watcher.whenIdle()
+
+    // .soma を「実ディレクトリ」と「外への symlink」に入れ替え続ける。取り込みがパスを解決し直す実装だと、外のファイルが読まれる
+    const soma = path.join(workdir, '.soma')
+    const aside = path.join(workdir, '.soma-real')
+    let isSwapping = true
+    const swapper = (async () => {
+      while (isSwapping) {
+        await fs.rename(soma, aside)
+        await fs.symlink(path.join(root, 'outside'), soma)
+        // 外を指している時間を少し持たせて、取り込み側の open がこの間に当たるようにする
+        await new Promise((resolve) => setImmediate(resolve))
+        await fs.rm(soma)
+        await fs.rename(aside, soma)
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    })()
+    try {
+      for (let round = 0; round < MAX_DRAIN_ROUNDS * 3 && timers.size + (round === 0 ? 1 : 0) > 0; round++) {
+        await scan()
+        await step()
+      }
+    } finally {
+      isSwapping = false
+      await swapper
+    }
+
+    const copies = await Promise.all(store.media.list({ taskId }).map((media) => fs.readFile(media.path)))
+    expect(copies.some((content) => content.includes('OUTSIDE-SECRET'))).toBe(false)
+  })
+
   it('does not watch or import through a .soma symlink pointing outside', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await fs.mkdir(path.join(outsideDir(), 'review'), { recursive: true })
