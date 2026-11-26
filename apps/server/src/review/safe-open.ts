@@ -9,6 +9,9 @@ import { isInside } from './safe-dir.js'
  */
 export const O_NOFOLLOW_ANY = process.platform === 'darwin' ? 0x20000000 : 0
 
+/** O_NOFOLLOW_ANY は O_NOFOLLOW と併用すると EINVAL になる（最終要素も含めて検査する上位互換のため） */
+export const NO_FOLLOW_FLAGS = O_NOFOLLOW_ANY !== 0 ? O_NOFOLLOW_ANY : fs.constants.O_NOFOLLOW
+
 export class OutsideRootError extends Error {
   constructor() {
     super('opened file is outside the allowed directory')
@@ -32,7 +35,7 @@ async function resolveFdPath(handle: fsp.FileHandle): Promise<string | undefined
  * 確認に失敗したら、この呼び出しで作ったファイルも実パス（fd 由来）で消してから投げる。
  */
 export async function openWithin(filePath: string, flags: number, root: string, mode?: number): Promise<fsp.FileHandle> {
-  const handle = await fsp.open(filePath, flags | fs.constants.O_NOFOLLOW | O_NOFOLLOW_ANY, mode)
+  const handle = await fsp.open(filePath, flags | NO_FOLLOW_FLAGS, mode)
   if (O_NOFOLLOW_ANY !== 0) return handle
   try {
     const actual = await resolveFdPath(handle)

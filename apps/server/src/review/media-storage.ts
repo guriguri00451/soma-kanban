@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { Media, MediaKind, MediaSource } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
-import { O_NOFOLLOW_ANY } from './safe-open.js'
+import { NO_FOLLOW_FLAGS } from './safe-open.js'
 
 const MEDIA_TYPES: Readonly<Record<string, { kind: MediaKind; contentType: string }>> = {
   '.png': { kind: 'image', contentType: 'image/png' },
@@ -176,7 +176,7 @@ export class MediaStorage {
   }
 }
 
-const NO_FOLLOW_READ = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | O_NOFOLLOW_ANY
+const NO_FOLLOW_READ = fs.constants.O_RDONLY | NO_FOLLOW_FLAGS
 
 function readHeader(filePath: string): Buffer {
   // 呼び出し元が realpath 済みのパスを渡す。途中の symlink も拒否して、確認後の差し替えで外を読ませない
