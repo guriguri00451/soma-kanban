@@ -44,3 +44,4 @@
 | 2026-11-26 | fix5 | Sonnet/Opus | 第1段階・最終レビュー | completed | Opus: OK（review-dir の low のみ・既知の制限に記録）。`orch/v1` にマージ |
 | 2026-11-26 | fix-board-drag | Sonnet | 第1段階 | completed | 原因: 移動先の finalize で解除した dragOverride を、移動元の droppedIntoAnother の finalize が再設定していた。再現テスト3件追加。統合後 web376・board 5連続0失敗。`orch/v1` にマージ（cb8e9b6）。統合: server571 を6連続0失敗、`npm run e2e` 成功 |
 | 2026-11-26 | T-017 差し戻しでセッションを自動起動 | Sonnet/Opus | 第1段階・最終レビュー | completed | Opus: medium 1件（並行リクエストが `launching` を見ず起動直後のセッションに入力が届く／起動直後 exit で201になる）→ 修正、旧実装で落ちる回帰テスト2件を追加。再実行: server579 を6連続0失敗、e2e 3連続成功。low 3件は PLAN.md に記録。`orch/v1` にマージ。ワーカー側で server 全体の連続実行中に play.test・capture.test が各1件落ちたが、再実行・単独では再現せず（負荷依存の不安定さとして、静かな状態で調べる） |
+| 2026-11-26 | **停止（実装完了）** | 指示役 | - | - | T-001〜T-017 すべて `orch/v1` にマージ済み。最終統合: server579 / web376 / shared64、`npm run e2e` 成功、静かな状態で server 15連続0失敗。人間の確認待ち: T-012〜T-016a の見た目・操作感。blocked なし |

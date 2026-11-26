@@ -7,7 +7,7 @@
 - Opus の最終レビュー対象: T-004（認証まわり）、T-006（プロセス起動・外部入力をPTYへ流す処理）
 - 全タスク共通の完成条件: `npm run typecheck && npm test` が通ること（下の各条件に追加で必要）
 
-## 再開メモ（2026-11-22 に一時停止）
+## 再開メモ（2026-11-26 更新: 実装はすべて完了。残りは人間の確認）
 **再開のしかた**: このリポジトリで Claude Code を開き、`/coordinator`（または `/coordinator-sonnet`）で「PLAN.md と PROGRESS.md を読んで、再開メモの続きから進めて」と頼む。状態はすべてファイルとブランチにある（統合ブランチ `orch/v1`、Run `run_101f8f813aef`）。
 
 **2026-11-26 更新**: T-009 を `orch/v1` にマージ済み（`e96d494`。統合テスト server 513 / web 371 / shared 64、server 3回連続で失敗0）。次は T-010c と low⑤（別タスク）。
@@ -20,7 +20,7 @@
 - **fix5 と `fix-board-drag` は `orch/v1` にマージ済み**（統合 server 571 / web 376 / shared 64、server 6連続0失敗、`npm run e2e` 成功）。Opus: capture/safe-open/media/services は OK（無限 chunked 200本で RSS 頭打ち、大きい正常ファイルの並列は全件成功、嘘の content-length でもデッドロックなし）。**残りの既知の制限**: ①`ensureReviewDirSync`・`ensureSafeDirectory` は `.soma` の入れ替え競合で外に**空ディレクトリ**が残りうる（RENAME_SWAP を30秒回して 112 / 1630 個。ファイルの作成・取り込みは0件）。Node に mkdirat が無く完全には防げない。直すなら realpath 失敗時も return せず、親の dev/ino を比べて作成直後の空 review を rmdir する。②`SessionStartError` の文言に、競合時に外の絶対パス入りの ENOENT が入りうる。③撮影の 1x40MB でも RSS +441MB（fulfill の固定コスト。3x40MB で +706MB）。④Nit: HEAD・304 でも宣言長ぶん予算を予約する／`captureTask` の重複排除が options を見ない／chunked の `tryReserve` が待ち行列を追い越す
 - **T-017 の Opus レビューで出た参考（low・今回は直さない）**: ①差し戻しの HTTP が最悪で 30秒＋停止猶予 6 秒待たされる。②失敗時の位置戻しが、待機中に人が手で動かしたカードも元の列に戻す。③（既存）対象セッションが `waiting`（許可待ち）のとき、末尾の `\r` がダイアログの既定項目を確定しうる（`noteUserInput` と合わせて UI 側で警告するか検討）
 - **T-017 は `orch/v1` にマージ済み**（統合 server 579 / web 376 / shared 64、e2e 成功）。Opus レビューで medium 1件（並行リクエストが起動待ちを素通り）→ 修正し、旧実装で落ちる回帰テスト2件を追加。修正後の Opus 再レビューは省略（指摘が具体的で回帰テストで担保。最終確認で必要なら依頼）
-- **既知の負荷依存テスト**: Play の `fails on readyTimeoutMs and leaves no child behind`（T-008）は、server 全体を並列で複数回すなど負荷が高いと1件落ちることがある（単独の連続実行では再現せず）
+- **既知の負荷依存テスト**: 他のワーカーが同時に動いていて負荷が高いときだけ、server 全体の連続実行で1件落ちることがある（Play の `fails on readyTimeoutMs...`、`watcher.test` の `.soma` 入れ替え、`capture.test` の endless chunked などが各1回）。**ワーカーが動いていない静かな状態では server 全体を15回連続で失敗0**（2026-11-26）。判定は、他のワーカーの実行中に落ちたら、静かな状態で再実行して確認する
 
 **止めた時点の状態**
 - 完了・`orch/v1` にマージ済み: T-001〜T-008、T-011、T-011b、T-012〜T-015、T-010a、T-010b。統合テストは server 413 / web 371 / shared 64 で、すべて通っている（server は5回連続で失敗0）。**T-009 に含まれていた `pty.ts` の EPERM の修正（`ef11e7e`、元は `7f2f814`）だけは、独立した小さな修正なので先に `orch/v1` へ cherry-pick 済み**（T-009 を後でマージするときは、同じ変更が重なるが、内容は同一なので衝突しないはず）
