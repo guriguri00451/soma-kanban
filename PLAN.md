@@ -14,6 +14,7 @@
 - **T-009 既知の制限（ユーザー承認で後回し）**: ①撮影の全体バイト予算（128MB）は RSS の上限ではない。`route.fulfill` が CDP 越しに本文を約7倍にコピーするため、40MB×3本で +900MB（頭打ちはあり、無限には増えない）。大きい本文は fulfill を直列化するか、予算に倍率を掛ける。②fix4 で入った退行: 上限内の大きい正常ファイル（30〜40MB）を並列で読むと予算を取り合って共倒れ（6×40MB が 0/6）。`content-length` が分かる応答は先に全量を予約してキューで待たせ、即 abort は長さ不明か宣言長が予算超過のときだけにする。③/proc が読めない Linux で空ファイルが外に残りうる（macOS は対象外）。→ 最後に fix5 としてまとめて出す
 - **low⑤は T-005 fix としてマージ済み**（`03cf7f8` の前、`git/worktree.ts`）。
 - **T-010c は `orch/v1` にマージ済み（`03cf7f8`、統合 server 542 / web 371 / shared 64）。Opus レビュー OK（high なし）。fix5 にまとめて直すもの**: [medium] `HEAD /api/media/:id/file` で FileHandle が閉じられず GC 任せ（`routes/media.ts`。HEAD は stat 後に `handle.close()` して本文なしで返す）。[low] `sessions/review-dir.ts` の TOCTOU（`.soma` の入れ替えで外に空の review(0700) が作られる。作成後に外なら rmdir）。[low] `services.ts` の撮影で、Chromium 起動待ちにユーザーが Play を止めると `doCapture` が before=stopped と見て Play を再起動する（ライフサイクル経由は `captureTask` に「起動しない」オプション）。[low] `Media.path` の絶対パスが REST/WS に出る（認証済み UI 限定・契約どおり。将来は ID のみに）
+- **T-016a は `orch/v1` にマージ済み**（`7b197d4`、見た目は `needs-human-review`。1280px でターミナルのパネルを開くとボードが約340pxに押し込まれ、Todo 列と In Progress の一部しか見えない・カードのタイトルが切れる。設計の意図かの判断は人間）。Opus レビュー OK（要修正なし）。low（dev のみ）: ①5173 を別アプリが使っている／Vite 未起動のとき、起動 URL（`devOrigins[0]`）の起動コードがそのページの JS に読まれ得る→ブラウザを開くのを Vite 側に任せる、または README に注意書き。②`npm run dev` が `127.0.0.1:5173` も許可しているが Vite は localhost で待ち受けるので、別プロセスが `127.0.0.1:5173` を取れる余地がある→開く側と同じ1オリジンに絞る
 - **既知の負荷依存テスト**: Play の `fails on readyTimeoutMs and leaves no child behind`（T-008）は、server 全体を並列で複数回すなど負荷が高いと1件落ちることがある（単独の連続実行では再現せず）
 
 **止めた時点の状態**
