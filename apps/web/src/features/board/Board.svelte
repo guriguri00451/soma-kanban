@@ -46,6 +46,10 @@
 
   function handleFinalize(column: TaskColumn, event: CustomEvent<DndEvent<Task>>): void {
     const { items, info } = event.detail
+    // 移動元の列には、移動先の finalize の「後」に droppedIntoAnother が届く。移動先の commit が
+    // dragOverride を解除したあとにここで上書きすると、解除されないまま古い並びが固まる。
+    // 移動の確定と解除は移動先の finalize に任せ、こちらでは何もしない
+    if (info.trigger === TRIGGERS.DROPPED_INTO_ANOTHER) return
     dragOverride = { ...columns, [column]: items }
 
     const move = resolveMove(column, items, info)
@@ -54,8 +58,8 @@
       return
     }
     if (move) void commit(move)
-    // 移動元の列（droppedIntoAnother）や枠外ドロップでは API を呼ばない。ストアの内容へ戻す
-    if (info.trigger !== TRIGGERS.DROPPED_INTO_ANOTHER) dragOverride = null
+    // 枠外ドロップなどで API を呼ばないときも、ストアの内容へ戻す
+    dragOverride = null
   }
 
   function finishKeyboardDrag(): void {

@@ -143,4 +143,52 @@ describe('Board', () => {
     await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === 't-4')?.order).toBe(1))
     expect(moveCalls()).toHaveLength(1)
   })
+  describe('drag override', () => {
+    const fire = (id: TaskColumn, type: 'consider' | 'finalize', items: unknown[], info: object) =>
+      column(id).querySelector('.zone')!.dispatchEvent(new CustomEvent(type, { detail: { items, info } }))
+
+    // svelte-dnd-action は移動先の finalize のあとに、移動元へ droppedIntoAnother の finalize を送る
+    it('follows the store after a cross-column drop (target finalize, then origin finalize)', async () => {
+      const { stores, server } = await render()
+      const task = stores.tasks.items.find((t) => t.id === 't-2')!
+      const originItems = stores.tasks.byColumn('todo').filter((t) => t.id !== 't-2')
+      fire('review', 'finalize', [...stores.tasks.byColumn('review'), task], { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' })
+      fire('todo', 'finalize', originItems, { id: 't-2', trigger: 'droppedIntoAnother', source: 'pointer' })
+      await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === 't-2')).toMatchObject({ column: 'review' }))
+      await vi.waitFor(() => expect(titlesIn('review')).toContain(task.title))
+
+      stores.tasks.handleMessage({ type: 'task:moved', taskId: 't-2', column: 'in_progress', order: 0 })
+      await tick()
+      expect(titlesIn('review')).not.toContain(task.title)
+      expect(titlesIn('in_progress')).toContain(task.title)
+    })
+
+    it('follows the store when an external update arrives during a drag, once the drag ends', async () => {
+      const { stores } = await render()
+      const task = stores.tasks.items.find((t) => t.id === 't-1')!
+      fire('todo', 'consider', stores.tasks.byColumn('todo'), { id: 't-1', trigger: 'draggedEntered', source: 'pointer' })
+      stores.tasks.handleMessage({ type: 'task:moved', taskId: 't-3', column: 'done', order: 0 })
+      // ドロップ枠外 → 元の位置に戻す（API は呼ばない）
+      fire('todo', 'finalize', stores.tasks.byColumn('todo'), { id: 't-1', trigger: 'droppedOutsideOfAny', source: 'pointer' })
+      await tick()
+      expect(titlesIn('todo')).toContain(task.title)
+      expect(titlesIn('done')).toContain(stores.tasks.items.find((t) => t.id === 't-3')!.title)
+    })
+
+    it('reverts to the store when the move API fails, and keeps following the store afterwards', async () => {
+      const { stores, server } = await render()
+      const task = stores.tasks.items.find((t) => t.id === 't-2')!
+      server.failNext('POST /api/tasks/t-2/move', 'internal_error' as never, 'boom')
+      fire('review', 'finalize', [...stores.tasks.byColumn('review'), task], { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' })
+      fire('todo', 'finalize', stores.tasks.byColumn('todo').filter((t) => t.id !== 't-2'), { id: 't-2', trigger: 'droppedIntoAnother', source: 'pointer' })
+      await vi.waitFor(() => expect(stores.tasks.lastError).not.toBeNull())
+      await tick()
+      expect(titlesIn('todo')).toContain(task.title)
+      expect(titlesIn('review')).not.toContain(task.title)
+
+      stores.tasks.handleMessage({ type: 'task:moved', taskId: 't-2', column: 'done', order: 0 })
+      await tick()
+      expect(titlesIn('done')).toContain(task.title)
+    })
+  })
 })
