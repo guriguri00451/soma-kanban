@@ -7,6 +7,33 @@
 - Opus の最終レビュー対象: T-004（認証まわり）、T-006（プロセス起動・外部入力をPTYへ流す処理）
 - 全タスク共通の完成条件: `npm run typecheck && npm test` が通ること（下の各条件に追加で必要）
 
+## 再開メモ（2026-11-22 に一時停止）
+**再開のしかた**: このリポジトリで Claude Code を開き、`/coordinator`（または `/coordinator-sonnet`）で「PLAN.md と PROGRESS.md を読んで、再開メモの続きから進めて」と頼む。状態はすべてファイルとブランチにある（統合ブランチ `orch/v1`、Run `run_101f8f813aef`）。
+
+**止めた時点の状態**
+- 完了・`orch/v1` にマージ済み: T-001〜T-008、T-011、T-011b、T-012〜T-015、T-010a、T-010b。統合テストは server 413 / web 371 / shared 64 で、すべて通っている（server は5回連続で失敗0）。**T-009 に含まれていた `pty.ts` の EPERM の修正（`ef11e7e`、元は `7f2f814`）だけは、独立した小さな修正なので先に `orch/v1` へ cherry-pick 済み**（T-009 を後でマージするときは、同じ変更が重なるが、内容は同一なので衝突しないはず）
+- 見た目の確認待ち（`needs-human-review`）: T-012 ボード、T-013 ターミナル、T-014 Play・通知、T-015 レビュー・赤ペン。確認用 URL は `npm run dev -w @soma-kanban/web` → `http://localhost:5173/?mock`（`&panel=terminal` / `&panel=play` / `&notify` / `&panel=review`）。**`localhost` で開くこと**（Vite は `127.0.0.1` で待ち受けない）
+- 作業中のもの: **なし**（すべての worker は解放済み。worktree も `t-009-review` 以外は片付け済み）。受信済みの報告は `orca orchestration inbox --run run_101f8f813aef`
+- T-009 はまだ `orch/v1` に**入っていない**（ブランチ `t-009-review`、最新コミット `675ed87`）。**再レビュー（Opus）の結果は「要修正（high 1 / medium 2）」**。前回の H1・H2・H3・H5・M1・M2 は塞がっていた。残りは次の3つ（**これが「同じ方法で2回続けて失敗」にあたるので、方針は Opus の調査結果＝下の修正方針に従い、Sonnet に最終依頼する**）:
+  - **[high] `capture.ts:331-341`**: `route.fetch` は本文を全部メモリに読んでから上限と比べる。`Content-Length` なしの chunked を無限に返すゲームで、サーバのプロセスが 1.6 秒で RSS 2.5GB を超えて落ちる（再現済み）。→ `route.fetch` をやめ、`node:http` で `127.0.0.1:<port>` に自分で取得し、**読みながら上限（50MB）で打ち切る**＋タイムアウトを付ける。`maxRedirects: 0` の扱いと `Location` の検査は今のまま維持する
+  - **[medium] `watcher.ts:309-327`（H4 の再突破）**: `lstat→realpath→open` がそれぞれパスを解決し直すため、`.soma` を実ディレクトリと外への symlink に入れ替え続けると、40 秒で外の PNG の中身がコピーされた（`renamex_np(RENAME_SWAP)` で再現済み）。→ **`realpath` 済みの reviewDir からの絶対パスで開き、macOS では `open` に `O_NOFOLLOW_ANY`（`0x20000000`）を付ける**（パスの途中の symlink で `ELOOP` になることを Node で確認済み）。`hashFile`・`readHeader` も同様。Linux など `O_NOFOLLOW_ANY` が無い環境では、`open` したあとの fd に対して `/proc/self/fd/<n>` を `readlink` して、worktree の配下かを確認する
+  - **[medium] `feedback.ts:152-166`（M3 の再突破）**: 同じ入れ替えで PNG が worktree の外に作られ（15 秒で 1189 回成功・542 個が外に残った）、書いた後の `realpath` 確認も `rm` もパスで解決し直すので、外のファイルが残る。→ `open` に `O_CREAT|O_EXCL|O_NOFOLLOW_ANY`、後始末は fd ベースで確認する
+  - low: ①`routeWebSocket` はページのフレームにしか効かず、Worker 内の `new WebSocket` と SharedWorker は別ポートへ TCP 接続できる（データは届かない）→ `fulfill` するレスポンスに CSP（`connect-src 'self'; worker-src 'self' blob:`）を付ける。②起動オプションだけでは TURN over TCP は止まらず、今は `initScript` が唯一の防御（iframe・about:blank・srcdoc・popup では効いている）→ コメントを直し、テストを足す。③`safe-dir` の `realpath` が投げた `EINVAL`（絶対パス入り）が `FeedbackError` にならず生のまま `send()` から出る → `FeedbackError` に包み、T-010c のハンドラでも固定の文言に変換する。④定期の再走査が前の走査の完了を待たずに重なる、`handled` が消えたファイルの分を消さない → 重ならないようにし、消えたファイルの分を掃除する。⑤（推測）`git/worktree.ts` の `ensureSomaExcluded` が、エージェントが書き換えられる `.git` ファイルの `gitdir` に従って `info/exclude` を追記する → worktree の外に追記できる可能性。T-005 の領域なので別に確認する。⑥（推測）`pty.ts` の `EPERM` 無視で、setuid の子孫しか残っていないグループへの `kill` が成功したように見える。害は小さいので記録のみ
+  - 直したら、`watcher.test.ts` を30回連続、server 全体を6回連続で回してから、もう一度 Opus に再々レビューを依頼する
+
+**再開後の手順**
+1. T-009 を、上の修正方針で Sonnet に最終依頼（fix3。worktree `t-009-review` に `send` するか、新しく起動する）→ 再々レビュー（Opus）→ OK ならマージ。T-010b は `rm -rf packages/shared/dist` → `npm run typecheck && npm test && npm run build`、`npm test -w @soma-kanban/server` を連続で複数回、実サーバと `ws` で実際に接続して確かめてからマージ
+2. T-010c（メディア・差し戻しのルートと撮影・取り込みの結線）。T-009 のマージ後。上の「T-010c への追加の注意」を指示に入れる
+3. T-016（`App.svelte` への結線と E2E）。`npm run dev` で実サーバにつなぐとき、Vite の proxy 経由だと Host が `localhost:5173` になり T-004 の Host/Origin 検証で 403 になる。dev 用の許可オリジン（環境変数）と proxy 設定を入れる。web の `aggregateSessionStatus` を shared のものに置き換える。T-011 の `tasks.move` は他のカードの order を返さないので、画面側は成功後に `tasks.load()` している
+4. 全体の最終確認（実サーバで、ボード→セッション→Play→レビュー→赤ペンの差し戻しまで）と、人間による見た目の確認。`master` への統合・push は人間が行う
+
+**運用上の注意（今回わかったこと）**
+- 判定はワーカーの報告を信用せず、必ず自分で `rm -rf packages/shared/dist` のあとに typecheck・test・build を実行する。**テストは1回では足りない**: T-006・T-009 で、macOS 固有の `kill` の EPERM や、偽タイマーと実 I/O の競合による不安定さが、繰り返し回して初めて見つかった（server 全体を5〜6回連続）
+- セキュリティに関わるタスク（認証・プロセス起動・外部入力の取り込み・撮影）は、Opus の読み取り専用レビューを必ず挟む。T-004 と T-009 で、自分の確認では見つからなかった high が見つかっている
+- 並行ワーカーが同じ `main.ts` / `mock-api.ts` に追記すると衝突する。意味の変わらない衝突でなければ、マージを取り消してワーカーに解消を頼む
+- ワーカーは Mac のスリープやネットワーク断・使用量の上限で止まることがある（`escalation` の `stopReason=errored`）。作業は worktree に残っているので、`orca orchestration send` で再開を頼む。作業が長いタスクは「こまめに commit」を指示に入れる
+- 指示文は、バッククォートを含む文章を `--body "..."` に直接入れるとシェルに実行される。長い指示はファイルに書いて `$(cat file)` で渡す
+
 ## 進め方
 T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と web（T-011〜T-015）を並行して進め、最後に T-016 で結合する。各タスクの依存は、それぞれの「依存」欄に書いてある。
 
@@ -84,6 +111,12 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 依存: T-003, T-006, T-008
 - 状態: pending
 
+### T-010 は 3 つに分割した（1タスク30分以内にするため）
+- **T-010a**: サービスの束ね（`services.ts`、`EventBus`）と REST ルート（プロジェクト・ScanRoot・タスク・セッション・プリセット・Play・hooks）、`main.ts` の結線と終了処理。依存: T-003〜T-008、T-011b
+- **T-010b**: WebSocket（`ws`。チケットの検証、`pty:subscribe` の冪等化と replay、`pty:input` → `write` と `noteUserInput`、`EventBus` の配信、バックプレッシャ、ping）。依存: T-010a
+- **T-010c**（T-010a のワーカーからの申し送りを含む）: メディア・差し戻しのルート（`mediaFile` の配信は `nosniff` と `Content-Security-Policy: sandbox`、`annotations`）と、撮影・取り込みの結線（セッション終了で `captureTask`、セッション開始で `ReviewWatcher.watch`、`media:added` の配信）。依存: T-009（マージ後）、T-010a
+以下は、元の T-010 の記述（3つに分けた上で、各部分に読み替える）。
+
 ### T-010 REST / WS ルートの結線
 - 種類: logic
 - やること（追加: **`pty:subscribe` は冪等にする**。実 WsClient が再接続で購読を自動再送するうえ、TerminalPane も再接続時に `reset` して `subscribe` するため、同じ接続・同じセッションの二重 `subscribe` が来る。replay は最初の1回だけ送り、2回目以降は無視する）: T-003〜T-009 を `apps/server/src/http/routes/**` で API に結線する。WS はセッションごとの購読、全体イベントの配信、`/api/hooks/:event` の受け口
@@ -134,7 +167,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 完成の条件: コンポーネントテスト（書き込み→合成PNGの生成→送信 API の呼び出し）が通る
 - 見た目の条件: レビューのパネルを 1280px で確認
 - 依存: T-011
-- 状態: pending
+- 状態: needs-human-review
 
 ### T-016 結合と E2E
 - 種類: ui
@@ -151,6 +184,8 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - **T-015（レビューUI）**: `<img>` / `<video>` は Bearer を付けられないので、メディアは `fetch`（Bearer）→ `Blob` → `URL.createObjectURL` で表示する。使い終わったら `revokeObjectURL`。CSP は `img-src blob:` / `media-src blob:` を許可済み
 - **T-007（状態判定）**: `SessionManager.markStatus` / `onOutput` / `onStatus` を使う
 - **既知の許容**: 起動コード（1回限り・120秒）が `open` の引数に載る。他ユーザーが `ps` で見て先に交換できる余地があるが、1人用のローカルツールなので許容する
+
+- **T-010c への追加の注意（T-010a で判明）**: (1) `createServices` では `SessionManager` の `prepareWorkdir`（`.soma/` の git 除外登録）が**未結線**。`createWorktree: false` のタスク（プロジェクト直下で動く）では `.soma/review` が git の未追跡ファイルとして現れてしまう。T-010c で、`ReviewWatcher.watch` の前に `ensureSomaExcluded(workdir)`（T-005）を呼ぶ。(2) `SessionManager.start` が `<cwd>/.soma/review` を `mkdir -p` している（T-006）。エージェントが `.soma` を symlink に差し替えていると、外にディレクトリが作られる（空ディレクトリのみで影響は小さいが、T-009 の `safe-dir.ts` と整合させたい）。T-010c で、`prepareWorkdir` に `safe-dir` の確認付き `mkdir` を結線して、`SessionManager` の `mkdir -p` を置き換えるか、`SOMA_REVIEW_DIR` の作成を `safe-dir` 経由にする。(3) エラー変換は `app.onError` ではなくサブアプリの `onError` に置いてある（T-004 の `onError` は未変更）。T-010b・T-010c のルートも、同じサブアプリに登録するか、同じ変換を使う
 
 ## 決定事項（承認時）
 - パッケージマネージャは npm workspaces

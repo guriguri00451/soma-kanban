@@ -235,3 +235,9 @@ body {
   font-family: var(--font-sans);
   font-size: var(--font-size-md);
 }
+
+/* レビューパネル（T-015）。他のブロックと衝突しないよう、末尾に独立して置く */
+:root {
+  --review-gallery-width: 15rem;
+  --review-thumb-height: 5.5rem;
+}

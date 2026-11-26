@@ -1,13 +1,19 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import type { Server as HttpServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
 import { createApp } from './http/app.js'
 import { createAuthContext } from './http/security/auth.js'
+import { createServices } from './services.js'
+import { openStore } from './store/index.js'
+import { attachWebSocket } from './ws/index.js'
 
 const DEFAULT_PORT = 4317
+// SessionManager が子プロセスを止めきるまでの猶予（SIGHUP→3秒→SIGKILL）より長くとる
+const SHUTDOWN_TIMEOUT_MS = 15_000
 // 外部から到達できないよう loopback のみで待ち受ける（アーキテクチャ上の必須要件）
 const HOST = '127.0.0.1'
 
@@ -21,7 +27,16 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const token = randomBytes(32).toString('hex')
 const auth = createAuthContext({ token, port })
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
-const app = createApp({ token, port, auth, webDistDir: existsSync(webDistDir) ? webDistDir : undefined })
+// SOMA_KANBAN_HOME は openStore が見る
+const store = openStore()
+const services = createServices({ store, auth, serverUrl: `http://${HOST}:${port}` })
+const app = createApp({
+  token,
+  port,
+  auth,
+  services,
+  webDistDir: existsSync(webDistDir) ? webDistDir : undefined,
+})
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   // フラグメントはサーバにも Referer にも送られない（アクセスログに残らない）。ただしブラウザの履歴・セッション復元には残るので、web 側が読んだ直後に history.replaceState で消す
@@ -36,6 +51,9 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   }
 })
 
+// serve() の戻り値は http.Server | Http2Server の union だが、createServer を渡していないので実体は http.Server
+const webSocket = attachWebSocket(server as HttpServer, services, auth)
+
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code === 'EADDRINUSE') {
     console.error(`Port ${port} is already in use on ${HOST}. Stop the other process or set PORT to a free port.`)
@@ -45,10 +63,36 @@ server.on('error', (error: NodeJS.ErrnoException) => {
   process.exit(1)
 })
 
+let isShuttingDown = false
+async function shutdown(): Promise<void> {
+  const forceExit = setTimeout(() => {
+    console.error(`shutdown did not finish within ${SHUTDOWN_TIMEOUT_MS}ms; exiting`)
+    process.exit(1)
+  }, SHUTDOWN_TIMEOUT_MS)
+  forceExit.unref()
+  try {
+    // 最初に WS を 1001 で閉じる。開きっぱなしの WS があると server.close() が終わらないのと、
+    // サービス停止中に新しい購読が入らないようにするため
+    await webSocket.close()
+  } catch (error) {
+    console.error('websocket close failed:', error instanceof Error ? error.message : String(error))
+  }
+  // 残りの接続で close が終わらなくても、サービスの停止は待つ
+  server.close()
+  try {
+    await services.shutdown()
+    process.exit(0)
+  } catch (error) {
+    console.error('shutdown failed:', error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    server.close(() => process.exit(0))
-    // 開きっぱなしの接続（WS 等）で close が終わらなくても終了できるようにする
-    setTimeout(() => process.exit(0), 3000).unref()
+    // 2回目のシグナルは、待たずに即終了する
+    if (isShuttingDown) process.exit(1)
+    isShuttingDown = true
+    void shutdown()
   })
 }

@@ -24,6 +24,13 @@ async function bootstrap(): Promise<void> {
       mount(NotifyHarness, { target, props: { emit: server.emit } })
       return
     }
+    if (params.get('panel') === 'review') {
+      const { installReviewMock } = await import('./dev/mock-review')
+      await installReviewMock(server)
+      const { default: ReviewHarness } = await import('./features/review/ReviewHarness.svelte')
+      mount(ReviewHarness, { target })
+      return
+    }
   }
   mount(App, { target })
 }
