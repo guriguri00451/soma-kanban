@@ -140,6 +140,8 @@ describe('annotations (feedback)', () => {
   describe('when no session is running (restart with the same preset)', () => {
     let received: string
     let marker: string
+    let startedFile: string
+    let firstInputFile: string
 
     /** 1 回目は出力して終了、2 回目以降は secondRun を実行する。入力は received に追記する */
     const startFinishedSession = async (secondRun: string): Promise<{ presetId: string; sessionId: string }> => {
@@ -153,8 +155,9 @@ describe('annotations (feedback)', () => {
       await expect.poll(() => h.services.store.tasks.get(taskId)?.column).toBe('review')
       return { presetId, sessionId: res.body.session.id }
     }
-    const readingRun = () => `console.log('ready'); process.stdin.setEncoding('utf8');
-      process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d)); setInterval(() => {}, 1000)`
+    // 起動時刻と最初の入力の時刻を記録する（準備完了の前に入力が届いていないことの確認用）
+    const readingRun = () => `fs.writeFileSync(${JSON.stringify(startedFile)}, String(Date.now())); console.log('ready'); process.stdin.setEncoding('utf8');
+      process.stdin.on('data', (d) => { if (!fs.existsSync(${JSON.stringify(firstInputFile)})) fs.writeFileSync(${JSON.stringify(firstInputFile)}, String(Date.now())); fs.appendFileSync(${JSON.stringify(received)}, d) }); setInterval(() => {}, 1000)`
     const sessionCount = () => h.services.store.sessions.list({ taskId }).length
     const columnOfTask = () => h.services.store.tasks.get(taskId)?.column
     const feedbackDirExists = () => fs.existsSync(path.join(repo, '.soma', 'feedback'))
@@ -163,6 +166,8 @@ describe('annotations (feedback)', () => {
     beforeEach(() => {
       received = path.join(h.root, 'received.txt')
       marker = path.join(h.root, 'ran.txt')
+      startedFile = path.join(h.root, 'started.txt')
+      firstInputFile = path.join(h.root, 'first-input.txt')
     })
 
     it('starts a new session with the same preset, delivers the text and moves the card to in_progress', async () => {
@@ -188,19 +193,37 @@ describe('annotations (feedback)', () => {
       expect(sessionCount()).toBe(1)
     })
 
-    it('starts only one session for concurrent requests and delivers both texts', async () => {
+    it('starts only one session for concurrent requests and delivers all texts only after it is ready', async () => {
       await startFinishedSession(readingRun())
       const media = await seedMedia()
       const responses = await Promise.all(
         [1, 2, 3].map((n) => h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: `指摘${n}` }) })),
       )
       expect(responses.map((r) => r.status)).toEqual([201, 201, 201])
+      // 後続は拒否せず同じ起動を待つ。準備完了（出力後の静穏）より前には入力が届かない
       expect(responses.filter((r) => r.body.startedSessionId !== undefined)).toHaveLength(1)
       expect(sessionCount()).toBe(2)
       await expect.poll(() => {
         const text = fs.existsSync(received) ? fs.readFileSync(received, 'utf8') : ''
         return ['指摘1', '指摘2', '指摘3'].every((comment) => text.includes(comment))
       }).toBe(true)
+      const delay = Number(fs.readFileSync(firstInputFile, 'utf8')) - Number(fs.readFileSync(startedFile, 'utf8'))
+      expect(delay).toBeGreaterThanOrEqual(launchTiming.quietMs - 30)
+    })
+
+    it('fails every concurrent request with 409 when the new session exits right away, leaving no png, session or card move', async () => {
+      await startFinishedSession("console.log('boom'); process.exit(3)")
+      const media = await seedMedia()
+      const responses = await Promise.all(
+        [1, 2, 3].map((n) => h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: `指摘${n}` }) })),
+      )
+      expect(responses.map((r) => r.status)).toEqual([409, 409, 409])
+      expect(new Set(responses.map((r) => r.body.error.message)).size).toBe(1)
+      expect(columnOfTask()).toBe('review')
+      expect(feedbackFiles()).toEqual([])
+      const sessions = h.services.store.sessions.list({ taskId })
+      expect(sessions).toHaveLength(2)
+      expect(sessions.every((s) => s.status === 'exited')).toBe(true)
     })
 
     it('leaves the card in review and stops the session when the new session exits right away', async () => {

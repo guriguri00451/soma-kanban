@@ -126,7 +126,7 @@ export class FeedbackService {
     }
     const png = decodePng(input.renderedPngBase64)
     // 起動が必要なのに起動できないとわかっている場合は、PNG を書く前に断る
-    if (!this.findTargetSession(task.id) && !this.launching.has(task.id)) this.resolveLaunchSpec(task, project)
+    if (!this.launching.has(task.id) && !this.findTargetSession(task.id)) this.resolveLaunchSpec(task, project)
 
     // ② PNG を書く。ファイル名は Store の ID ではなくここで発行する UUID（ユーザー入力は使わない）
     const fileId = randomUUID()
@@ -194,10 +194,12 @@ export class FeedbackService {
 
   private async ensureSession(task: Task, project: Project): Promise<{ sessionId: string; startedSessionId?: string }> {
     // ここから launching.set までに await を挟まない（挟むと同時に 2 つ起動する）
-    const live = this.findTargetSession(task.id)
-    if (live) return { sessionId: live }
+    // 起動中を先に見る。起動直後の新セッションは DB 上すでに running なので、先に findTargetSession を見ると
+    // 準備完了（静穏）前の PTY へ入力が届いてしまう。待っていた側は起動が失敗すれば同じ固定文言で失敗する
     const inFlight = this.launching.get(task.id)
     if (inFlight) return { sessionId: await inFlight }
+    const live = this.findTargetSession(task.id)
+    if (live) return { sessionId: live }
 
     const { presetId } = this.resolveLaunchSpec(task, project)
     const launch = this.launchSession(task, presetId).finally(() => this.launching.delete(task.id))
