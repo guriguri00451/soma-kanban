@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import type { Annotation, CreateAnnotationRequest, TaskColumn } from '@soma-kanban/shared'
+import type { Annotation, CreateAnnotationRequest, Project, Task, TaskColumn } from '@soma-kanban/shared'
 import { ensureSomaExcluded } from '../git/index.js'
-import type { SessionManager } from '../sessions/index.js'
+import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming, type SessionManager } from '../sessions/index.js'
 import type { Store } from '../store/index.js'
 import { ensureSafeDirectory, UnsafePathError } from './safe-dir.js'
 import { openWithin, OutsideRootError } from './safe-open.js'
@@ -30,8 +30,31 @@ export interface TaskMovedEvent { taskId: string; column: TaskColumn; order: num
 
 export interface FeedbackServiceOptions {
   store: Store
-  sessions: Pick<SessionManager, 'write'>
+  sessions: FeedbackSessions
+  /** 送信後に呼ぶ。WS の入力と同じく StatusEngine.noteUserInput を渡す */
+  noteUserInput?: (sessionId: string) => void
+  /** テスト用。起動後の入力待ちの時間 */
+  launchTiming?: LaunchTiming
   now?: () => Date
+}
+
+type FeedbackSessions = Pick<SessionManager, 'write' | 'start' | 'stop' | 'subscribe'>
+
+const LAUNCH_ERROR_MESSAGES = {
+  start_failed: 'セッションを起動できませんでした',
+  exited: '起動したセッションがすぐに終了しました',
+  timeout: '起動したセッションの準備が時間内に整いませんでした',
+} as const
+
+type LiveStatus = 'running' | 'waiting'
+const isLive = (status: string): status is LiveStatus => status === 'running' || status === 'waiting'
+
+function isDirectory(target: string): boolean {
+  try {
+    return fs.statSync(target).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -75,15 +98,24 @@ async function removeIfSameFile(handle: fsp.FileHandle, filePath: string): Promi
 
 export class FeedbackService {
   private readonly store: Store
-  private readonly sessions: Pick<SessionManager, 'write'>
+  private readonly sessions: FeedbackSessions
+  private readonly noteUserInput?: (sessionId: string) => void
+  private readonly launchTiming?: LaunchTiming
   private readonly listeners = new Set<(event: TaskMovedEvent) => void>()
+  /**
+   * タスクごとの起動中セッション。連打・並行リクエストで同じタスクに 2 つ起動しないための排他。
+   * 後から来たものは拒否せず、同じ起動を待って自分の指示も届ける（拒否すると、画面は「失敗」だが先の 1 件は成功している状態になり、再送で重複しやすい）
+   */
+  private readonly launching = new Map<string, Promise<string>>()
 
   constructor(options: FeedbackServiceOptions) {
     this.store = options.store
     this.sessions = options.sessions
+    this.noteUserInput = options.noteUserInput
+    this.launchTiming = options.launchTiming
   }
 
-  async send(input: CreateAnnotationRequest): Promise<{ annotation: Annotation; taskMoved?: { taskId: string; column: 'in_progress'; order: number } }> {
+  async send(input: CreateAnnotationRequest): Promise<{ annotation: Annotation; taskMoved?: { taskId: string; column: 'in_progress'; order: number }; startedSessionId?: string }> {
     // ① 検証と送り先の確認（ここまでは何も書かない）
     const media = this.store.media.get(input.mediaId)
     const task = media && this.store.tasks.get(media.taskId)
@@ -93,12 +125,22 @@ export class FeedbackService {
       throw new FeedbackError('bad_request', 'frameMs は 0 以上の数値で指定してください')
     }
     const png = decodePng(input.renderedPngBase64)
-    const sessionId = this.findTargetSession(task.id)
-    if (!sessionId) throw new FeedbackError('session_not_running', '実行中のセッションがありません')
+    // 起動が必要なのに起動できないとわかっている場合は、PNG を書く前に断る
+    if (!this.launching.has(task.id) && !this.findTargetSession(task.id)) this.resolveLaunchSpec(task, project)
 
     // ② PNG を書く。ファイル名は Store の ID ではなくここで発行する UUID（ユーザー入力は使わない）
     const fileId = randomUUID()
     const renderedPath = await this.writePng(task.worktreePath ?? project.path, fileId, png)
+
+    // 実行中のセッションが無ければ、直前と同じプリセット・cwd で起動して入力待ちを待つ。失敗したら PNG も消す
+    let target: { sessionId: string; startedSessionId?: string }
+    try {
+      target = await this.ensureSession(task, project)
+    } catch (error) {
+      await fsp.rm(renderedPath, { force: true })
+      throw error
+    }
+    const { sessionId } = target
 
     // ③ 端末へ送る。送れなければ PNG も残さない。末尾の \r はここで付ける 1 つだけで、
     // ユーザー由来の文字列は無害化済みのため追加の入力や Enter を含められない
@@ -106,6 +148,7 @@ export class FeedbackService {
     const text = `レビュー指摘: ${sanitizeComment(input.comment)}。画像: .soma/feedback/${fileId}.png を確認して修正して${frame}\r`
     try {
       this.sessions.write(sessionId, text)
+      this.noteUserInput?.(sessionId)
     } catch (error) {
       console.error('[review] failed to write feedback to session:', error)
       await fsp.rm(renderedPath, { force: true })
@@ -122,7 +165,7 @@ export class FeedbackService {
         renderedPath,
       })
       const sent = this.store.annotations.markSent(annotation.id) ?? annotation
-      return { annotation: sent, ...this.moveToInProgress(task.id) }
+      return { annotation: sent, ...this.moveToInProgress(task.id), ...(target.startedSessionId && { startedSessionId: target.startedSessionId }) }
     } catch (error) {
       console.error('[review] feedback was sent but could not be recorded:', error)
       throw new Error('差し戻しは送信しましたが、記録に失敗しました')
@@ -135,9 +178,62 @@ export class FeedbackService {
   }
 
   private findTargetSession(taskId: string): string | undefined {
-    const candidates = this.store.sessions.list({ taskId }).filter((s) => s.status === 'running' || s.status === 'waiting')
+    const candidates = this.store.sessions.list({ taskId }).filter((s) => isLive(s.status))
     // list は startedAt 昇順。同時刻でも後ろにあるほうを新しいものとして扱う
     return candidates.at(-1)?.id
+  }
+
+  /** 起動に必要な材料を確かめる。足りなければ固定文言で断る（絶対パス・内部の ID は文言に入れない） */
+  private resolveLaunchSpec(task: Task, project: Project): { presetId: string } {
+    const previous = this.store.sessions.list({ taskId: task.id }).filter((s) => !isLive(s.status)).at(-1)
+    if (!previous) throw new FeedbackError('session_not_running', '実行中のセッションがなく、再起動する元のセッションもありません')
+    if (!this.store.presets.get(previous.presetId)) throw new FeedbackError('session_not_running', '直前のセッションのプリセットが見つからないため、再起動できません')
+    if (!isDirectory(task.worktreePath ?? project.path)) throw new FeedbackError('session_not_running', '作業フォルダが見つからないため、セッションを再起動できません')
+    return { presetId: previous.presetId }
+  }
+
+  private async ensureSession(task: Task, project: Project): Promise<{ sessionId: string; startedSessionId?: string }> {
+    // ここから launching.set までに await を挟まない（挟むと同時に 2 つ起動する）
+    // 起動中を先に見る。起動直後の新セッションは DB 上すでに running なので、先に findTargetSession を見ると
+    // 準備完了（静穏）前の PTY へ入力が届いてしまう。待っていた側は起動が失敗すれば同じ固定文言で失敗する
+    const inFlight = this.launching.get(task.id)
+    if (inFlight) return { sessionId: await inFlight }
+    const live = this.findTargetSession(task.id)
+    if (live) return { sessionId: live }
+
+    const { presetId } = this.resolveLaunchSpec(task, project)
+    const launch = this.launchSession(task, presetId).finally(() => this.launching.delete(task.id))
+    this.launching.set(task.id, launch)
+    const sessionId = await launch
+    return { sessionId, startedSessionId: sessionId }
+  }
+
+  private async launchSession(task: Task, presetId: string): Promise<string> {
+    // 起動でカードは In Progress へ自動で動く。失敗したときは、動く前の位置へ戻す
+    const before = this.store.tasks.get(task.id)
+    try {
+      const session = await startSessionAndWaitUntilReady(this.sessions, { taskId: task.id, presetId }, this.launchTiming)
+      return session.id
+    } catch (error) {
+      if (before) this.restoreTaskPosition(before)
+      if (error instanceof SessionLaunchError) throw new FeedbackError('session_not_running', LAUNCH_ERROR_MESSAGES[error.failure])
+      console.error('[review] failed to launch session for feedback:', error instanceof Error ? error.name : 'unknown error')
+      throw new FeedbackError('session_not_running', LAUNCH_ERROR_MESSAGES.start_failed)
+    }
+  }
+
+  /** 失敗終了（exit≠0）は StatusEngine がカードを戻さないので、列が変わっていれば自分で戻す */
+  private restoreTaskPosition(before: Task): void {
+    const current = this.store.tasks.get(before.id)
+    if (!current || current.column === before.column) return
+    const moved = this.store.tasks.move(before.id, before.column, before.order, { manual: before.manualOverride })
+    if (moved) this.emitTaskMoved({ taskId: before.id, column: moved.column, order: moved.order })
+  }
+
+  private emitTaskMoved(event: TaskMovedEvent): void {
+    for (const listener of [...this.listeners]) {
+      try { listener(event) } catch { console.warn('[review] task-moved listener failed') }
+    }
   }
 
   private async writePng(workdir: string, fileId: string, png: Buffer): Promise<string> {
@@ -197,9 +293,7 @@ export class FeedbackService {
     const moved = this.store.tasks.move(taskId, 'in_progress', order, { manual: false })
     if (!moved) return {}
     const event = { taskId, column: 'in_progress' as const, order: moved.order }
-    for (const listener of [...this.listeners]) {
-      try { listener(event) } catch { console.warn('[review] task-moved listener failed') }
-    }
+    this.emitTaskMoved(event)
     return { taskMoved: event }
   }
 }
