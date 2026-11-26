@@ -223,4 +223,58 @@ describe('ensureSomaExcluded', () => {
     await ensureSomaExcluded(wt)
     expect(await fs.readFile(path.join(repo, '.git/info/exclude'), 'utf8')).toContain('.soma/')
   })
+
+  it('refuses a forged worktree .git when called with the worktree path only', async () => {
+    const repo = await initRepo(path.join(tmp, 'r'))
+    const wt = path.join(tmp, 'wt')
+    git(repo, 'worktree', 'add', '-q', '-b', 'b', wt)
+    const outside = path.join(tmp, 'outside')
+    await fs.mkdir(path.join(outside, 'worktrees', 'x'), { recursive: true })
+    await fs.writeFile(path.join(outside, 'worktrees/x/gitdir'), '/nonexistent/.git\n')
+    await fs.writeFile(path.join(wt, '.git'), `gitdir: ${path.join(outside, 'worktrees/x')}\n`)
+    await expect(ensureSomaExcluded(wt)).rejects.toThrow(RangeError)
+    await expect(fs.stat(path.join(outside, 'info'))).rejects.toThrow()
+  })
+
+  it('does not touch files outside when the worktree gitdir is forged to another directory', async () => {
+    const repo = await initRepo(path.join(tmp, 'r'))
+    const wt = path.join(tmp, 'wt')
+    git(repo, 'worktree', 'add', '-q', '-b', 'b', wt)
+    const outside = path.join(tmp, 'outside')
+    await fs.mkdir(path.join(outside, 'info'), { recursive: true })
+    await fs.writeFile(path.join(outside, 'info/exclude'), 'keep\n')
+    await fs.writeFile(path.join(wt, '.git'), `gitdir: ${outside}\n`)
+    await ensureSomaExcluded(wt, repo)
+    expect(await fs.readFile(path.join(outside, 'info/exclude'), 'utf8')).toBe('keep\n')
+    expect(await fs.readFile(path.join(repo, '.git/info/exclude'), 'utf8')).toContain('.soma/')
+  })
+
+  it('refuses when info is a symlink to outside and leaves the target untouched', async () => {
+    const repo = await initRepo(path.join(tmp, 'r'))
+    const outside = path.join(tmp, 'outside')
+    await fs.mkdir(outside)
+    await fs.writeFile(path.join(outside, 'exclude'), 'keep\n')
+    await fs.rm(path.join(repo, '.git/info'), { recursive: true, force: true })
+    await fs.symlink(outside, path.join(repo, '.git/info'))
+    await expect(ensureSomaExcluded(repo)).rejects.toThrow(RangeError)
+    expect(await fs.readFile(path.join(outside, 'exclude'), 'utf8')).toBe('keep\n')
+  })
+
+  it('refuses when info/exclude is a symlink to an outside file and leaves it untouched', async () => {
+    const repo = await initRepo(path.join(tmp, 'r'))
+    const target = path.join(tmp, 'victim.txt')
+    await fs.writeFile(target, 'keep\n')
+    await fs.mkdir(path.join(repo, '.git/info'), { recursive: true })
+    await fs.rm(path.join(repo, '.git/info/exclude'), { force: true })
+    await fs.symlink(target, path.join(repo, '.git/info/exclude'))
+    await expect(ensureSomaExcluded(repo)).rejects.toThrow(RangeError)
+    expect(await fs.readFile(target, 'utf8')).toBe('keep\n')
+  })
+
+  it('error message does not contain absolute paths', async () => {
+    const repo = await initRepo(path.join(tmp, 'r'))
+    await fs.rm(path.join(repo, '.git/info'), { recursive: true, force: true })
+    await fs.symlink(tmp, path.join(repo, '.git/info'))
+    await expect(ensureSomaExcluded(repo)).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining(tmp) }))
+  })
 })

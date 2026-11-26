@@ -1,5 +1,7 @@
-import fs from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import fs, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { NO_FOLLOW_FLAGS } from '../review/safe-open.js'
 import { GitError, runGit } from './exec.js'
 
 export interface WorktreeService {
@@ -25,19 +27,72 @@ export function taskBranchName(title: string, taskId: string): string {
   return `task/${slug || 'task'}-${taskId.slice(0, TASK_ID_PREFIX_LENGTH)}`
 }
 
-export async function ensureSomaExcluded(repoOrWorktreePath: string): Promise<void> {
-  const out = (await runGit(['rev-parse', '--git-path', 'info/exclude'], repoOrWorktreePath)).trim()
-  // --git-path は cwd からの相対パスで返ることがある。worktree でも共有の exclude を指す
-  const excludePath = path.resolve(repoOrWorktreePath, out)
-  let current = ''
-  try {
-    current = await fs.readFile(excludePath, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+const UNSAFE_EXCLUDE_MESSAGE = 'git の exclude ファイルの場所が安全でないため .soma/ を追記しません'
+const SOMA_EXCLUDE_LINE = '.soma/'
+
+/**
+ * worktree の `.git` ファイル（`gitdir: ...`）から共通 git ディレクトリを求める。
+ * `.git` はエージェントが書き換えられるので、git が worktree 登録時に書く逆向きの参照
+ * （`<gitdir>/gitdir` がこの worktree の `.git` を指す）が一致するものだけを信用する。
+ * 細工した gitdir はこの逆参照を持たないため、外のディレクトリを指せない。
+ */
+async function commonDirFromWorktree(realWorktree: string, dotGitFile: string): Promise<string> {
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(await fs.readFile(dotGitFile, 'utf8'))
+  if (!match) throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+  const gitDir = await fs.realpath(path.resolve(realWorktree, match[1]!))
+  const worktreesDir = path.dirname(gitDir)
+  if (path.basename(worktreesDir) !== 'worktrees') throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+  const backLink = (await fs.readFile(path.join(gitDir, 'gitdir'), 'utf8')).trim()
+  if (await fs.realpath(backLink).catch(() => undefined) !== path.join(realWorktree, '.git')) {
+    throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
   }
-  if (current.split('\n').some((line) => line.trim() === '.soma/')) return
-  await fs.mkdir(path.dirname(excludePath), { recursive: true })
-  await fs.appendFile(excludePath, `${current === '' || current.endsWith('\n') ? '' : '\n'}.soma/\n`)
+  return path.dirname(worktreesDir)
+}
+
+/**
+ * `.soma/` を共有の info/exclude に追記する。
+ * `projectPath`（プロジェクト本体、信頼できる側）を渡すと、そこから共通 git ディレクトリを求める。
+ * 省略時は第1引数が worktree でも動くが、`.git` ファイルは逆参照で検証したものだけ使う。
+ * どちらの場合も、追記先の実パスが共通 git ディレクトリ配下であることを確かめてから開く。
+ */
+export async function ensureSomaExcluded(repoOrWorktreePath: string, projectPath?: string): Promise<void> {
+  const anchor = await fs.realpath(projectPath ?? repoOrWorktreePath)
+  const dotGitPath = path.join(anchor, '.git')
+  const dotGit = await fs.lstat(dotGitPath).catch(() => undefined)
+  let commonDir: string
+  if (dotGit?.isDirectory()) {
+    const out = (await runGit(['rev-parse', '--git-common-dir'], anchor)).trim()
+    commonDir = await fs.realpath(path.resolve(anchor, out))
+  } else if (dotGit?.isFile() && projectPath === undefined) {
+    commonDir = await commonDirFromWorktree(anchor, dotGitPath)
+  } else {
+    throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+  }
+
+  // info が symlink なら realpath が外を指す。mkdir / open の前に必ず確かめる
+  const infoDir = path.join(commonDir, 'info')
+  const realInfo = await fs.realpath(infoDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  })
+  if (realInfo !== undefined && !isInside(commonDir, realInfo)) throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+  if (realInfo === undefined) await fs.mkdir(infoDir)
+
+  const excludePath = path.join(commonDir, 'info', 'exclude')
+  let handle: FileHandle
+  try {
+    handle = await fs.open(excludePath, fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_CREAT | NO_FOLLOW_FLAGS, 0o644)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+    throw error
+  }
+  try {
+    const current = await handle.readFile('utf8')
+    if (current.split('\n').some((line) => line.trim() === SOMA_EXCLUDE_LINE)) return
+    await handle.appendFile(`${current === '' || current.endsWith('\n') ? '' : '\n'}${SOMA_EXCLUDE_LINE}\n`)
+  } finally {
+    await handle.close()
+  }
 }
 
 async function assertValidBranch(branch: string): Promise<void> {
@@ -94,7 +149,7 @@ export function createWorktreeService(): WorktreeService {
 
       await fs.mkdir(path.dirname(worktreePath), { recursive: true })
       await runGit(['worktree', 'add', '-b', branch, '--', worktreePath], projectPath)
-      await ensureSomaExcluded(worktreePath)
+      await ensureSomaExcluded(worktreePath, projectPath)
       return { worktreePath, branch }
     },
 
