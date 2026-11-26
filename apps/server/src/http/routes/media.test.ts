@@ -17,8 +17,12 @@ let repo: string
 let taskId: string
 let projectId: string
 
+// 差し戻しで起動したセッションの入力待ち。タイムアウトのテストだけ短くするため、サービスが参照する同じオブジェクトを書き換える
+const launchTiming = { quietMs: 150, timeoutMs: 8000 }
+
 beforeEach(async () => {
-  h = createHarness({ reviewOptions: { watcher: { stableMs: 50, rescanIntervalMs: 200 }, unwatchGraceMs: 100 } })
+  Object.assign(launchTiming, { quietMs: 150, timeoutMs: 8000 })
+  h = createHarness({ reviewOptions: { watcher: { stableMs: 50, rescanIntervalMs: 200 }, unwatchGraceMs: 100 }, feedbackLaunchTiming: launchTiming })
   repo = initRepo(path.join(h.root, 'proj'))
   projectId = (await h.call('POST', API_PATHS.projects, { body: { path: repo } })).body.project.id
   taskId = (await h.call('POST', API_PATHS.tasks, { body: { projectId, title: 't' } })).body.task.id
@@ -131,6 +135,121 @@ describe('annotations (feedback)', () => {
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe('session_not_running')
     expect(fs.existsSync(path.join(repo, '.soma', 'feedback'))).toBe(false)
+  })
+
+  describe('when no session is running (restart with the same preset)', () => {
+    let received: string
+    let marker: string
+
+    /** 1 回目は出力して終了、2 回目以降は secondRun を実行する。入力は received に追記する */
+    const startFinishedSession = async (secondRun: string): Promise<{ presetId: string; sessionId: string }> => {
+      const script = `const fs = require('fs');
+        if (!fs.existsSync(${JSON.stringify(marker)})) { fs.writeFileSync(${JSON.stringify(marker)}, '1'); console.log('first-run'); process.exit(0) }
+        ${secondRun}`
+      const presetId = (await h.call('POST', API_PATHS.presets, { body: nodePreset(script) })).body.preset.id
+      const res = await h.call('POST', API_PATHS.sessions, { body: { taskId, presetId } })
+      expect(res.status).toBe(201)
+      await expect.poll(() => h.services.store.sessions.get(res.body.session.id)?.status).toBe('exited')
+      await expect.poll(() => h.services.store.tasks.get(taskId)?.column).toBe('review')
+      return { presetId, sessionId: res.body.session.id }
+    }
+    const readingRun = () => `console.log('ready'); process.stdin.setEncoding('utf8');
+      process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d)); setInterval(() => {}, 1000)`
+    const sessionCount = () => h.services.store.sessions.list({ taskId }).length
+    const columnOfTask = () => h.services.store.tasks.get(taskId)?.column
+    const feedbackDirExists = () => fs.existsSync(path.join(repo, '.soma', 'feedback'))
+    const feedbackFiles = () => (feedbackDirExists() ? fs.readdirSync(path.join(repo, '.soma', 'feedback')) : [])
+
+    beforeEach(() => {
+      received = path.join(h.root, 'received.txt')
+      marker = path.join(h.root, 'ran.txt')
+    })
+
+    it('starts a new session with the same preset, delivers the text and moves the card to in_progress', async () => {
+      const { presetId, sessionId: firstId } = await startFinishedSession(readingRun())
+      const media = await seedMedia()
+
+      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      expect(res.status).toBe(201)
+      expect(res.body.startedSessionId).toBeTypeOf('string')
+      const sessions = h.services.store.sessions.list({ taskId })
+      expect(sessions.map((s) => s.id)).toEqual([firstId, res.body.startedSessionId])
+      expect(sessions[1]).toMatchObject({ presetId, status: expect.stringMatching(/running|waiting/) })
+      expect(columnOfTask()).toBe('in_progress')
+      await expect.poll(() => (fs.existsSync(received) ? fs.readFileSync(received, 'utf8') : '')).toContain('レビュー指摘: 見切れてる')
+    })
+
+    it('does not start another session when one is already running', async () => {
+      await startLongSession(`const fs = require('fs'); ${readingRun()}`)
+      const media = await seedMedia()
+      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      expect(res.status).toBe(201)
+      expect(res.body.startedSessionId).toBeUndefined()
+      expect(sessionCount()).toBe(1)
+    })
+
+    it('starts only one session for concurrent requests and delivers both texts', async () => {
+      await startFinishedSession(readingRun())
+      const media = await seedMedia()
+      const responses = await Promise.all(
+        [1, 2, 3].map((n) => h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: `指摘${n}` }) })),
+      )
+      expect(responses.map((r) => r.status)).toEqual([201, 201, 201])
+      expect(responses.filter((r) => r.body.startedSessionId !== undefined)).toHaveLength(1)
+      expect(sessionCount()).toBe(2)
+      await expect.poll(() => {
+        const text = fs.existsSync(received) ? fs.readFileSync(received, 'utf8') : ''
+        return ['指摘1', '指摘2', '指摘3'].every((comment) => text.includes(comment))
+      }).toBe(true)
+    })
+
+    it('leaves the card in review and stops the session when the new session exits right away', async () => {
+      await startFinishedSession("console.log('boom'); process.exit(3)")
+      const media = await seedMedia()
+      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('session_not_running')
+      expect(JSON.stringify(res.body)).not.toContain(h.root)
+      expect(columnOfTask()).toBe('review')
+      expect(h.services.store.sessions.list({ taskId }).every((s) => s.status === 'exited')).toBe(true)
+      expect(feedbackFiles()).toEqual([])
+    })
+
+    it('stops the session and leaves the card in review when it never becomes ready', async () => {
+      await startFinishedSession('setInterval(() => {}, 1000)')
+      launchTiming.timeoutMs = 600
+      const media = await seedMedia()
+      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('session_not_running')
+      expect(columnOfTask()).toBe('review')
+      const newest = h.services.store.sessions.list({ taskId }).at(-1)!
+      expect(newest.status).toBe('exited')
+      expect(fs.existsSync(received)).toBe(false)
+      expect(feedbackFiles()).toEqual([])
+    })
+
+    it('refuses without moving the card when the preset of the previous session was deleted', async () => {
+      const { presetId } = await startFinishedSession(readingRun())
+      h.services.store.presets.delete(presetId)
+      const media = await seedMedia()
+      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      expect(res.status).toBe(409)
+      expect(sessionCount()).toBe(1)
+      expect(columnOfTask()).toBe('review')
+      expect(feedbackDirExists()).toBe(false)
+    })
+
+    it('refuses without a stack or absolute path when the working directory is gone', async () => {
+      await startFinishedSession(readingRun())
+      h.services.store.tasks.update(taskId, { worktreePath: path.join(h.root, 'missing-worktree') })
+      const media = await seedMedia()
+      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      expect(res.status).toBe(409)
+      expect(JSON.stringify(res.body)).not.toContain(h.root)
+      expect(sessionCount()).toBe(1)
+      expect(columnOfTask()).toBe('review')
+    })
   })
 
   it('answers 404 for an unknown media', async () => {

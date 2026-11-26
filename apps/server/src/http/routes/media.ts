@@ -180,8 +180,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>, services: AppServices): v
   app.post(API_PATHS.annotations, async (c) => {
     const request = parseAnnotationRequest(await readJsonBody(c))
     try {
-      const { annotation } = await feedback.send(request)
-      return created(c, { annotation } satisfies CreateAnnotationResponse)
+      const { annotation, startedSessionId } = await feedback.send(request)
+      return created(c, { annotation, ...(startedSessionId && { startedSessionId }) } satisfies CreateAnnotationResponse)
     } catch (error) {
       throw toApiError(error)
     }

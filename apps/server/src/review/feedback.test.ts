@@ -48,7 +48,11 @@ beforeEach(async () => {
   presetId = store.presets.create({ name: 'x', command: 'x', args: [], env: {} }).id
   mediaId = store.media.create({ taskId, kind: 'image', source: 'capture', path: path.join(root, 'm.png') }).id
   write = vi.fn()
-  service = new FeedbackService({ store, sessions: { write } })
+  const unexpectedLaunch = () => { throw new Error('launch must not be used in this test') }
+  service = new FeedbackService({
+    store,
+    sessions: { write, start: unexpectedLaunch, stop: unexpectedLaunch, subscribe: unexpectedLaunch },
+  })
   moves = []
   service.onTaskMoved((event) => moves.push(event))
 })
@@ -116,8 +120,7 @@ describe('FeedbackService.send', () => {
       .rejects.toMatchObject({ code: 'not_found' })
   })
 
-  it('throws session_not_running and writes no image or annotation when no session is active', async () => {
-    addSession('exited')
+  it('throws session_not_running and writes no image or annotation when the task never had a session', async () => {
     const error = await service.send(request()).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(FeedbackError)

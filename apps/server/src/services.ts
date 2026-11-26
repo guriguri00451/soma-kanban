@@ -3,7 +3,7 @@ import type { AuthContext } from './http/security/auth.js'
 import { createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
-import { SessionManager, seedDefaultPresets } from './sessions/index.js'
+import { SessionManager, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
 
@@ -34,6 +34,8 @@ export interface CreateServicesOptions {
   enableMacNotification?: boolean
   /** テストで差し替える。省略時は playwright-core の Chromium */
   captureLauncher?: ConstructorParameters<typeof CaptureService>[0]['launch']
+  /** テスト用。差し戻しで新しく起動したセッションの入力待ち時間 */
+  feedbackLaunchTiming?: LaunchTiming
   /** テスト用の ReviewWatcher / CaptureService の調整 */
   reviewOptions?: ReviewLifecycleOptions
 }
@@ -92,7 +94,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const play = new PlayService({ store })
   const worktrees = createWorktreeService()
   const media = new MediaStorage(store)
-  const feedback = new FeedbackService({ store, sessions })
+  const feedback = new FeedbackService({ store, sessions, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
 

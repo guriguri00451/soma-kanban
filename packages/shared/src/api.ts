@@ -188,7 +188,11 @@ export interface CreateAnnotationRequest {
   strokes: Stroke[]
   comment: string
 }
-export type CreateAnnotationResponse = { annotation: Annotation }
+export type CreateAnnotationResponse = {
+  annotation: Annotation
+  /** 実行中のセッションが無く、差し戻しのために新しく起動したセッションの ID。UI が「再起動した」と案内するための省略可能な情報 */
+  startedSessionId?: string
+}
 
 // ---- hooks ----
 
