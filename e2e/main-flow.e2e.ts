@@ -19,6 +19,8 @@ import {
 const COMMENT = 'E2E_COMMENT_ここを直して'
 const PRESET_NAME = 'e2e-dummy-agent'
 const TASK_TITLE = 'e2e task'
+const RESTART_TASK_TITLE = 'e2e task restart'
+const RESTART_COMMENT = 'E2E_RESTART_COMMENT_終了後の差し戻し'
 const WAIT = { timeout: 30_000 }
 
 let workDir: string
@@ -45,7 +47,7 @@ afterAll(async () => {
 })
 
 const column = (target: Page, id: string) => target.locator(`section[data-column="${id}"]`)
-const card = (target: Page, columnId: string) => column(target, columnId).getByRole('article', { name: TASK_TITLE })
+const card = (target: Page, columnId: string, title = TASK_TITLE) => column(target, columnId).getByRole('article', { name: title })
 
 async function registerPreset(target: Page, command: string): Promise<void> {
   await target.getByRole('button', { name: '＋ プリセットを追加' }).click()
@@ -60,6 +62,23 @@ async function startSession(target: Page): Promise<void> {
   await target.getByRole('button', { name: '＋ 新しいセッション' }).click()
   await target.getByLabel('プリセット').selectOption({ label: PRESET_NAME })
   await target.getByRole('button', { name: '起動', exact: true }).click()
+}
+
+/** ギャラリーで画像を選んである状態から、1 本線を書いてコメントを添え、差し戻しを押す */
+async function drawAndSend(target: Page, comment: string): Promise<void> {
+  await target.getByRole('button', { name: '書き込む', exact: true }).click()
+  const canvas = target.getByLabel('書き込み用のキャンバス')
+  await canvas.waitFor(WAIT)
+  const box = (await canvas.boundingBox())!
+  await target.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3)
+  await target.mouse.down()
+  await target.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6, { steps: 10 })
+  await target.mouse.up()
+  // 書き込みが履歴に入ったこと（取り消しが押せる）
+  await target.getByRole('button', { name: '取り消し' }).waitFor({ state: 'visible', ...WAIT })
+  await target.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="取り消し"]')?.disabled, undefined, WAIT)
+  await target.getByLabel('コメント').fill(comment)
+  await target.getByRole('button', { name: '赤ペンを添えて差し戻す' }).click()
 }
 
 async function terminalText(target: Page): Promise<string> {
@@ -114,19 +133,7 @@ test('起動コードから差し戻しまでの主要な流れ', async () => {
 
     await card(page, 'in_progress').getByRole('button', { name: `レビューを開く: ${TASK_TITLE}` }).click()
     await gallery.getByRole('button', { name: /画像・エージェント/ }).click()
-    await page.getByRole('button', { name: '書き込む', exact: true }).click()
-    const canvas = page.getByLabel('書き込み用のキャンバス')
-    await canvas.waitFor(WAIT)
-    const box = (await canvas.boundingBox())!
-    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3)
-    await page.mouse.down()
-    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6, { steps: 10 })
-    await page.mouse.up()
-    // 書き込みが履歴に入ったこと（取り消しが押せる）
-    await page.getByRole('button', { name: '取り消し' }).waitFor({ state: 'visible', ...WAIT })
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="取り消し"]')?.disabled, undefined, WAIT)
-    await page.getByLabel('コメント').fill(COMMENT)
-    await page.getByRole('button', { name: '赤ペンを添えて差し戻す' }).click()
+    await drawAndSend(page, COMMENT)
 
     // 差し戻し → In Progress に戻り、PTY に指示が届く
     await page.getByRole('status').filter({ hasText: '送りました' }).waitFor(WAIT)
@@ -135,6 +142,28 @@ test('起動コードから差し戻しまでの主要な流れ', async () => {
     await card(page, 'in_progress').waitFor(WAIT)
     await card(page, 'in_progress').getByRole('button', { name: `ターミナルを開く: ${TASK_TITLE}` }).click()
     // 開き直すと先頭（終了済み）のタブが選ばれるので、動いている方へ切り替える
+    await page.getByRole('tab', { name: /実行中/ }).click()
+    await expect.poll(() => terminalText(page!), WAIT).toContain('E2E_GOT')
+
+    // 続けて、セッションが終了して Review に来たカードへの差し戻し（動いているセッションが無い）。
+    // 同じプリセットで新しいセッションが起動し、指示が届いて In Progress に戻る
+    await page.getByRole('button', { name: '＋ 新規タスク' }).click()
+    const restartDialog = page.getByRole('dialog', { name: '新規タスク' })
+    await restartDialog.getByLabel('タイトル').fill(RESTART_TASK_TITLE)
+    await restartDialog.getByLabel('worktree を作る').check()
+    await restartDialog.getByRole('button', { name: '作成', exact: true }).click()
+    await card(page, 'todo', RESTART_TASK_TITLE).getByText('⎇').waitFor(WAIT)
+    await card(page, 'todo', RESTART_TASK_TITLE).getByRole('button', { name: `ターミナルを開く: ${RESTART_TASK_TITLE}` }).click()
+    await startSession(page)
+    await card(page, 'review', RESTART_TASK_TITLE).waitFor(WAIT)
+    await card(page, 'review', RESTART_TASK_TITLE).getByRole('button', { name: `レビューを開く: ${RESTART_TASK_TITLE}` }).click()
+    await gallery.getByRole('button', { name: /画像・エージェント/ }).click()
+    await drawAndSend(page, RESTART_COMMENT)
+    await page.getByRole('status').filter({ hasText: '送りました' }).waitFor(WAIT)
+    await expect.poll(findReceived, WAIT).toContain(RESTART_COMMENT)
+    await page.getByRole('button', { name: '閉じる', exact: true }).click()
+    await card(page, 'in_progress', RESTART_TASK_TITLE).waitFor(WAIT)
+    await card(page, 'in_progress', RESTART_TASK_TITLE).getByRole('button', { name: `ターミナルを開く: ${RESTART_TASK_TITLE}` }).click()
     await page.getByRole('tab', { name: /実行中/ }).click()
     await expect.poll(() => terminalText(page!), WAIT).toContain('E2E_GOT')
   } catch (error) {
@@ -154,9 +183,9 @@ test('起動コードから差し戻しまでの主要な流れ', async () => {
 function findReceived(): string {
   const worktreesDir = path.join(workDir, '.soma-worktrees', 'e2e-project')
   if (!fs.existsSync(worktreesDir)) return ''
-  for (const entry of fs.readdirSync(worktreesDir)) {
-    const file = path.join(worktreesDir, entry, RECEIVED_FILE)
-    if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8')
-  }
-  return ''
+  return fs.readdirSync(worktreesDir)
+    .map((entry) => path.join(worktreesDir, entry, RECEIVED_FILE))
+    .filter((file) => fs.existsSync(file))
+    .map((file) => fs.readFileSync(file, 'utf8'))
+    .join('\n')
 }
