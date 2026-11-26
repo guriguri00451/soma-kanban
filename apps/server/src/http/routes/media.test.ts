@@ -63,6 +63,18 @@ describe('media list and file', () => {
     expect(res.headers.get('content-security-policy')).toBe(HEADERS['content-security-policy'])
   })
 
+  it('answers HEAD with headers only and leaves no file handle open', async () => {
+    const media = await seedMedia()
+    const openFds = () => fs.readdirSync('/dev/fd').length
+    const before = openFds()
+    for (let i = 0; i < 50; i++) {
+      const res = await h.call('HEAD', API_PATHS.mediaFile(media.id))
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-length')).toBe(String(PNG_BYTES.length))
+    }
+    expect(openFds()).toBeLessThanOrEqual(before)
+  })
+
   it('serves a byte range with 206 and rejects an unsatisfiable one with 416', async () => {
     const media = await seedMedia()
     const partial = await h.call('GET', API_PATHS.mediaFile(media.id), { headers: { Range: 'bytes=0-3' } })

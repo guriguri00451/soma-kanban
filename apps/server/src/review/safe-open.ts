@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import path from 'node:path'
 import { isInside } from './safe-dir.js'
 
 /**
@@ -35,15 +36,32 @@ async function resolveFdPath(handle: fsp.FileHandle): Promise<string | undefined
 
 /**
  * 実パスが分からないときの後始末。unlink は fd では出来ないので、fd の中身を空にし、
- * パスが今も同じファイル（dev/ino 一致）を指している場合に限って消す。
+ * 候補のパスが今も同じファイル（dev/ino 一致）を指している場合に限って消す。
+ * 候補は 2 つ: 元のパス、そして「親ディレクトリを今の実体で解決し直したパス」。
+ * 親が外への symlink に差し替えられた場合、作ったファイルは差し替え後の親（＝外）に残っているので、
+ * 後者で見つけて消せる。どちらにも無ければ（移動された等）空のファイルが残りうるが、これ以上は fd だけでは辿れない。
  */
-async function discardCreatedFile(handle: fsp.FileHandle, filePath: string): Promise<void> {
+export async function discardCreatedFile(handle: fsp.FileHandle, filePath: string): Promise<void> {
   await handle.truncate(0).catch(() => undefined)
+  let opened: fs.Stats
   try {
-    const [opened, current] = await Promise.all([handle.stat(), fsp.lstat(filePath)])
-    if (opened.dev === current.dev && opened.ino === current.ino) await fsp.unlink(filePath)
+    opened = await handle.stat()
   } catch {
-    // 消せなくても空のファイルになっている。呼び出し側へは固定文言のエラーだけ返す
+    return
+  }
+  const candidates = [filePath]
+  try {
+    candidates.push(path.join(await fsp.realpath(path.dirname(filePath)), path.basename(filePath)))
+  } catch {
+    // 親が解決できないなら元のパスだけ試す
+  }
+  for (const candidate of new Set(candidates)) {
+    try {
+      const current = await fsp.lstat(candidate)
+      if (opened.dev === current.dev && opened.ino === current.ino) { await fsp.unlink(candidate); return }
+    } catch {
+      // 次の候補へ。消せなくても中身は空にしてある
+    }
   }
 }
 

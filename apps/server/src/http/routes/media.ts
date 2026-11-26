@@ -125,6 +125,19 @@ async function serveMediaFile(c: Context<AppEnv>, services: AppServices, mediaId
     const start = range?.start ?? 0
     const end = range?.end ?? Math.max(stat.size - 1, 0)
     const length = stat.size === 0 ? 0 : end - start + 1
+    if (c.req.method === 'HEAD') {
+      // 本文は読まない。ストリームを作らないと handle は誰も閉じず GC 任せ（DEP0137）になるので、ここで閉じる
+      await handle.close()
+      return new Response(null, {
+        status: range ? 206 : 200,
+        headers: {
+          ...MEDIA_HEADERS,
+          'Content-Type': resolved.contentType,
+          'Content-Length': String(length),
+          ...(range && { 'Content-Range': `bytes ${start}-${end}/${stat.size}` }),
+        },
+      })
+    }
     // ストリームが閉じる（完了・中断）と handle も閉じる
     const stream = handle.createReadStream({ start, end, autoClose: true })
     return new Response(Readable.toWeb(stream) as ReadableStream, {

@@ -209,9 +209,9 @@ function wireReviewLifecycle(deps: ReviewLifecycleDeps): { dispose: () => void }
     }
     if (isLive || !liveSessionIds.delete(session.id)) return
     stopWatchingLater(session.taskId)
-    // 撮影はユーザーが起動した Play があるときだけ（captureTask は Play が止まっていると自分で起動してしまうため）
+    // 撮影はユーザーが起動した Play があるときだけ（起動待ちの間に止められた場合に備え、captureTask には Play を起動させない）
     if (play.get(session.taskId).status === 'ready') {
-      capture.captureTask(session.taskId, session.id).catch((error: unknown) => {
+      capture.captureTask(session.taskId, session.id, { shouldStartPlay: false }).catch((error: unknown) => {
         console.error('[review] capture failed:', error instanceof Error ? error.name : 'unknown error')
       })
     }
