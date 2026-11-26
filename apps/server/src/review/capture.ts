@@ -1,8 +1,9 @@
 import fs from 'node:fs'
+import http from 'node:http'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { Browser, BrowserContext, LaunchOptions, Page, Route } from 'playwright-core'
+import type { Browser, BrowserContext, LaunchOptions, Page, Request, Route } from 'playwright-core'
 import type { Media, PlayState } from '@soma-kanban/shared'
 import type { PlayService } from '../play/index.js'
 import type { Store } from '../store/index.js'
@@ -13,7 +14,11 @@ const DEFAULT_CAPTURE_TIMEOUT_MS = 120_000
 const READY_TIMEOUT_MS = 60_000
 const PAGE_LOAD_TIMEOUT_MS = 30_000
 const MAX_RESPONSE_BYTES = 50 * 1024 * 1024
+const GAME_REQUEST_TIMEOUT_MS = 30_000
 const VIEWPORT = { width: 1280, height: 720 }
+/** ページのフレーム外（Worker 内の WebSocket・SharedWorker）は routeWebSocket が効かないため、CSP でも接続先を同一オリジンに絞る */
+const CONTAINMENT_CSP = "connect-src 'self'; worker-src 'self' blob:"
+const HOP_BY_HOP_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding', 'proxy-connection', 'upgrade'])
 
 // 利用者に見せる文言は固定にする。Playwright のエラー文にはパスや URL が含まれるため、詳細は console.error にだけ出す
 const WARNING_NOT_INSTALLED = '撮影をスキップしました。`npx playwright-core install chromium` を実行してください'
@@ -33,7 +38,8 @@ export const CHROMIUM_LAUNCH_OPTIONS: LaunchOptions = {
   args: [
     // ルーティングで漏れる経路（DNS 先読みなど）への多層防御。127.0.0.1 以外は名前解決させない
     '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
-    // WebRTC は UDP で直接通信でき、context.route を通らない
+    // WebRTC は UDP で直接通信でき、context.route を通らない。ただしこの 2 つは ICE の IP の扱いを変えるだけで、
+    // TURN over TCP は止められない。実際の防御は下の DISABLE_UDP_APIS_SCRIPT（API 自体を消す）が唯一
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--webrtc-ip-handling-policy=disable_non_proxied_udp',
     // HTTP/3 (QUIC) も UDP
@@ -41,7 +47,10 @@ export const CHROMIUM_LAUNCH_OPTIONS: LaunchOptions = {
   ],
 }
 
-/** ページの最初のスクリプトより前に、UDP を使える API を使えなくする（addInitScript は全フレームで先に走る） */
+/**
+ * ページの最初のスクリプトより前に、UDP を使える API を使えなくする（addInitScript は全フレームで先に走る）。
+ * WebRTC（TURN over TCP を含む）に対する実質的な防御はこのスクリプトだけ。iframe・about:blank・srcdoc・popup でも効く。
+ */
 const DISABLE_UDP_APIS_SCRIPT = `
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport', 'RTCSessionDescription']) {
   try { Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false }) } catch {}
@@ -90,6 +99,62 @@ function isAllowedOrigin(rawUrl: string, port: number): boolean {
 function isLocalOnlyUrl(rawUrl: string): boolean {
   const protocol = parseUrl(rawUrl)?.protocol
   return protocol === 'data:' || protocol === 'blob:' || protocol === 'about:'
+}
+
+interface GameResponse { status: number; headers: Record<string, string>; body: Buffer }
+
+/** 127.0.0.1:<port> へ取得する。本文は MAX_RESPONSE_BYTES を超えた時点で接続ごと打ち切る */
+function fetchFromGame(request: Request, port: number): Promise<GameResponse | 'too-large'> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(request.url())
+    // 圧縮は頼まない（fulfill に渡す本文を展開済みにするため）。Host は接続先に合わせる
+    const { 'accept-encoding': _encoding, host: _host, connection: _connection, ...headers } = request.headers()
+    const outgoing = http.request({
+      host: '127.0.0.1', port, method: request.method(), path: `${url.pathname}${url.search}`,
+      headers: { ...headers, host: `127.0.0.1:${port}` }, timeout: GAME_REQUEST_TIMEOUT_MS,
+    }, (incoming) => {
+      const declaredLength = Number(incoming.headers['content-length'] ?? 0)
+      if (declaredLength > MAX_RESPONSE_BYTES) { outgoing.destroy(); resolve('too-large'); return }
+      const chunks: Buffer[] = []
+      let received = 0
+      incoming.on('data', (chunk: Buffer) => {
+        received += chunk.length
+        if (received > MAX_RESPONSE_BYTES) {
+          chunks.length = 0
+          outgoing.destroy()
+          resolve('too-large')
+          return
+        }
+        chunks.push(chunk)
+      })
+      incoming.on('end', () => {
+        resolve({ status: incoming.statusCode ?? 502, headers: toFulfillHeaders(incoming.headers), body: Buffer.concat(chunks) })
+      })
+      incoming.on('error', reject)
+    })
+    // timeout は無通信の上限。ゆっくり送り続ける応答にも全体の上限を付ける
+    const overallTimer = setTimeout(() => outgoing.destroy(new Error('game request timed out')), GAME_REQUEST_TIMEOUT_MS)
+    outgoing.on('close', () => clearTimeout(overallTimer))
+    outgoing.on('timeout', () => outgoing.destroy(new Error('game request timed out')))
+    outgoing.on('error', reject)
+    const postData = request.postDataBuffer()
+    outgoing.end(postData ?? undefined)
+  })
+}
+
+function toFulfillHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(raw)) {
+    if (value === undefined || HOP_BY_HOP_HEADERS.has(name)) continue
+    headers[name] = Array.isArray(value) ? value.join('\n') : value
+  }
+  return headers
+}
+
+/** ゲーム自身の CSP は残したまま、もう 1 つ足す（複数の CSP はすべてが適用され、緩くはならない） */
+function addContainmentCsp(headers: Record<string, string>): Record<string, string> {
+  const existing = headers['content-security-policy']
+  return { ...headers, 'content-security-policy': existing ? `${existing}, ${CONTAINMENT_CSP}` : CONTAINMENT_CSP }
 }
 
 function describeError(error: unknown): string {
@@ -328,18 +393,17 @@ export class CaptureService {
     if (isLocalOnlyUrl(requestUrl)) return route.continue()
     if (!isAllowedOrigin(requestUrl, port)) return route.abort('blockedbyclient')
     try {
-      const response = await route.fetch({ maxRedirects: 0 })
-      const location = response.headers()['location']
-      if (response.status() >= 300 && response.status() < 400 && location !== undefined) {
+      // route.fetch は本文を全部メモリに読んでから返すため、終わらない chunked 応答でサーバが落ちる。
+      // 自分で取得して、読みながら上限で打ち切る（リダイレクトも追わない）
+      const response = await fetchFromGame(route.request(), port)
+      if (response === 'too-large') return await route.abort('blockedbyclient')
+      const location = response.headers['location']
+      if (response.status >= 300 && response.status < 400 && location !== undefined) {
         // 相対 URL はリクエストの URL を基準に解決してから検査する
         const target = parseUrl(new URL(location, requestUrl).href)
-        if (!target || !isAllowedOrigin(target.href, port)) return route.abort('blockedbyclient')
+        if (!target || !isAllowedOrigin(target.href, port)) return await route.abort('blockedbyclient')
       }
-      const declaredLength = Number(response.headers()['content-length'] ?? 0)
-      if (declaredLength > MAX_RESPONSE_BYTES) return route.abort('blockedbyclient')
-      const body = await response.body()
-      if (body.length > MAX_RESPONSE_BYTES) return route.abort('blockedbyclient')
-      await route.fulfill({ response, body })
+      await route.fulfill({ status: response.status, headers: addContainmentCsp(response.headers), body: response.body })
     } catch {
       await route.abort('failed').catch(() => undefined)
     }

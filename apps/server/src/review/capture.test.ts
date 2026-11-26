@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import dgram from 'node:dgram'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -195,6 +196,13 @@ http.createServer((req, res) => {
   if (u.pathname === '/redir') { res.writeHead(302, { location: u.searchParams.get('to') }); return res.end() }
   if (u.pathname === '/hop1') { res.writeHead(302, { location: '/hop2?to=' + encodeURIComponent(u.searchParams.get('to') || '/ok') }); return res.end() }
   if (u.pathname === '/hop2') { res.writeHead(302, { location: u.searchParams.get('to') }); return res.end() }
+  if (u.pathname === '/endless') {
+    // Content-Length なしで終わらない応答。クライアントが切ったら closed.log に記録する
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' })
+    const timer = setInterval(() => res.write(Buffer.alloc(1024 * 1024)), 1)
+    res.on('close', () => { clearInterval(timer); fs.appendFileSync('closed.log', 'x') })
+    return
+  }
   if (u.pathname === '/ok') { fs.appendFileSync('ok.log', 'x'); res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' }); return res.end('ok') }
   res.writeHead(200, { 'content-type': 'text/html' }); res.end(fs.readFileSync('index.html'))
 }).listen(Number(process.env.PORT), '127.0.0.1')
@@ -249,6 +257,70 @@ describe.skipIf(!chromiumAvailable)('CaptureService redirect and UDP containment
 
     expect(result).toHaveLength(2)
     expect((await fs.readFile(path.join(dir, 'ok.log'), 'utf8')).length).toBeGreaterThan(0)
+  }, TEST_TIMEOUT_MS)
+
+  it('aborts an endless chunked response at the size cap without growing the server memory', async () => {
+    const MAX_RSS_GROWTH_BYTES = 400 * 1024 * 1024
+    const { taskId, dir } = await makeGameTask('<!doctype html><body><script>fetch("/endless").then((r) => r.arrayBuffer()).catch(() => {})</script></body>')
+    const { service } = makeService()
+    const rssBefore = process.memoryUsage().rss
+    let peakRss = rssBefore
+    const sampler = setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage().rss) }, 20)
+    try {
+      await service.captureTask(taskId)
+    } finally {
+      clearInterval(sampler)
+    }
+
+    expect(peakRss - rssBefore).toBeLessThan(MAX_RSS_GROWTH_BYTES)
+    // 打ち切ったあと、ゲーム側の接続が閉じられている（読み続けていない）
+    expect((await fs.readFile(path.join(dir, 'closed.log'), 'utf8').catch(() => '')).length).toBeGreaterThan(0)
+  }, TEST_TIMEOUT_MS)
+
+  it('opens no TCP connection to another port from a Worker or SharedWorker', async () => {
+    let connections = 0
+    const external = net.createServer((socket) => { connections++; socket.destroy() })
+    await new Promise<void>((resolve) => external.listen(0, '127.0.0.1', resolve))
+    const externalPort = (external.address() as { port: number }).port
+    try {
+      const { taskId } = await makeGameTask(`<!doctype html><body><script>
+        const code = "try { new WebSocket('ws://127.0.0.1:${externalPort}/') } catch {}; try { fetch('http://127.0.0.1:${externalPort}/', { mode: 'no-cors' }) } catch {}"
+        const url = URL.createObjectURL(new Blob([code]))
+        try { new Worker(url) } catch {}
+        try { new SharedWorker(url) } catch {}
+      </script></body>`)
+      const { service } = makeService()
+
+      await service.captureTask(taskId)
+
+      expect(connections).toBe(0)
+    } finally {
+      await new Promise<void>((resolve) => external.close(() => resolve()))
+    }
+  }, TEST_TIMEOUT_MS)
+
+  it('removes the UDP-capable APIs in iframes (about:blank, srcdoc) as well', async () => {
+    const { taskId } = await makeGameTask(`<!doctype html><body><script>
+      const blank = document.createElement('iframe'); document.body.append(blank)
+      const srcdoc = document.createElement('iframe'); srcdoc.srcdoc = '<p>x</p>'; document.body.append(srcdoc)
+      srcdoc.addEventListener('load', () => {
+        console.log('RESULT' + JSON.stringify([typeof blank.contentWindow.RTCPeerConnection, typeof srcdoc.contentWindow.RTCPeerConnection]))
+      })
+    </script></body>`)
+    let title = ''
+    const { service } = makeService((options) => chromium.launch(options).then((browser) => {
+      const original = browser.newContext.bind(browser)
+      browser.newContext = (async (...args: Parameters<typeof original>) => {
+        const context = await original(...args)
+        context.on('page', (page) => { page.on('console', (message) => { if (message.text().startsWith('RESULT')) title = message.text().slice('RESULT'.length) }) })
+        return context
+      }) as typeof browser.newContext
+      return browser
+    }))
+
+    await service.captureTask(taskId)
+
+    expect(JSON.parse(title)).toEqual(['undefined', 'undefined'])
   }, TEST_TIMEOUT_MS)
 
   it('delivers no UDP packet from RTCPeerConnection or WebTransport', async () => {
