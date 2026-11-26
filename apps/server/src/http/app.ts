@@ -63,8 +63,15 @@ export function isHookRequestForSession(c: Context<AppEnv>, bodySessionId: strin
   return hookSessionId === undefined || hookSessionId === bodySessionId
 }
 
+// 信頼できない中身を返すルート（メディア配信）が付ける、既定より厳しい CSP。これだけは上書きしない。
+// 値を完全一致にして、`sandbox allow-scripts` のように権限を足した値でルートが CSP を弱められないようにする
+const ROUTE_SANDBOX_CSP = 'sandbox'
+
 function applySecurityHeaders(c: Context): void {
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) c.header(name, value)
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    if (name === 'Content-Security-Policy' && c.res.headers.get(name) === ROUTE_SANDBOX_CSP) continue
+    c.header(name, value)
+  }
   if (isApiLikePath(new URL(c.req.url).pathname)) c.header('Cache-Control', 'no-store')
 }
 

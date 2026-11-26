@@ -256,6 +256,25 @@ describe('Host validation', () => {
   })
 })
 
+describe('route-set Content-Security-Policy', () => {
+  const cspApp = createApp({ token: TOKEN, port: PORT, auth })
+  cspApp.get('/api/csp-sandbox', (c) => c.body('x', 200, { 'Content-Security-Policy': 'sandbox' }))
+  cspApp.get('/api/csp-weak', (c) => c.body('x', 200, { 'Content-Security-Policy': "default-src *" }))
+  cspApp.get('/api/csp-sandbox-extended', (c) =>
+    c.body('x', 200, { 'Content-Security-Policy': 'sandbox allow-scripts allow-same-origin' }))
+  const get = (url: string) => cspApp.request(`${ORIGIN}${url}`, { headers: { Host: HOST, ...bearer(TOKEN) } })
+
+  it('keeps a route-set "sandbox" policy', async () => {
+    expect((await get('/api/csp-sandbox')).headers.get('content-security-policy')).toBe('sandbox')
+  })
+
+  it('overwrites any other route-set policy, including a sandbox with extra permissions', async () => {
+    for (const url of ['/api/csp-weak', '/api/csp-sandbox-extended']) {
+      expect((await get(url)).headers.get('content-security-policy')).toContain("default-src 'self'")
+    }
+  })
+})
+
 describe('response headers', () => {
   it('adds the hardening headers to a normal response', async () => {
     const res = await request('/api/health', bearer(TOKEN))
