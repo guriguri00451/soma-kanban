@@ -10,6 +10,10 @@
 ## 再開メモ（2026-11-22 に一時停止）
 **再開のしかた**: このリポジトリで Claude Code を開き、`/coordinator`（または `/coordinator-sonnet`）で「PLAN.md と PROGRESS.md を読んで、再開メモの続きから進めて」と頼む。状態はすべてファイルとブランチにある（統合ブランチ `orch/v1`、Run `run_101f8f813aef`）。
 
+**2026-11-26 更新**: T-009 を `orch/v1` にマージ済み（`e96d494`。統合テスト server 513 / web 371 / shared 64、server 3回連続で失敗0）。次は T-010c と low⑤（別タスク）。
+- **T-009 既知の制限（ユーザー承認で後回し）**: ①撮影の全体バイト予算（128MB）は RSS の上限ではない。`route.fulfill` が CDP 越しに本文を約7倍にコピーするため、40MB×3本で +900MB（頭打ちはあり、無限には増えない）。大きい本文は fulfill を直列化するか、予算に倍率を掛ける。②fix4 で入った退行: 上限内の大きい正常ファイル（30〜40MB）を並列で読むと予算を取り合って共倒れ（6×40MB が 0/6）。`content-length` が分かる応答は先に全量を予約してキューで待たせ、即 abort は長さ不明か宣言長が予算超過のときだけにする。③/proc が読めない Linux で空ファイルが外に残りうる（macOS は対象外）。→ 最後に fix5 としてまとめて出す
+- **low⑤（別タスク・T-005 の領域）**: `git/worktree.ts` の `ensureSomaExcluded` が、細工した `.git` の `gitdir` に従い symlink 経由で任意ファイルへ `.soma/` を追記・mkdir できる（再現済み・実害小）。直し方: `--git-common-dir` の realpath 配下かを確かめてから `O_APPEND|O_NOFOLLOW_ANY` で開く
+
 **止めた時点の状態**
 - 完了・`orch/v1` にマージ済み: T-001〜T-008、T-011、T-011b、T-012〜T-015、T-010a、T-010b。統合テストは server 413 / web 371 / shared 64 で、すべて通っている（server は5回連続で失敗0）。**T-009 に含まれていた `pty.ts` の EPERM の修正（`ef11e7e`、元は `7f2f814`）だけは、独立した小さな修正なので先に `orch/v1` へ cherry-pick 済み**（T-009 を後でマージするときは、同じ変更が重なるが、内容は同一なので衝突しないはず）
 - 見た目の確認待ち（`needs-human-review`）: T-012 ボード、T-013 ターミナル、T-014 Play・通知、T-015 レビュー・赤ペン。確認用 URL は `npm run dev -w @soma-kanban/web` → `http://localhost:5173/?mock`（`&panel=terminal` / `&panel=play` / `&notify` / `&panel=review`）。**`localhost` で開くこと**（Vite は `127.0.0.1` で待ち受けない）
@@ -109,7 +113,7 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 - 触ってよいファイル: `apps/server/src/review/**`
 - 完成の条件: `npm test -w apps/server -- review` が通る（取り込みと差し戻しのテストは必須。撮影のテストは Chromium があるときだけ実行する）
 - 依存: T-003, T-006, T-008
-- 状態: pending
+- 状態: completed（Opus 再々々レビューで medium 2件が残ったが、ユーザー承認でマージ。「T-009 既知の制限」を参照）
 
 ### T-010 は 3 つに分割した（1タスク30分以内にするため）
 - **T-010a**: サービスの束ね（`services.ts`、`EventBus`）と REST ルート（プロジェクト・ScanRoot・タスク・セッション・プリセット・Play・hooks）、`main.ts` の結線と終了処理。依存: T-003〜T-008、T-011b
