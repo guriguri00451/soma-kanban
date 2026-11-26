@@ -4,6 +4,7 @@ import { PTY_SIZE_MAX, PTY_SIZE_MIN, type AgentPreset, type Session } from '@som
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
 import { nodePtyFactory, type PtyFactory, type PtyProcess } from './pty.js'
+import { ensureReviewDirSync } from './review-dir.js'
 import { RingBuffer } from './ring-buffer.js'
 import type { HookTokenIssuer } from './types.js'
 
@@ -28,7 +29,7 @@ export interface SessionManagerOptions {
   hookTokens: HookTokenIssuer
   /** テストで差し替える。省略時は node-pty */
   ptyFactory?: PtyFactory
-  /** 起動前に cwd へ呼ぶ。T-010 が `.soma/` の git 除外登録をここに結線する */
+  /** 起動前に cwd へ呼ぶ同期フック。`.soma/review` の作成は SessionManager が安全に行う（git 除外登録は非同期のため services 側で行う） */
   prepareWorkdir?: (cwd: string) => void
   ringBufferBytes?: number
   /** DB に保存するログのセッションごとの上限。既定 16MB */
@@ -108,7 +109,8 @@ export class SessionManager {
     const reviewDir = path.join(cwd, '.soma', 'review')
     try {
       this.prepareWorkdir?.(cwd)
-      fs.mkdirSync(reviewDir, { recursive: true })
+      // `mkdir -p` はエージェントが `.soma` を symlink に差し替えていると外にディレクトリを作る
+      ensureReviewDirSync(cwd)
     } catch (error) {
       throw new SessionStartError(`failed to prepare working directory ${cwd}: ${errorMessage(error)}`)
     }

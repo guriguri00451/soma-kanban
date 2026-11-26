@@ -1,7 +1,8 @@
 import type { ServerMessage } from '@soma-kanban/shared'
 import type { AuthContext } from './http/security/auth.js'
-import { createWorktreeService, type WorktreeService } from './git/index.js'
+import { createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
+import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
 import { SessionManager, seedDefaultPresets } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
@@ -19,6 +20,8 @@ export interface AppServices {
   notifier: ReturnType<typeof createNotifier>
   play: PlayService
   worktrees: WorktreeService
+  media: MediaStorage
+  feedback: FeedbackService
   /** sessions → play → status → store の順に止める。何度呼んでも同じ Promise を返す */
   shutdown(): Promise<void>
 }
@@ -29,7 +32,20 @@ export interface CreateServicesOptions {
   serverUrl: string
   /** 既定 true。実際に通知が出るのは darwin のときだけ */
   enableMacNotification?: boolean
+  /** テストで差し替える。省略時は playwright-core の Chromium */
+  captureLauncher?: ConstructorParameters<typeof CaptureService>[0]['launch']
+  /** テスト用の ReviewWatcher / CaptureService の調整 */
+  reviewOptions?: ReviewLifecycleOptions
 }
+
+export interface ReviewLifecycleOptions {
+  /** セッション終了後、取りこぼしの最終取り込みを待ってから unwatch するまでの猶予 */
+  unwatchGraceMs?: number
+  watcher?: Partial<Pick<ConstructorParameters<typeof ReviewWatcher>[0], 'stableMs' | 'rescanIntervalMs'>>
+}
+
+// 終了直前に書かれたファイルは安定待ち（watcher の stableMs=500ms）の後に取り込まれる。その分を待ってから監視を止める
+const DEFAULT_UNWATCH_GRACE_MS = 2000
 
 export function createEventBus(): EventBus {
   // 同じ関数を2回 subscribe しても、片方の解除でもう片方が消えないよう、購読ごとに箱を作る
@@ -67,7 +83,7 @@ export function createEventBus(): EventBus {
 }
 
 export function createServices(options: CreateServicesOptions): AppServices {
-  const { store, auth, serverUrl, enableMacNotification = true } = options
+  const { store, auth, serverUrl, enableMacNotification = true, reviewOptions = {} } = options
   const events = createEventBus()
   // マスタートークンは渡さない（子プロセスの環境に入るのは hook 専用トークンだけ）
   const sessions = new SessionManager({ store, serverUrl, hookTokens: auth.hookTokens })
@@ -75,6 +91,10 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const status = new StatusEngine({ store, sessions, notifier })
   const play = new PlayService({ store })
   const worktrees = createWorktreeService()
+  const media = new MediaStorage(store)
+  const feedback = new FeedbackService({ store, sessions })
+  const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
+  const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
 
   seedDefaultPresets(store)
   sessions.recoverOnStartup()
@@ -84,14 +104,30 @@ export function createServices(options: CreateServicesOptions): AppServices {
     status.onTaskMoved((moved) => events.publish({ type: 'task:moved', ...moved })),
     play.onState((state) => events.publish({ type: 'play:state', play: state })),
     notifier.onNotice((notice) => events.publish({ type: 'notify', ...notice })),
+    feedback.onTaskMoved((moved) => events.publish({ type: 'task:moved', ...moved })),
+    watcher.onMedia((added) => events.publish({ type: 'media:added', media: added })),
+    capture.onMedia((added) => events.publish({ type: 'media:added', media: added })),
+    // Chromium が無い・Play が起動しない等の撮影スキップは、画面で気づけるよう通知にする
+    capture.onWarning((message) => events.publish({ type: 'notify', title: '撮影をスキップしました', body: message, level: 'warning' })),
   ]
   status.start()
 
   let shuttingDown: Promise<void> | undefined
+  const review = wireReviewLifecycle({
+    store, sessions, play, watcher, capture,
+    unwatchGraceMs: reviewOptions.unwatchGraceMs ?? DEFAULT_UNWATCH_GRACE_MS,
+    isShuttingDown: () => shuttingDown !== undefined,
+  })
+  unsubscribers.push(review.dispose)
+
   async function runShutdown(): Promise<void> {
     const failures: unknown[] = []
     // 途中の失敗で store が閉じないままにならないよう、各段を独立に実行して最後にまとめて報告する
     const steps: Array<() => void | Promise<void>> = [
+      // セッション停止の前に止める（停止で exited が流れても、撮影や監視を始めさせないため）
+      () => review.dispose(),
+      () => watcher.dispose(),
+      () => capture.dispose(),
       () => sessions.shutdown(),
       () => play.shutdown(),
       () => status.stop(),
@@ -109,7 +145,84 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees,
+    store, events, sessions, status, notifier, play, worktrees, media, feedback,
     shutdown: () => (shuttingDown ??= runShutdown()),
+  }
+}
+
+interface ReviewLifecycleDeps {
+  store: Store
+  sessions: SessionManager
+  play: PlayService
+  watcher: ReviewWatcher
+  capture: CaptureService
+  unwatchGraceMs: number
+  isShuttingDown: () => boolean
+}
+
+/**
+ * セッションの開始・終了に、取り込み監視（ReviewWatcher）と撮影（CaptureService）を結びつける。
+ * 監視はタスク単位なので、同じタスクの別セッションが生きている間は止めない。
+ */
+function wireReviewLifecycle(deps: ReviewLifecycleDeps): { dispose: () => void } {
+  const { store, sessions, play, watcher, capture, unwatchGraceMs, isShuttingDown } = deps
+  const liveSessionIds = new Map<string, string>() // sessionId → taskId
+  const pendingUnwatch = new Map<string, NodeJS.Timeout>()
+
+  const hasLiveSession = (taskId: string) => [...liveSessionIds.values()].includes(taskId)
+
+  function startWatching(sessionId: string, taskId: string): void {
+    const task = store.tasks.get(taskId)
+    const project = task && store.projects.get(task.projectId)
+    if (!task || !project) return
+    const workdir = task.worktreePath ?? project.path
+    clearTimeout(pendingUnwatch.get(taskId))
+    pendingUnwatch.delete(taskId)
+    // createWorktree: false のタスクはプロジェクト直下で動くので、先に除外しないと .soma/review が未追跡ファイルに見える。
+    // 除外に失敗（git 管理外など）しても取り込み自体は動かす
+    void ensureSomaExcluded(workdir)
+      .catch(() => console.warn('[review] could not add .soma/ to git exclude'))
+      .then(() => {
+        if (!isShuttingDown() && liveSessionIds.has(sessionId)) watcher.watch(taskId, sessionId, workdir)
+      })
+  }
+
+  function stopWatchingLater(taskId: string): void {
+    // 終了直前に書かれたファイルを拾う最後の走査をしてから、安定待ちの分だけ猶予を置いて止める
+    void watcher.rescan(taskId)
+    clearTimeout(pendingUnwatch.get(taskId))
+    const timer = setTimeout(() => {
+      pendingUnwatch.delete(taskId)
+      if (!hasLiveSession(taskId)) watcher.unwatch(taskId)
+    }, unwatchGraceMs)
+    timer.unref()
+    pendingUnwatch.set(taskId, timer)
+  }
+
+  const unsubscribe = sessions.onStatus((session) => {
+    if (isShuttingDown()) return
+    const isLive = session.status === 'starting' || session.status === 'running' || session.status === 'waiting'
+    if (isLive && !liveSessionIds.has(session.id)) {
+      liveSessionIds.set(session.id, session.taskId)
+      startWatching(session.id, session.taskId)
+      return
+    }
+    if (isLive || !liveSessionIds.delete(session.id)) return
+    stopWatchingLater(session.taskId)
+    // 撮影はユーザーが起動した Play があるときだけ（captureTask は Play が止まっていると自分で起動してしまうため）
+    if (play.get(session.taskId).status === 'ready') {
+      capture.captureTask(session.taskId, session.id).catch((error: unknown) => {
+        console.error('[review] capture failed:', error instanceof Error ? error.name : 'unknown error')
+      })
+    }
+  })
+
+  return {
+    dispose: () => {
+      unsubscribe()
+      for (const timer of pendingUnwatch.values()) clearTimeout(timer)
+      pendingUnwatch.clear()
+      liveSessionIds.clear()
+    },
   }
 }

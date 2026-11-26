@@ -1,0 +1,203 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { API_PATHS, type Media, type ServerMessage, type Session } from '@soma-kanban/shared'
+import { LONG_RUNNING_SCRIPT, createHarness, initRepo, nodePreset, useIsolatedGit, git, type Harness } from './test-harness.js'
+
+beforeAll(useIsolatedGit)
+
+// 1x1 の PNG
+const PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const PNG_BYTES = Buffer.from(PNG_BASE64, 'base64')
+const HEADERS = { 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox' }
+
+let h: Harness
+let repo: string
+let taskId: string
+let projectId: string
+
+beforeEach(async () => {
+  h = createHarness({ reviewOptions: { watcher: { stableMs: 50, rescanIntervalMs: 200 }, unwatchGraceMs: 100 } })
+  repo = initRepo(path.join(h.root, 'proj'))
+  projectId = (await h.call('POST', API_PATHS.projects, { body: { path: repo } })).body.project.id
+  taskId = (await h.call('POST', API_PATHS.tasks, { body: { projectId, title: 't' } })).body.task.id
+})
+afterEach(async () => { await h.close() })
+
+/** media テーブルとファイルを直接用意する（取り込みの経路を使わない） */
+async function seedMedia(): Promise<Media> {
+  return h.services.media.save({ taskId, source: 'agent', extension: '.png', content: PNG_BYTES })
+}
+
+const annotationBody = (mediaId: string, overrides: Record<string, unknown> = {}) => ({
+  mediaId,
+  renderedPngBase64: PNG_BASE64,
+  strokes: [{ tool: 'pen', color: '#f00', width: 3, points: [{ x: 1, y: 2 }] }],
+  comment: '見切れてる',
+  ...overrides,
+})
+
+const startLongSession = async (script = LONG_RUNNING_SCRIPT): Promise<Session> => {
+  const presetId = (await h.call('POST', API_PATHS.presets, { body: nodePreset(script) })).body.preset.id
+  const res = await h.call('POST', API_PATHS.sessions, { body: { taskId, presetId } })
+  expect(res.status).toBe(201)
+  return res.body.session
+}
+
+describe('media list and file', () => {
+  it('lists media of a task and answers 404 for an unknown task', async () => {
+    const media = await seedMedia()
+    const res = await h.call('GET', API_PATHS.taskMedia(taskId))
+    expect(res.status).toBe(200)
+    expect(res.body.media.map((m: Media) => m.id)).toEqual([media.id])
+    expect((await h.call('GET', API_PATHS.taskMedia('nope'))).status).toBe(404)
+  })
+
+  it('serves the file with nosniff, CSP sandbox and a content type taken from the content', async () => {
+    const media = await seedMedia()
+    const res = await h.call('GET', API_PATHS.mediaFile(media.id))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('image/png')
+    expect(res.headers.get('x-content-type-options')).toBe(HEADERS['x-content-type-options'])
+    expect(res.headers.get('content-security-policy')).toBe(HEADERS['content-security-policy'])
+  })
+
+  it('serves a byte range with 206 and rejects an unsatisfiable one with 416', async () => {
+    const media = await seedMedia()
+    const partial = await h.call('GET', API_PATHS.mediaFile(media.id), { headers: { Range: 'bytes=0-3' } })
+    expect(partial.status).toBe(206)
+    expect(partial.headers.get('content-range')).toBe(`bytes 0-3/${PNG_BYTES.length}`)
+    expect(partial.headers.get('x-content-type-options')).toBe('nosniff')
+    const outOfRange = await h.call('GET', API_PATHS.mediaFile(media.id), { headers: { Range: 'bytes=9999-' } })
+    expect(outOfRange.status).toBe(416)
+  })
+
+  it('answers 404 for unknown ids, path traversal in the id and a DB path outside the media root', async () => {
+    const media = await seedMedia()
+    for (const id of ['nope', '..%2F..%2Fetc%2Fpasswd', '%2e%2e', 'a'.repeat(300)]) {
+      const res = await h.call('GET', `/api/media/${id}/file`)
+      expect(res.status).toBe(404)
+      expect(JSON.stringify(res.body)).not.toContain(h.root)
+    }
+    // DB のパスが media ルートの外（同じ PNG を別の場所に置いて差し替える）なら配信しない
+    const outside = path.join(h.root, 'outside.png')
+    fs.writeFileSync(outside, PNG_BYTES)
+    fs.rmSync(media.path)
+    fs.symlinkSync(outside, media.path)
+    expect((await h.call('GET', API_PATHS.mediaFile(media.id))).status).toBe(404)
+  })
+
+  it('requires authentication', async () => {
+    const media = await seedMedia()
+    expect((await h.call('GET', API_PATHS.mediaFile(media.id), { token: null })).status).toBe(401)
+    expect((await h.call('GET', API_PATHS.taskMedia(taskId), { token: 'wrong' })).status).toBe(401)
+    expect((await h.call('POST', API_PATHS.annotations, { token: null, body: {} })).status).toBe(401)
+  })
+})
+
+describe('annotations (feedback)', () => {
+  it('writes the instruction to the PTY, records the annotation and moves the card back to in_progress', async () => {
+    const outputPath = path.join(h.root, 'stdin.txt')
+    const script = `process.stdin.setEncoding('utf8'); process.stdin.on('data', d => require('fs').appendFileSync(${JSON.stringify(outputPath)}, d)); setInterval(() => {}, 1000)`
+    await startLongSession(script)
+    const media = await seedMedia()
+    h.services.store.tasks.move(taskId, 'review', 0, { manual: true })
+
+    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+    expect(res.status).toBe(201)
+    expect(res.body.annotation).toMatchObject({ mediaId: media.id, comment: '見切れてる' })
+    expect(res.body.annotation.sentAt).toBeTypeOf('string')
+    expect(h.services.store.tasks.get(taskId)?.column).toBe('in_progress')
+    await h.waitForEvent((m: ServerMessage) => m.type === 'task:moved' && m.taskId === taskId && m.column === 'in_progress')
+    await expect.poll(() => (fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : '')).toContain('レビュー指摘: 見切れてる')
+  })
+
+  it('answers 409 session_not_running when no session is live, without writing a feedback file', async () => {
+    const media = await seedMedia()
+    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('session_not_running')
+    expect(fs.existsSync(path.join(repo, '.soma', 'feedback'))).toBe(false)
+  })
+
+  it('answers 404 for an unknown media', async () => {
+    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody('nope') })
+    expect(res.status).toBe(404)
+  })
+
+  it.each([
+    ['a non-object strokes entry', { strokes: ['x'] }],
+    ['an unknown stroke tool', { strokes: [{ tool: 'laser', color: 'red', width: 1, points: [] }] }],
+    ['a non-finite point', { strokes: [{ tool: 'pen', color: 'red', width: 1, points: [{ x: 'a', y: 1 }] }] }],
+    ['a negative frameMs', { frameMs: -1 }],
+    ['a non-string comment', { comment: 5 }],
+    ['a data: URL prefix', { renderedPngBase64: `data:image/png;base64,${PNG_BASE64}` }],
+    ['non-PNG bytes', { renderedPngBase64: Buffer.from('hello world!').toString('base64') }],
+    ['an empty image', { renderedPngBase64: '' }],
+  ])('answers 400 for %s', async (_label, overrides) => {
+    const media = await seedMedia()
+    await startLongSession()
+    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, overrides) })
+    expect(res.status).toBe(400)
+    expect(res.body.error.code).toBe('bad_request')
+  })
+
+  it('answers 400 for a body that is not JSON or lacks mediaId', async () => {
+    expect((await h.call('POST', API_PATHS.annotations, { body: 'not json' })).status).toBe(400)
+    expect((await h.call('POST', API_PATHS.annotations, { body: {} })).status).toBe(400)
+    expect((await h.call('POST', API_PATHS.annotations, { body: annotationBody('x'), contentType: 'text/plain' })).status).toBe(400)
+  })
+
+  it('does not leak paths or stacks when .soma/feedback is a symlink to the outside', async () => {
+    await startLongSession()
+    const media = await seedMedia()
+    const outside = path.join(h.root, 'outside-dir')
+    fs.mkdirSync(outside)
+    fs.mkdirSync(path.join(repo, '.soma'), { recursive: true })
+    fs.symlinkSync(outside, path.join(repo, '.soma', 'feedback'))
+    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.body)).not.toContain(h.root)
+    expect(fs.readdirSync(outside)).toEqual([])
+  })
+})
+
+describe('review lifecycle wiring', () => {
+  it('imports a file the agent drops into SOMA_REVIEW_DIR and publishes media:added', async () => {
+    const script = `require('fs').writeFileSync(require('path').join(process.env.SOMA_REVIEW_DIR, 'x.png'), Buffer.from('${PNG_BASE64}', 'base64')); setInterval(() => {}, 1000)`
+    await startLongSession(script)
+    const added = await h.waitForEvent((m): m is Extract<ServerMessage, { type: 'media:added' }> => m.type === 'media:added')
+    expect(added.media).toMatchObject({ taskId, source: 'agent', kind: 'image' })
+    expect((await h.call('GET', API_PATHS.taskMedia(taskId))).body.media).toHaveLength(1)
+  })
+
+  it('excludes .soma/ from git for a task that runs in the project directory', async () => {
+    await startLongSession()
+    await expect.poll(() => git(repo, 'status', '--porcelain')).not.toContain('.soma')
+    expect(fs.existsSync(path.join(repo, '.soma', 'review'))).toBe(true)
+  })
+
+  it('refuses to start when .soma is a symlink to the outside, creating nothing there', async () => {
+    const outside = path.join(h.root, 'outside-dir')
+    fs.mkdirSync(outside)
+    fs.symlinkSync(outside, path.join(repo, '.soma'))
+    const presetId = (await h.call('POST', API_PATHS.presets, { body: nodePreset(LONG_RUNNING_SCRIPT) })).body.preset.id
+    const res = await h.call('POST', API_PATHS.sessions, { body: { taskId, presetId } })
+    expect(res.status).toBe(400)
+    expect(fs.readdirSync(outside)).toEqual([])
+  })
+
+  it('skips the capture without starting Play when Play is not running at session end', async () => {
+    let launches = 0
+    await h.close()
+    h = createHarness({ captureLauncher: async () => { launches++; throw new Error('no chromium') } })
+    repo = initRepo(path.join(h.root, 'proj'))
+    projectId = (await h.call('POST', API_PATHS.projects, { body: { path: repo } })).body.project.id
+    taskId = (await h.call('POST', API_PATHS.tasks, { body: { projectId, title: 't' } })).body.task.id
+    const session = await startLongSession()
+    await h.call('POST', API_PATHS.sessionStop(session.id))
+    expect(launches).toBe(0)
+    expect(h.services.play.get(taskId).status).toBe('stopped')
+  })
+})
