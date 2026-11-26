@@ -6,7 +6,8 @@ import type { Annotation, CreateAnnotationRequest, TaskColumn } from '@soma-kanb
 import { ensureSomaExcluded } from '../git/index.js'
 import type { SessionManager } from '../sessions/index.js'
 import type { Store } from '../store/index.js'
-import { ensureSafeDirectory, isInside, UnsafePathError } from './safe-dir.js'
+import { ensureSafeDirectory, UnsafePathError } from './safe-dir.js'
+import { openWithin, OutsideRootError } from './safe-open.js'
 
 const MAX_PNG_BYTES = 20 * 1024 * 1024
 const MAX_COMMENT_CHARS = 2000
@@ -138,9 +139,11 @@ export class FeedbackService {
     } catch (error) {
       if (error instanceof UnsafePathError) {
         console.error('[review] unsafe .soma/feedback:', error.reason)
-        throw new FeedbackError('bad_request', '.soma/feedback を安全に用意できません')
+      } else {
+        // fs のエラー文には絶対パスが入るので、利用者には固定文言だけ見せる
+        console.error('[review] failed to prepare .soma/feedback:', (error as NodeJS.ErrnoException).code ?? error)
       }
-      throw error
+      throw new FeedbackError('bad_request', '.soma/feedback を安全に用意できません')
     }
     try {
       await ensureSomaExcluded(workdir)
@@ -150,19 +153,22 @@ export class FeedbackService {
     }
 
     const filePath = path.join(realDir, `${fileId}.png`)
-    // O_EXCL は既存ファイルを、O_NOFOLLOW は最終要素の symlink を拒否する（途中の要素は上の確認で検査済み）
-    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW
-    const handle = await fsp.open(filePath, flags, 0o600)
+    // O_EXCL は既存ファイルを拒否する。O_NOFOLLOW_ANY（無い環境は open 後の fd の実パス確認）で、パスの途中の symlink も拒否する。
+    // realDir は確認済みだが、確認から open までの間に .soma を外への symlink に差し替えられるため、パスの再確認では防げない
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
+    let handle: fsp.FileHandle
+    try {
+      handle = await openWithin(filePath, flags, realWorkdir, 0o600)
+    } catch (error) {
+      if (error instanceof OutsideRootError || (error as NodeJS.ErrnoException).code === 'ELOOP') {
+        throw new FeedbackError('bad_request', '.soma/feedback が作業ディレクトリの外を指しています')
+      }
+      throw error
+    }
     try {
       await handle.writeFile(png)
     } finally {
       await handle.close()
-    }
-    // 開いてから書き終えるまでの間にディレクトリがすり替えられていないか、書いた後にもう一度確認する
-    const realFile = await fsp.realpath(filePath).catch(() => undefined)
-    if (realFile === undefined || !isInside(realWorkdir, realFile)) {
-      await fsp.rm(filePath, { force: true })
-      throw new FeedbackError('bad_request', '.soma/feedback が作業ディレクトリの外を指しています')
     }
     return filePath
   }

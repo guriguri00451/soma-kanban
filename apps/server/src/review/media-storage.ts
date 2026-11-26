@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { Media, MediaKind, MediaSource } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
+import { O_NOFOLLOW_ANY } from './safe-open.js'
 
 const MEDIA_TYPES: Readonly<Record<string, { kind: MediaKind; contentType: string }>> = {
   '.png': { kind: 'image', contentType: 'image/png' },
@@ -175,8 +176,11 @@ export class MediaStorage {
   }
 }
 
+const NO_FOLLOW_READ = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | O_NOFOLLOW_ANY
+
 function readHeader(filePath: string): Buffer {
-  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  // 呼び出し元が realpath 済みのパスを渡す。途中の symlink も拒否して、確認後の差し替えで外を読ませない
+  const fd = fs.openSync(filePath, NO_FOLLOW_READ)
   try {
     const buffer = Buffer.alloc(HEADER_BYTES)
     const bytesRead = fs.readSync(fd, buffer, 0, HEADER_BYTES, 0)
@@ -188,7 +192,10 @@ function readHeader(filePath: string): Buffer {
 
 /** ファイル全体の SHA-256（既存メディアの重複判定用） */
 export async function hashFile(filePath: string): Promise<string> {
-  const handle = await fsp.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  // DB のパスは OS の一時フォルダなど symlink を含みうるので、親ディレクトリだけ実体に直してから、
+  // 最終要素と以降の差し替えを O_NOFOLLOW_ANY で拒否して開く
+  const realParent = await fsp.realpath(path.dirname(filePath))
+  const handle = await fsp.open(path.join(realParent, path.basename(filePath)), NO_FOLLOW_READ)
   try {
     const hash = createHash('sha256')
     const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES)

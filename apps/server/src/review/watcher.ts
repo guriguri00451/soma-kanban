@@ -8,6 +8,7 @@ import {
   type MediaStorage,
 } from './media-storage.js'
 import { ensureSafeDirectory, UnsafePathError } from './safe-dir.js'
+import { openWithin, OutsideRootError } from './safe-open.js'
 
 const DEFAULT_STABLE_MS = 500
 const DEFAULT_MAX_BYTES = 200 * 1024 * 1024
@@ -312,16 +313,16 @@ export class ReviewWatcher {
     if (linkStat.size > this.maxBytes) { warn('too-large'); return }
     if (this.isOverQuota(state, linkStat.size)) return
 
-    // ディレクトリがすり替えられていないか、ファイルがその直下にあるかを確認する
-    const realFile = await fsp.realpath(filePath)
-    if (await fsp.realpath(state.reviewDir) !== state.reviewDir || path.dirname(realFile) !== state.reviewDir) {
-      warn('outside-review-dir'); return
+    // reviewDir は realpath 済み。パスを再解決させず、絶対パスのまま O_NOFOLLOW_ANY（無い環境は fd の実パス確認）で開く。
+    // lstat → realpath → open と段階的に確認すると、各段の間に .soma を差し替えられて外のファイルを開かれる。
+    // O_NONBLOCK は FIFO に塞がれないため。開いたあとの fstat で lstat と同じ実体かも再確認する
+    let handle: fsp.FileHandle
+    try {
+      handle = await openWithin(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK, state.reviewDir)
+    } catch (error) {
+      if (error instanceof OutsideRootError || (error as NodeJS.ErrnoException).code === 'ELOOP') { warn('outside-review-dir'); return }
+      throw error
     }
-
-    // lstat と open の間にすり替えられても、開いたあとの fstat で同じ実体か再確認する。
-    // O_NOFOLLOW で最終要素が symlink なら open 自体を失敗させ、O_NONBLOCK で FIFO に塞がれないようにする
-    const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
-    const handle = await fsp.open(filePath, flags)
     try {
       const opened = await handle.stat()
       if (!opened.isFile() || opened.dev !== linkStat.dev || opened.ino !== linkStat.ino) { warn('file-swapped'); return }
