@@ -13,9 +13,10 @@
     onPlay: (taskId: string) => void
     onOpenTerminal: (taskId: string) => void
     onOpenReview: (taskId: string) => void
+    onEdit?: (taskId: string) => void
   }
 
-  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview }: Props = $props()
+  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit }: Props = $props()
 
   type ColumnItems = Record<TaskColumn, Task[]>
 
@@ -140,6 +141,7 @@
                   {onOpenTerminal}
                   {onOpenReview}
                   onDelete={handleDelete}
+                  {onEdit}
                 />
               </div>
             {/each}

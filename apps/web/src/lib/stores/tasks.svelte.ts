@@ -1,4 +1,4 @@
-import type { CreateTaskRequest, ServerMessage, Task, TaskColumn } from '@soma-kanban/shared'
+import type { CreateTaskRequest, ServerMessage, Task, TaskColumn, UpdateTaskRequest } from '@soma-kanban/shared'
 import type { ApiClient, ApiError } from '../api/client'
 import { toApiError } from './errors'
 import type { ProjectsStore } from './projects.svelte'
@@ -39,6 +39,18 @@ export class TasksStore {
   async create(request: CreateTaskRequest): Promise<Task | undefined> {
     try {
       const task = await this.#api.createTask(request)
+      this.#upsert(task)
+      this.lastError = null
+      return task
+    } catch (error) {
+      this.lastError = toApiError(error)
+      return undefined
+    }
+  }
+
+  async update(taskId: string, request: UpdateTaskRequest): Promise<Task | undefined> {
+    try {
+      const task = await this.#api.updateTask(taskId, request)
       this.#upsert(task)
       this.lastError = null
       return task
