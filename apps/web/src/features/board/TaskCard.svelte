@@ -12,9 +12,10 @@
     onPlay: (taskId: string) => void
     onOpenTerminal: (taskId: string) => void
     onOpenReview: (taskId: string) => void
+    onDelete: (taskId: string) => void
   }
 
-  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview }: Props = $props()
+  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onDelete }: Props = $props()
 
   const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
   const thumbnail = $derived(thumbnailSrc?.(task.id))
@@ -72,6 +73,17 @@
     >
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
         <path d="M2 4h12v8H2z M2 11l3.5-3.5 2.5 2.5 2-2 4 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="action danger"
+      aria-label="タスクを削除: {task.title}"
+      title="削除"
+      onclick={() => onDelete(task.id)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path d="M3 4.5h10 M6.5 4.5V3h3v1.5 M4.5 4.5l.7 8.5h5.6l.7-8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
     </div>
@@ -226,6 +238,11 @@
   .action:focus-visible {
     outline: var(--focus-ring-width) solid var(--color-focus-ring);
     outline-offset: var(--focus-ring-offset);
+  }
+
+  .danger:hover {
+    color: var(--color-status-failed);
+    background: var(--color-status-failed-bg);
   }
 
   /* タスクの実行（エージェント起動）への入口なので、カードの主操作として強調する */
