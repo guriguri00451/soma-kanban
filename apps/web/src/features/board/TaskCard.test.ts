@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 function render(props: Partial<Parameters<typeof mount<any, any>>[1]['props']> = {}) {
-  const handlers = { onPlay: vi.fn(), onOpenTerminal: vi.fn(), onOpenReview: vi.fn() }
+  const handlers = { onPlay: vi.fn(), onOpenTerminal: vi.fn(), onOpenReview: vi.fn(), onDelete: vi.fn() }
   component = mount(TaskCard, {
     target: document.body,
     props: { task, projectName: 'my-game', status: 'none' as AggregateSessionStatus, ...handlers, ...props },
@@ -26,6 +26,12 @@ function render(props: Partial<Parameters<typeof mount<any, any>>[1]['props']> =
 }
 
 describe('TaskCard', () => {
+  it('calls onDelete with the task id when the delete button is clicked', () => {
+    const handlers = render()
+    document.querySelector<HTMLButtonElement>('button[aria-label^="タスクを削除"]')?.click()
+    expect(handlers.onDelete).toHaveBeenCalledWith('t1')
+  })
+
   it('shows the title, project badge and branch', () => {
     render()
     expect(document.body.textContent).toContain('Fix login')

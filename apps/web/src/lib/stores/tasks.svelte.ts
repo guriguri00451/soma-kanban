@@ -61,6 +61,18 @@ export class TasksStore {
     }
   }
 
+  async remove(taskId: string): Promise<boolean> {
+    try {
+      await this.#api.deleteTask(taskId)
+      this.items = this.items.filter((task) => task.id !== taskId)
+      this.lastError = null
+      return true
+    } catch (error) {
+      this.lastError = toApiError(error)
+      return false
+    }
+  }
+
   handleMessage(message: ServerMessage): void {
     if (message.type === 'task:moved') {
       this.#patch(message.taskId, { column: message.column, order: message.order })
