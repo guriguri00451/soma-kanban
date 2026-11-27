@@ -66,6 +66,27 @@ describe('tasks store', () => {
     expect(stores.tasks.items[0]).toMatchObject({ column: 'done', order: 1 })
   })
 
+  it('update replaces the task with the server response', async () => {
+    const updated = { ...task('a', 'todo', 0), title: 'renamed' }
+    const { stores } = setup({ updateTask: vi.fn().mockResolvedValue(updated) })
+    stores.tasks.items = [task('a', 'todo', 0)]
+
+    await stores.tasks.update('a', { title: 'renamed' })
+
+    expect(stores.tasks.items[0]?.title).toBe('renamed')
+  })
+
+  it('update keeps the task and records lastError when the API fails', async () => {
+    const { stores } = setup({ updateTask: vi.fn().mockRejectedValue(new Error('bad')) })
+    stores.tasks.items = [task('a', 'todo', 0)]
+
+    const result = await stores.tasks.update('a', { title: 'x' })
+
+    expect(result).toBeUndefined()
+    expect(stores.tasks.items[0]?.title).toBe('a')
+    expect(stores.tasks.lastError?.message).toBe('bad')
+  })
+
   it('load stores a non-ApiError failure as an ApiError in lastError', async () => {
     const { stores } = setup({ listTasks: vi.fn().mockRejectedValue(new Error('bad')) })
 

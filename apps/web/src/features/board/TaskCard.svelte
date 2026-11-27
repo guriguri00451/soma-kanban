@@ -12,9 +12,10 @@
     onPlay: (taskId: string) => void
     onOpenTerminal: (taskId: string) => void
     onOpenReview: (taskId: string) => void
+    onEdit?: (taskId: string) => void
   }
 
-  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview }: Props = $props()
+  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit }: Props = $props()
 
   const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
   const thumbnail = $derived(thumbnailSrc?.(task.id))
@@ -29,7 +30,22 @@
     {/if}
   </div>
 
-  <h3 class="title">{task.title}</h3>
+  <div class="heading">
+    <h3 class="title">{task.title}</h3>
+    {#if onEdit}
+      <button
+        type="button"
+        class="action edit"
+        aria-label="タスクを編集: {task.title}"
+        title="編集"
+        onclick={() => onEdit(task.id)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M2.5 13.5l.5-3 7.5-7.5 2.5 2.5-7.5 7.5z M9 4.5l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+        </svg>
+      </button>
+    {/if}
+  </div>
 
   <div class="meta">
     {#if projectName}
@@ -128,8 +144,20 @@
     opacity: 0.6;
   }
 
+  .heading {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .edit {
+    flex: none;
+    margin-left: auto;
+  }
+
   .title {
     margin: 0;
+    min-width: 0;
     font-size: var(--font-size-md);
     font-weight: var(--font-weight-medium);
     line-height: var(--line-height-tight);

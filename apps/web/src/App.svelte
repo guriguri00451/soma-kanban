@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { CreateTaskRequest } from '@soma-kanban/shared'
+  import type { CreateTaskRequest, UpdateTaskRequest } from '@soma-kanban/shared'
   import { onDestroy, onMount } from 'svelte'
   import AppHeader from './features/board/AppHeader.svelte'
   import Board from './features/board/Board.svelte'
   import ErrorBanner, { type BannerError } from './features/board/ErrorBanner.svelte'
+  import EditTaskDialog from './features/board/EditTaskDialog.svelte'
   import NewTaskDialog, { type SubmitResult } from './features/board/NewTaskDialog.svelte'
   import NotificationCenter from './features/notify/NotificationCenter.svelte'
   import { startNotifyEffects } from './features/notify/notify-effects'
@@ -32,6 +33,7 @@
   type PanelKind = 'terminal' | 'play' | 'review'
 
   let isNewTaskOpen = $state(false)
+  let editingTaskId = $state<string | null>(null)
   let isSettingsOpen = $state(false)
   // 横のパネルは同時に 1 つだけ開く（ボードを隠さず、カードから続けて操作できるようにするため）
   let openPanel = $state<{ kind: PanelKind; taskId: string } | null>(null)
@@ -66,6 +68,19 @@
     return { ok: false, message }
   }
 
+  async function updateTask(taskId: string, request: UpdateTaskRequest): Promise<SubmitResult> {
+    const task = await stores.tasks.update(taskId, request)
+    if (task) {
+      editingTaskId = null
+      return { ok: true }
+    }
+    const message = stores.tasks.lastError?.message ?? 'タスクを更新できませんでした'
+    stores.tasks.lastError = null
+    return { ok: false, message }
+  }
+
+  const editingTask = $derived(stores.tasks.items.find((task) => task.id === editingTaskId))
+
   onMount(() => {
     void Promise.all([stores.projects.load(), stores.tasks.load(), stores.sessions.load()])
     ws.connect()
@@ -99,7 +114,7 @@
   </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
   <div class="main">
-    <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} />
+    <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={(taskId) => (editingTaskId = taskId)} />
 
     {#if openPanel}
       <aside class="drawer" aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル">
@@ -123,6 +138,13 @@
       initialProjectId={stores.projects.selectedProjectId}
       onSubmit={createTask}
       onClose={() => (isNewTaskOpen = false)}
+    />
+  {/if}
+  {#if editingTask}
+    <EditTaskDialog
+      task={editingTask}
+      onSubmit={(request) => updateTask(editingTask.id, request)}
+      onClose={() => (editingTaskId = null)}
     />
   {/if}
   {#if isSettingsOpen}
