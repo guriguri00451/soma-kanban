@@ -2,7 +2,11 @@ import { mount, unmount } from 'svelte'
 import './styles/tokens.css'
 import App from './App.svelte'
 import AuthNotice from './AuthNotice.svelte'
+import { applyThemeMode, loadThemeMode } from './features/settings/theme-mode'
 import { createApp } from './lib/stores'
+
+// 描画前に反映しないと、保存済みテーマと違う色が一瞬見える
+applyThemeMode(loadThemeMode())
 
 async function bootstrap(): Promise<void> {
   const target = document.getElementById('app')!
