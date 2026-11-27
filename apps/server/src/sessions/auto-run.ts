@@ -1,0 +1,94 @@
+import type { ServerMessage, Task } from '@soma-kanban/shared'
+import type { Store } from '../store/index.js'
+import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
+import type { SessionManager } from './manager.js'
+import { flattenForTerminal } from './terminal-text.js'
+
+const MAX_PROMPT_CHARS = 4000
+const LIVE_STATUSES = ['starting', 'running', 'waiting']
+
+const FAILURE_MESSAGES: Record<SessionLaunchError['failure'], string> = {
+  start_failed: 'エージェントを起動できませんでした',
+  exited: '起動したエージェントがすぐに終了しました',
+  timeout: 'エージェントの準備が時間内に整いませんでした',
+}
+
+type AutoRunSessions = Pick<SessionManager, 'write' | 'start' | 'stop' | 'subscribe'>
+
+export interface AutoRunOptions {
+  store: Store
+  sessions: AutoRunSessions
+  publish: (message: ServerMessage) => void
+  /** 送信後に呼ぶ。WS の入力と同じく StatusEngine.noteUserInput を渡す */
+  noteUserInput?: (sessionId: string) => void
+  launchTiming?: LaunchTiming
+}
+
+/**
+ * タスクを In Progress に入れたとき、エージェントを起動して title + description を指示として送る。
+ * 失敗してもカードは動かさない（人が置いた場所を尊重し、画面には通知で知らせる）
+ */
+export class TaskAutoRunner {
+  /** 連続ドロップ・並行リクエストで同じタスクに 2 つ起動しないための排他 */
+  private readonly running = new Set<string>()
+
+  constructor(private readonly options: AutoRunOptions) {}
+
+  /** 移動の前後の列を見て、In Progress への「入り直し」のときだけ起動する。列内の並べ替えでは動かさない */
+  maybeStart(task: Task, previousColumn: Task['column']): Promise<void> {
+    if (task.column !== 'in_progress' || previousColumn === 'in_progress') return Promise.resolve()
+    return this.run(task.id)
+  }
+
+  private async run(taskId: string): Promise<void> {
+    if (this.running.has(taskId)) return
+    this.running.add(taskId)
+    try {
+      await this.start(taskId)
+    } catch (error) {
+      // 内部の例外文には絶対パスが入りうるので、利用者向けには固定文言だけ出す
+      console.error('[auto-run] failed:', error instanceof Error ? error.name : 'unknown error')
+      this.warn(taskId, 'エージェントの自動実行に失敗しました')
+    } finally {
+      this.running.delete(taskId)
+    }
+  }
+
+  private async start(taskId: string): Promise<void> {
+    const { store, sessions } = this.options
+    const task = store.tasks.get(taskId)
+    if (!task) return
+    const history = store.sessions.list({ taskId })
+    // 既に動いているエージェントがあれば、二重に起動して指示を重ねない
+    if (history.some((session) => LIVE_STATUSES.includes(session.status))) return
+
+    const presetId = this.pickPresetId(history.at(-1)?.presetId)
+    if (!presetId) {
+      this.warn(taskId, 'エージェントのプリセットが無いため、自動実行できません')
+      return
+    }
+    const prompt = flattenForTerminal(`${task.title} ${task.description}`, MAX_PROMPT_CHARS)
+
+    let sessionId: string
+    try {
+      sessionId = (await startSessionAndWaitUntilReady(sessions, { taskId, presetId }, this.options.launchTiming)).id
+    } catch (error) {
+      this.warn(taskId, error instanceof SessionLaunchError ? FAILURE_MESSAGES[error.failure] : FAILURE_MESSAGES.start_failed)
+      return
+    }
+    // 末尾の \r はここで付ける 1 つだけ。本文は無害化済みなので追加の Enter や制御入力を含められない
+    sessions.write(sessionId, `${prompt}\r`)
+    this.options.noteUserInput?.(sessionId)
+  }
+
+  /** 直前のセッションのプリセット。消されていれば先頭のプリセット */
+  private pickPresetId(previousPresetId: string | undefined): string | undefined {
+    const { presets } = this.options.store
+    if (previousPresetId && presets.get(previousPresetId)) return previousPresetId
+    return presets.list()[0]?.id
+  }
+
+  private warn(taskId: string, body: string): void {
+    this.options.publish({ type: 'notify', title: '自動実行できませんでした', body, level: 'warning', taskId })
+  }
+}
