@@ -32,6 +32,31 @@ describe('tasks store', () => {
     expect(stores.tasks.byColumn('todo').map((t) => t.id)).toEqual(['b', 'a'])
   })
 
+  it('byColumn hides tasks of inactive projects under "all" but shows them when selected', () => {
+    const { stores } = setup()
+    stores.projects.items = [
+      { id: 'p1', name: 'a', path: '/a', source: 'manual', isActive: true },
+      { id: 'p2', name: 'b', path: '/b', source: 'scan', isActive: false },
+    ]
+    stores.tasks.items = [task('a', 'todo', 0), task('c', 'todo', 1, 'p2')]
+
+    expect(stores.tasks.byColumn('todo').map((t) => t.id)).toEqual(['a'])
+    stores.projects.select('p2')
+    expect(stores.tasks.byColumn('todo').map((t) => t.id)).toEqual(['c'])
+  })
+
+  it('setActive(false) updates the item and clears the selection of that project', async () => {
+    const updateProject = vi.fn().mockResolvedValue({ id: 'p1', name: 'a', path: '/a', source: 'manual', isActive: false })
+    const { stores } = setup({ updateProject })
+    stores.projects.items = [{ id: 'p1', name: 'a', path: '/a', source: 'manual', isActive: true }]
+    stores.projects.select('p1')
+
+    await stores.projects.setActive('p1', false)
+
+    expect(stores.projects.activeItems).toEqual([])
+    expect(stores.projects.selectedProjectId).toBeNull()
+  })
+
   it('move updates optimistically before the API resolves', async () => {
     let resolve!: (t: Task) => void
     const moveTask = vi.fn(() => new Promise<Task>((r) => (resolve = r)))

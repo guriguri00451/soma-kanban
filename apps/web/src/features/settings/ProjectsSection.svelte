@@ -53,6 +53,14 @@
           <span class="name">{project.name}</span>
           <span class="badge source-{project.source}">{project.source === 'scan' ? '自動検出' : '手動'}</span>
           <code>{project.path}</code>
+          <label class="active-toggle">
+            <input
+              type="checkbox"
+              checked={project.isActive}
+              onchange={(event) => void stores.projects.setActive(project.id, event.currentTarget.checked)}
+            />
+            Active
+          </label>
         </li>
       {/each}
     </ul>

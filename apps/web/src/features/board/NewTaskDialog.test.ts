@@ -4,8 +4,8 @@ import { flushSync, mount, tick, unmount } from 'svelte'
 import NewTaskDialog, { type SubmitResult } from './NewTaskDialog.svelte'
 
 const projects: Project[] = [
-  { id: 'p1', name: 'alpha', path: '/a', source: 'scan' },
-  { id: 'p2', name: 'beta', path: '/b', source: 'manual' },
+  { id: 'p1', name: 'alpha', path: '/a', source: 'scan', isActive: true },
+  { id: 'p2', name: 'beta', path: '/b', source: 'manual', isActive: true },
 ]
 
 let component: ReturnType<typeof mount> | undefined

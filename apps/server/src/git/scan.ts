@@ -38,7 +38,7 @@ export async function syncScanRoot(store: Store, root: ScanRoot): Promise<{ adde
   const added: Project[] = []
   for (const repo of found) {
     if (store.projects.findByPath(repo.path)) continue
-    added.push(store.projects.create({ name: repo.name, path: repo.path, source: 'scan', rootId: root.id }))
+    added.push(store.projects.create({ name: repo.name, path: repo.path, source: 'scan', rootId: root.id, isActive: false }))
   }
   // 配下のタスクを道連れに消さないよう、見つからなくなったプロジェクトは削除せず報告だけする
   const missing = store.projects.list().filter((p) => p.rootId === root.id && !foundPaths.has(p.path))

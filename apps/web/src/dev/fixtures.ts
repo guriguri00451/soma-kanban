@@ -24,9 +24,9 @@ function task(partial: Pick<Task, 'id' | 'projectId' | 'title' | 'column' | 'ord
 
 export function createFixtures(): MockFixtures {
   const projects: Project[] = [
-    { id: 'p-game', name: 'space-shooter', path: '/Users/me/projects/space-shooter', source: 'scan', rootId: 'root-1' },
-    { id: 'p-site', name: 'portfolio-site', path: '/Users/me/projects/portfolio-site', source: 'scan', rootId: 'root-1' },
-    { id: 'p-godot', name: 'godot-platformer', path: '/Users/me/work/godot-platformer', source: 'manual' },
+    { id: 'p-game', name: 'space-shooter', path: '/Users/me/projects/space-shooter', source: 'scan', rootId: 'root-1', isActive: true },
+    { id: 'p-site', name: 'portfolio-site', path: '/Users/me/projects/portfolio-site', source: 'scan', rootId: 'root-1', isActive: true },
+    { id: 'p-godot', name: 'godot-platformer', path: '/Users/me/work/godot-platformer', source: 'manual', isActive: true },
   ]
 
   const tasks: Task[] = [
