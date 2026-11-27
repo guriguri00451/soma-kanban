@@ -34,7 +34,7 @@ describe('authentication', () => {
     ['POST', API_PATHS.taskMove('x')], ['GET', API_PATHS.taskSessions('x')],
     ['GET', API_PATHS.sessions], ['POST', API_PATHS.sessions], ['POST', API_PATHS.sessionStop('x')], ['GET', API_PATHS.sessionLogs('x')],
     ['GET', API_PATHS.presets], ['POST', API_PATHS.presets], ['PATCH', API_PATHS.preset('x')], ['DELETE', API_PATHS.preset('x')],
-    ['GET', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlayStop('x')],
+    ['GET', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlay('x')], ['GET', API_PATHS.taskPlayOutput('x')], ['POST', API_PATHS.taskPlayStop('x')],
     ['POST', API_PATHS.hook('stop')], ['POST', API_PATHS.hook('notification')],
   ]
 
@@ -302,6 +302,16 @@ describe('presets', () => {
     const env = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`K${i}`, 'v']))
     const res = await h.call('POST', API_PATHS.presets, { body: { ...valid, command: 'c'.repeat(1024), args: Array(100).fill('a'.repeat(4096)), env } })
     expect(res.status).toBe(201)
+  })
+})
+
+describe('play output', () => {
+  it('returns the output of the start command for a task, and 404 for an unknown task', async () => {
+    const { project } = await addProject()
+    const task = await addTask(project.id)
+    vi.spyOn(h.services.play, 'getOutput').mockReturnValue('npm ERR! missing script: dev\n')
+    expect((await h.call('GET', API_PATHS.taskPlayOutput(task.id))).body).toEqual({ output: 'npm ERR! missing script: dev\n' })
+    expect((await h.call('GET', API_PATHS.taskPlayOutput('nope'))).status).toBe(404)
   })
 })
 

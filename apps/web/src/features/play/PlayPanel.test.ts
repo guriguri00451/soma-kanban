@@ -11,11 +11,12 @@ const READY_URL = 'http://127.0.0.1:5173/'
 
 let component: ReturnType<typeof mount> | undefined
 
-function setup(initial?: PlayState, over: Partial<Record<'startPlay' | 'stopPlay' | 'getPlayState', unknown>> = {}) {
+function setup(initial?: PlayState, over: Partial<Record<'startPlay' | 'stopPlay' | 'getPlayState' | 'getPlayOutput', unknown>> = {}) {
   const api = {
     getPlayState: vi.fn(async () => initial ?? { taskId: TASK_ID, status: 'stopped' }),
     startPlay: vi.fn(async () => ({ taskId: TASK_ID, status: 'starting' })),
     stopPlay: vi.fn(async () => ({ taskId: TASK_ID, status: 'stopped' })),
+    getPlayOutput: vi.fn(async () => ''),
     ...over,
   } as unknown as ApiClient
   const play = new PlayStore(api)
@@ -95,12 +96,18 @@ describe('PlayPanel states', () => {
     for (const label of ['⟳ 再起動', '■ 停止', '別タブで開く', '全画面']) expect(button(label)).toBeDefined()
   })
 
-  it('shows a fixed failure message and a retry button when failed', () => {
+  it('shows a failure message and a retry button when failed', () => {
     const { play } = setup({ taskId: TASK_ID, status: 'failed' })
     render(play)
-    expect(document.body.textContent).toContain('起動に失敗しました。ターミナルでログを確認してください')
+    expect(document.body.textContent).toContain('起動に失敗しました')
     expect(button('▶ もう一度')).toBeDefined()
     expect(iframe()).toBeNull()
+  })
+
+  it('shows the start log when failed so the cause can be read', async () => {
+    const { play } = setup({ taskId: TASK_ID, status: 'failed' }, { getPlayOutput: vi.fn(async () => 'sh: vite: command not found') })
+    render(play)
+    await vi.waitFor(() => expect(document.querySelector('pre')?.textContent).toBe('sh: vite: command not found'))
   })
 
   it('announces state changes through a polite live region', () => {

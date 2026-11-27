@@ -18,6 +18,7 @@ import {
   type CreateTaskRequest,
   type CreateTaskResponse,
   type GetPlayConfigResponse,
+  type GetPlayOutputResponse,
   type GetPlayStateResponse,
   type GetSessionLogsResponse,
   type ListMediaResponse,
@@ -89,6 +90,7 @@ export interface ApiClient {
   startPlay(taskId: string): Promise<PlayState>
   stopPlay(taskId: string): Promise<PlayState>
   getPlayState(taskId: string): Promise<PlayState>
+  getPlayOutput(taskId: string): Promise<string>
   getPlayConfig(projectId: string): Promise<PlayConfig>
   updatePlayConfig(projectId: string, request: UpdatePlayConfigRequest): Promise<PlayConfig>
 
@@ -229,6 +231,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     startPlay: async (taskId) => (await request<StartPlayResponse>('POST', API_PATHS.taskPlay(encodeId(taskId)))).play,
     stopPlay: async (taskId) => (await request<StopPlayResponse>('POST', API_PATHS.taskPlayStop(encodeId(taskId)))).play,
     getPlayState: async (taskId) => (await request<GetPlayStateResponse>('GET', API_PATHS.taskPlay(encodeId(taskId)))).play,
+    getPlayOutput: async (taskId) => (await request<GetPlayOutputResponse>('GET', API_PATHS.taskPlayOutput(encodeId(taskId)))).output,
     getPlayConfig: async (projectId) =>
       (await request<GetPlayConfigResponse>('GET', API_PATHS.projectPlayConfig(encodeId(projectId)))).config,
     updatePlayConfig: async (projectId, req) =>

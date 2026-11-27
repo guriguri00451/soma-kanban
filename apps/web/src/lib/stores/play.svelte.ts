@@ -4,6 +4,7 @@ import { toApiError } from './errors'
 
 export class PlayStore {
   states = $state<Record<string, PlayState>>({})
+  outputs = $state<Record<string, string>>({})
   lastError = $state<ApiError | null>(null)
 
   readonly #api: ApiClient
@@ -14,6 +15,18 @@ export class PlayStore {
 
   stateFor(taskId: string): PlayState {
     return this.states[taskId] ?? { taskId, status: 'stopped' }
+  }
+
+  outputFor(taskId: string): string {
+    return this.outputs[taskId] ?? ''
+  }
+
+  async loadOutput(taskId: string): Promise<void> {
+    try {
+      this.outputs[taskId] = await this.#api.getPlayOutput(taskId)
+    } catch (error) {
+      this.lastError = toApiError(error)
+    }
   }
 
   async load(taskId: string): Promise<void> {
