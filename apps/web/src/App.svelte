@@ -87,7 +87,7 @@
 
 <div class="app">
   <AppHeader
-    projects={stores.projects.items}
+    projects={stores.projects.activeItems}
     selectedProjectId={stores.projects.selectedProjectId}
     onSelectProject={(projectId) => stores.projects.select(projectId)}
     onNewTask={() => (isNewTaskOpen = true)}
@@ -119,7 +119,7 @@
 
   {#if isNewTaskOpen}
     <NewTaskDialog
-      projects={stores.projects.items}
+      projects={stores.projects.activeItems}
       initialProjectId={stores.projects.selectedProjectId}
       onSubmit={createTask}
       onClose={() => (isNewTaskOpen = false)}

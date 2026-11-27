@@ -12,6 +12,8 @@ export interface Project {
   path: string
   source: ProjectSource
   rootId?: string
+  /** false は一覧・ボードの「すべて」・新規タスクの候補から隠す（データは残す） */
+  isActive: boolean
 }
 
 export interface ScanRoot {

@@ -44,6 +44,8 @@ import {
   type StopSessionResponse,
   type Task,
   type UpdatePlayConfigRequest,
+  type UpdateProjectRequest,
+  type UpdateProjectResponse,
   type UpdatePlayConfigResponse,
   type UpdatePresetRequest,
   type UpdatePresetResponse,
@@ -66,6 +68,7 @@ export class ApiError extends Error {
 export interface ApiClient {
   listProjects(): Promise<Project[]>
   createProject(request: CreateProjectRequest): Promise<Project>
+  updateProject(projectId: string, request: UpdateProjectRequest): Promise<Project>
   rescanProjects(): Promise<Project[]>
   listScanRoots(): Promise<ScanRoot[]>
   createScanRoot(request: CreateScanRootRequest): Promise<ScanRoot>
@@ -202,6 +205,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   return {
     listProjects: async () => (await request<ListProjectsResponse>('GET', API_PATHS.projects)).projects,
     createProject: async (req) => (await request<CreateProjectResponse>('POST', API_PATHS.projects, req)).project,
+    updateProject: async (projectId, req) =>
+      (await request<UpdateProjectResponse>('PATCH', API_PATHS.project(encodeId(projectId)), req)).project,
     rescanProjects: async () => (await request<RescanResponse>('POST', API_PATHS.projectsRescan)).projects,
     listScanRoots: async () => (await request<ListScanRootsResponse>('GET', API_PATHS.scanRoots)).scanRoots,
     createScanRoot: async (req) => (await request<CreateScanRootResponse>('POST', API_PATHS.scanRoots, req)).scanRoot,
