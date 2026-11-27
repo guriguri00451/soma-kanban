@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { Annotation, CreateAnnotationRequest, Project, Task, TaskColumn } from '@soma-kanban/shared'
 import { ensureSomaExcluded } from '../git/index.js'
-import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming, type SessionManager } from '../sessions/index.js'
+import { flattenForTerminal, SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming, type SessionManager } from '../sessions/index.js'
 import type { Store } from '../store/index.js'
 import { ensureSafeDirectory, UnsafePathError } from './safe-dir.js'
 import { openWithin, OutsideRootError } from './safe-open.js'
@@ -57,16 +57,9 @@ function isDirectory(target: string): boolean {
   }
 }
 
-/**
- * ユーザーのコメントを PTY に流す前の無害化。
- * 改行は Enter として解釈されうるので空白にし、ESC を含む制御文字（C0・DEL・C1）は端末への制御入力になるので捨てる。
- */
+/** ユーザーのコメントを PTY に流す前の無害化。空なら固定文言にする */
 export function sanitizeComment(comment: string): string {
-  const flattened = comment.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
-  // Cc: C0・DEL・C1（ESC を含む）、Cf: 双方向制御・ゼロ幅文字・BOM など表示を偽装できる書式文字
-  const withoutControls = flattened.replace(/[\p{Cc}\p{Cf}]/gu, '')
-  const truncated = Array.from(withoutControls.trim()).slice(0, MAX_COMMENT_CHARS).join('').trim()
-  return truncated === '' ? EMPTY_COMMENT : truncated
+  return flattenForTerminal(comment, MAX_COMMENT_CHARS) || EMPTY_COMMENT
 }
 
 function decodePng(base64: unknown): Buffer {
