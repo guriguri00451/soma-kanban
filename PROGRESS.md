@@ -50,3 +50,7 @@
 | 日時 | タスク | 担当 | 段階 | 結果 | メモ |
 |---|---|---|---|---|---|
 | 2026-11-27 | C-001 共有の契約 | Sonnet | 第1段階 | completed | typecheck / shared 108 tests を自分で再実行。`8aad672` でマージ |
+| 2026-11-27 | C-002 AI実行器 | Sonnet | 第1段階 + Opus | 要修正 | 統合にはマージ済みだが **Opus レビューで high 2 / medium 3**。①`--restricted --strict-mcp-config --permission-prompts none --no-session-persistence` が無く、リポジトリの hooks が実行され Read が外を読める ②codex/gemini は未確認のため非対応に ③正常終了でも孫を止める ④相対パスの command を拒否。→ C-002-fix1 で修正中。**修正が入るまで C-004 以降を main に出さない** |
+| 2026-11-27 | C-003 概要・ロール | Sonnet | 第1段階 | completed | server 653 / web 383 / shared 108 を自分で再実行 |
+| 2026-11-27 | C-005 チャットUI | Sonnet | 第1段階 | needs-human-review | web 383 通過。見た目は人間が確認（`/?mock`、新規タスク、375px/1280px）。`App.svelte` の props 受け渡しを許可 |
+| 備考 | | | | | `worker-start --run` は consumer_fenced で拒否される。`--run` を省略すると run_37c229096d26 に紐づく。報告は両方の Run を確認する |
