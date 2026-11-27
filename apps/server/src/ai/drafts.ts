@@ -41,7 +41,7 @@ export function parseChatReply(raw: string): ParsedChatReply {
 
   const fenced = lastMatch(raw, FENCED_JSON)
   if (fenced) {
-    const drafts = extractDrafts(tryParse(fenced[1]))
+    const drafts = extractDrafts(tryParse(fenced[1] ?? ''))
     if (!drafts) return fallback
     const reply = (raw.slice(0, fenced.index) + raw.slice(fenced.index + fenced[0].length)).trim()
     return { reply, drafts }
