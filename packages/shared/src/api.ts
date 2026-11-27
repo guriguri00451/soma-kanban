@@ -86,6 +86,12 @@ export interface CreateProjectRequest {
 }
 export type CreateProjectResponse = { project: Project }
 
+/** PATCH /api/projects/:id */
+export interface UpdateProjectRequest {
+  isActive: boolean
+}
+export type UpdateProjectResponse = { project: Project }
+
 export type ListScanRootsResponse = { scanRoots: ScanRoot[] }
 export interface CreateScanRootRequest {
   path: string

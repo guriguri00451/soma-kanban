@@ -84,4 +84,9 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    // 既存プロジェクトは今まで通り見えるよう、既定は 1（Active）
+    sql: `ALTER TABLE projects ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;`,
+  },
 ]

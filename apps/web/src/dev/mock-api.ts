@@ -134,9 +134,16 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
             name: String(body.name ?? projectPath.split('/').filter(Boolean).pop() ?? projectPath),
             path: projectPath,
             source: 'manual',
+            isActive: true,
           }
           state.projects.push(project)
           return json(201, { project })
+        }
+        if (method === 'PATCH' && id) {
+          const project = state.projects.find((p) => p.id === id)
+          if (!project) return errorResponse('not_found', 'プロジェクトが見つかりません')
+          project.isActive = body.isActive === true
+          return json(200, { project })
         }
         break
       }

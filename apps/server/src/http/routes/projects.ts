@@ -7,6 +7,7 @@ import {
   type GetPlayConfigResponse,
   type ListProjectsResponse,
   type ListScanRootsResponse,
+  type UpdateProjectResponse,
   type RescanResponse,
   type UpdatePlayConfigResponse,
 } from '@soma-kanban/shared'
@@ -15,7 +16,7 @@ import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
 import {
-  badRequest, conflict, created, found, noContent, optionalStringField, pathId, readJsonBody, stringField,
+  badRequest, conflict, created, found, noContent, optionalBooleanField, optionalStringField, pathId, readJsonBody, stringField,
 } from './validate.js'
 
 const MAX_PATH_LENGTH = 4096
@@ -51,6 +52,14 @@ export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices):
       source: 'manual',
     })
     return created(c, { project } satisfies CreateProjectResponse)
+  })
+
+  app.patch(API_PATHS.project(':id'), async (c) => {
+    const project = found(store.projects.get(pathId(c, 'プロジェクト')), 'プロジェクト')
+    const body = await readJsonBody(c)
+    const isActive = optionalBooleanField(body, 'isActive')
+    if (isActive === undefined) throw badRequest('isActive は必須です')
+    return c.json<UpdateProjectResponse>({ project: store.projects.setActive(project.id, isActive)! })
   })
 
   app.post(API_PATHS.projectsRescan, async (c) => {

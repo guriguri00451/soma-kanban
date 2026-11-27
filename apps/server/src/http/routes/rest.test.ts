@@ -15,7 +15,7 @@ async function addProject(name = 'proj', options: Parameters<typeof initRepo>[1]
   const repo = initRepo(path.join(h.root, name), options)
   const res = await h.call('POST', API_PATHS.projects, { body: { path: repo } })
   expect(res.status).toBe(201)
-  return { repo, project: res.body.project as { id: string; name: string; path: string } }
+  return { repo, project: res.body.project as { id: string; name: string; path: string; isActive: boolean } }
 }
 
 async function addTask(projectId: string, extra: Record<string, unknown> = {}) {
@@ -116,6 +116,28 @@ describe('projects and scan roots', () => {
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: file } })).status).toBe(400)
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: h.root } })).status).toBe(201)
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: h.root } })).status).toBe(409)
+  })
+
+  it('scan-discovered projects start inactive, manual ones active, and PATCH toggles isActive', async () => {
+    const rootDir = path.join(h.root, 'code')
+    initRepo(path.join(rootDir, 'one'))
+    await h.call('POST', API_PATHS.scanRoots, { body: { path: rootDir } })
+    const scanned = (await h.call('GET', API_PATHS.projects)).body.projects[0]
+    expect(scanned.isActive).toBe(false)
+    expect((await addProject()).project.isActive).toBe(true)
+
+    const res = await h.call('PATCH', API_PATHS.project(scanned.id), { body: { isActive: true } })
+    expect(res.status).toBe(200)
+    expect(res.body.project.isActive).toBe(true)
+  })
+
+  it.each([[{}], [{ isActive: 'yes' }]])('rejects PATCH project body %j with 400', async (body) => {
+    const { project } = await addProject()
+    expect((await h.call('PATCH', API_PATHS.project(project.id), { body })).status).toBe(400)
+  })
+
+  it('PATCH on an unknown project returns 404', async () => {
+    expect((await h.call('PATCH', API_PATHS.project('nope'), { body: { isActive: true } })).status).toBe(404)
   })
 
   it('rescan picks up repositories created after the root was added', async () => {
