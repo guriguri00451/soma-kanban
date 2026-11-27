@@ -58,6 +58,16 @@
   --z-banner: 20;
   --z-modal: 40;
   --z-toast: 50;
+
+  /* プロジェクトタブの識別色。ライト/ダーク両方で読める中間トーン */
+  --color-project-1: #3b6ef5;
+  --color-project-2: #e0562d;
+  --color-project-3: #2a9d5c;
+  --color-project-4: #9b51e0;
+  --color-project-5: #d6409f;
+  --color-project-6: #0e9aa7;
+  --color-project-7: #b7791f;
+  --color-project-8: #6b7280;
 }
 
 /* ライト（デフォルト） */

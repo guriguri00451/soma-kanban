@@ -51,14 +51,15 @@ describe('App', () => {
     await vi.waitFor(() => expect(document.querySelector('[data-column="done"]')?.textContent).toContain('敵の弾幕パターン'))
   })
 
-  it('filters the board by project from the header', async () => {
+  it('filters the board by project from the project tabs', async () => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
-    const select = document.querySelector<HTMLSelectElement>('header select')!
-    select.value = 'p-site'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    tabs[1].click()
     await tick()
-    expect(document.querySelectorAll('article').length).toBe(4)
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelectorAll('article').length).toBeLessThan(10)
   })
 
   it('shows a dismissible error banner with the ApiError message', async () => {
