@@ -4,6 +4,7 @@ import { flushSync, mount, unmount } from 'svelte'
 import { createFixtures, type MockFixtures } from '../../dev/fixtures'
 import { createTestStores, loadAll } from '../../dev/test-harness'
 import { FakeTerminal } from './fake-xterm'
+import { DEFAULT_PRESET_STORAGE_KEY } from './default-preset'
 import { LAYOUT_STORAGE_KEY } from './layout'
 import { createFakeWs, FakeResizeObserver, stubElementSize } from './test-support'
 import TerminalPanel from './TerminalPanel.svelte'
@@ -195,6 +196,34 @@ describe('TerminalPanel: new session', () => {
     await render([])
     expect(document.body.textContent).toContain('セッションがありません')
     expect(visiblePanes()).toHaveLength(0)
+  })
+})
+
+describe('TerminalPanel: auto start with a default preset', () => {
+  const startRequests = (requests: string[]) => requests.filter((r) => r === 'POST /api/sessions')
+
+  it('starts the default preset when the task has no live session', async () => {
+    localStorage.setItem(DEFAULT_PRESET_STORAGE_KEY, 'preset-codex')
+    const { server } = await render([])
+    expect(startRequests(server.requests)).toHaveLength(1)
+    expect(tabs()[0]!.textContent).toContain('Codex')
+  })
+
+  it('does not start anything when no default preset is set', async () => {
+    const { server } = await render([])
+    expect(startRequests(server.requests)).toHaveLength(0)
+  })
+
+  it('does not add a session when one is already running', async () => {
+    localStorage.setItem(DEFAULT_PRESET_STORAGE_KEY, 'preset-codex')
+    const { server } = await render([session('a')])
+    expect(startRequests(server.requests)).toHaveLength(0)
+  })
+
+  it('ignores a default preset that no longer exists', async () => {
+    localStorage.setItem(DEFAULT_PRESET_STORAGE_KEY, 'preset-deleted')
+    const { server } = await render([])
+    expect(startRequests(server.requests)).toHaveLength(0)
   })
 })
 
