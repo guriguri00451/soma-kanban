@@ -25,6 +25,28 @@ export class ProjectsStore {
     }
   }
 
+  /** ヘッダーのフィルタや新規タスクの候補に出すプロジェクト */
+  get activeItems(): Project[] {
+    return this.items.filter((project) => project.isActive)
+  }
+
+  /** 読み込み前（未知の ID）は隠さない。隠すと初回表示でタスクが一瞬消えて見える */
+  isInactive(projectId: string): boolean {
+    return this.items.some((project) => project.id === projectId && !project.isActive)
+  }
+
+  async setActive(projectId: string, isActive: boolean): Promise<void> {
+    try {
+      const updated = await this.#api.updateProject(projectId, { isActive })
+      this.items = this.items.map((project) => (project.id === updated.id ? updated : project))
+      this.lastError = null
+      // 隠したプロジェクトを選択したままだと、選択肢に無いのにボードだけ絞り込まれた状態になる
+      if (!isActive && this.selectedProjectId === projectId) this.selectedProjectId = null
+    } catch (error) {
+      this.lastError = toApiError(error)
+    }
+  }
+
   async rescan(): Promise<void> {
     try {
       this.items = await this.#api.rescanProjects()

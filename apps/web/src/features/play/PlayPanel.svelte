@@ -40,6 +40,11 @@
     return () => clearInterval(timer)
   })
 
+  // 失敗の原因はサーバ側に溜まった出力にしか無いので、failed になったら取りに行く
+  $effect(() => {
+    if (playState.status === 'failed') void play.loadOutput(taskId)
+  })
+
   // 「▶ 起動」直後は、キー入力がすぐゲームに届くよう iframe にフォーカスする
   $effect(() => {
     if (playState.status === 'ready' && previewUrl && frame && shouldFocusWhenReady) {
@@ -110,7 +115,10 @@
     </div>
   {:else if playState.status === 'failed'}
     <div class="center">
-      <p class="failed">起動に失敗しました。ターミナルでログを確認してください</p>
+      <p class="failed">起動に失敗しました</p>
+      {#if play.outputFor(taskId)}
+        <pre class="output" aria-label="起動ログ">{play.outputFor(taskId)}</pre>
+      {/if}
       <button type="button" class="primary" disabled={isBusy} onclick={start}>▶ もう一度</button>
     </div>
   {:else}
@@ -246,6 +254,20 @@
     margin: 0;
     color: var(--color-danger);
     font-size: var(--font-size-sm);
+  }
+
+  .output {
+    align-self: stretch;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    max-height: 40vh;
+    overflow: auto;
+    background: var(--color-surface-sunken);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .error {

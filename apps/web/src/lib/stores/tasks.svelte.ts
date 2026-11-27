@@ -19,7 +19,11 @@ export class TasksStore {
   byColumn(column: TaskColumn): Task[] {
     const projectId = this.#projects.selectedProjectId
     return this.items
-      .filter((task) => task.column === column && (projectId === null || task.projectId === projectId))
+      .filter((task) => {
+        if (task.column !== column) return false
+        // 「すべて」では非アクティブのプロジェクトを混ぜない
+        return projectId === null ? !this.#projects.isInactive(task.projectId) : task.projectId === projectId
+      })
       .sort((a, b) => a.order - b.order)
   }
 

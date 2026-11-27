@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import {
   API_PATHS,
+  type GetPlayOutputResponse,
   type GetPlayStateResponse,
   type StartPlayResponse,
   type StopPlayResponse,
@@ -31,6 +32,12 @@ export function registerPlayRoutes(app: Hono<AppEnv>, services: AppServices): vo
   app.get(API_PATHS.taskPlay(':id'), (c) => {
     const task = requireTask(pathId(c, 'タスク'))
     return c.json<GetPlayStateResponse>({ play: play.get(task.id) })
+  })
+
+  // 出力はユーザー自身の dev server のログで、失敗の原因（パスを含む）を読むために返すので、パスは伏せない
+  app.get(API_PATHS.taskPlayOutput(':id'), (c) => {
+    const task = requireTask(pathId(c, 'タスク'))
+    return c.json<GetPlayOutputResponse>({ output: play.getOutput(task.id) })
   })
 
   app.post(API_PATHS.taskPlayStop(':id'), async (c) => {

@@ -6,6 +6,7 @@
   import type { Stores } from '../../lib/stores'
   import { aggregateSessionStatus } from '../../lib/stores/sessions.svelte'
   import { STATUS_VIEWS } from '../board/status'
+  import { loadDefaultPresetId } from './default-preset'
   import { LAYOUTS, loadLayout, pickVisibleIds, saveLayout, type TerminalLayout } from './layout'
   import TerminalPane from './TerminalPane.svelte'
 
@@ -48,7 +49,11 @@
     api.listPresets().then(
       (loaded) => {
         presets = loaded
-        pickedPresetId = loaded[0]?.id ?? ''
+        const defaultPresetId = loadDefaultPresetId()
+        const defaultPreset = loaded.find((p) => p.id === defaultPresetId)
+        pickedPresetId = defaultPreset?.id ?? loaded[0]?.id ?? ''
+        // 稼働中のセッションがあるときに足すと、パネルを開き直すたびに増えてしまう
+        if (defaultPreset && !stores.sessions.forTask(taskId).some(isLive)) void startSession(defaultPreset.id)
       },
       (error: unknown) => {
         presetsError = error instanceof Error ? error.message : String(error)

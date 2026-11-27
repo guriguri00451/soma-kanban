@@ -2,6 +2,7 @@
   import type { AgentPreset } from '@soma-kanban/shared'
   import { onMount } from 'svelte'
   import type { ApiClient } from '../../lib/api/client'
+  import { loadDefaultPresetId, saveDefaultPresetId } from '../terminal/default-preset'
   import { argsToText, envToText, parseArgs, parseEnv } from './preset-format'
 
   interface Props {
@@ -16,6 +17,13 @@
   let confirmingDeleteId = $state<string | null>(null)
   let isBusy = $state(false)
   let errorMessage = $state<string | null>(null)
+
+  let defaultPresetId = $state<string | undefined>(loadDefaultPresetId())
+
+  function toggleDefault(preset: AgentPreset): void {
+    defaultPresetId = defaultPresetId === preset.id ? undefined : preset.id
+    saveDefaultPresetId(defaultPresetId)
+  }
 
   let name = $state('')
   let command = $state('')
@@ -105,6 +113,13 @@
       {#each presets as preset (preset.id)}
         <li>
           <span class="name">{preset.name}</span>
+          <button
+            type="button"
+            aria-pressed={defaultPresetId === preset.id}
+            title="青ボタンを押したときに自動で起動するエージェント"
+            aria-label="自動起動に設定: {preset.name}"
+            onclick={() => toggleDefault(preset)}
+          >{defaultPresetId === preset.id ? '★ 自動起動' : '☆ 自動起動'}</button>
           <code>{[preset.command, ...preset.args].join(' ')}</code>
           <span class="row-actions">
             <button type="button" aria-label="プリセットを編集: {preset.name}" onclick={() => openForm(preset)}>編集</button>

@@ -35,6 +35,7 @@ export const API_PATHS = {
   preset: (presetId: string) => `/api/presets/${presetId}`,
 
   taskPlay: (taskId: string) => `/api/tasks/${taskId}/play`,
+  taskPlayOutput: (taskId: string) => `/api/tasks/${taskId}/play/output`,
   taskPlayStop: (taskId: string) => `/api/tasks/${taskId}/play/stop`,
   projectPlayConfig: (projectId: string) => `/api/projects/${projectId}/play-config`,
 
@@ -91,6 +92,12 @@ export interface CreateProjectRequest {
   name?: string
 }
 export type CreateProjectResponse = { project: Project }
+
+/** PATCH /api/projects/:id */
+export interface UpdateProjectRequest {
+  isActive: boolean
+}
+export type UpdateProjectResponse = { project: Project }
 
 export type ListScanRootsResponse = { scanRoots: ScanRoot[] }
 export interface CreateScanRootRequest {
@@ -176,6 +183,9 @@ export type StartPlayResponse = { play: PlayState }
 export type StopPlayResponse = { play: PlayState }
 /** GET /api/tasks/:id/play */
 export type GetPlayStateResponse = { play: PlayState }
+
+/** GET /api/tasks/:id/play/output（起動コマンドの出力。失敗の原因を見るために使う） */
+export type GetPlayOutputResponse = { output: string }
 
 export type GetPlayConfigResponse = { config: PlayConfig }
 export type UpdatePlayConfigRequest = Omit<PlayConfig, 'projectId'>

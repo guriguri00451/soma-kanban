@@ -48,19 +48,20 @@
   {/if}
 
   <div class="actions">
-    <button type="button" class="action play" aria-label="Play: {task.title}" title="Play" onclick={() => onPlay(task.id)}>
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor" /></svg>
-    </button>
     <button
       type="button"
-      class="action"
+      class="action primary"
       aria-label="ターミナルを開く: {task.title}"
       title="ターミナル"
       onclick={() => onOpenTerminal(task.id)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true">
         <path d="M2 3h12v10H2z M4.5 6l2.5 2-2.5 2 M8.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
+    </button>
+    <div class="secondary">
+    <button type="button" class="action" aria-label="Play: {task.title}" title="Play" onclick={() => onPlay(task.id)}>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor" /></svg>
     </button>
     <button
       type="button"
@@ -73,6 +74,7 @@
         <path d="M2 4h12v8H2z M2 11l3.5-3.5 2.5 2.5 2-2 4 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
       </svg>
     </button>
+    </div>
   </div>
 </article>
 
@@ -193,8 +195,13 @@
 
   .actions {
     display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .secondary {
+    display: flex;
     gap: var(--space-1);
-    justify-content: flex-end;
   }
 
   .action {
@@ -221,13 +228,17 @@
     outline-offset: var(--focus-ring-offset);
   }
 
-  .play {
+  /* タスクの実行（エージェント起動）への入口なので、カードの主操作として強調する */
+  .primary {
+    width: 3rem;
+    height: 3rem;
+    border-radius: var(--radius-pill);
     color: var(--color-accent-text);
     background: var(--color-accent);
     border-color: var(--color-accent);
   }
 
-  .play:hover {
+  .primary:hover {
     background: var(--color-accent);
     color: var(--color-accent-text);
     filter: brightness(1.1);

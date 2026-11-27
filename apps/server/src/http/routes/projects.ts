@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import type { Hono } from 'hono'
 import {
   API_PATHS,
@@ -7,6 +9,7 @@ import {
   type GetPlayConfigResponse,
   type ListProjectsResponse,
   type ListScanRootsResponse,
+  type UpdateProjectResponse,
   type RescanResponse,
   type UpdatePlayConfigResponse,
 } from '@soma-kanban/shared'
@@ -15,7 +18,7 @@ import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
 import {
-  badRequest, conflict, created, found, noContent, optionalStringField, pathId, readJsonBody, stringField,
+  badRequest, conflict, created, found, noContent, optionalBooleanField, optionalStringField, pathId, readJsonBody, stringField,
 } from './validate.js'
 
 const MAX_PATH_LENGTH = 4096
@@ -29,6 +32,13 @@ function checkProjectName(name: string): string {
     throw badRequest('name に / \\ や . .. は使えません')
   }
   return name
+}
+
+// UI からは「~/orca」のように入力される。fs はシェルではないので自前で展開する
+function expandHome(inputPath: string): string {
+  if (inputPath === '~') return os.homedir()
+  if (inputPath.startsWith('~/')) return path.join(os.homedir(), inputPath.slice(2))
+  return inputPath
 }
 
 export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices): void {
@@ -51,6 +61,14 @@ export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices):
       source: 'manual',
     })
     return created(c, { project } satisfies CreateProjectResponse)
+  })
+
+  app.patch(API_PATHS.project(':id'), async (c) => {
+    const project = found(store.projects.get(pathId(c, 'プロジェクト')), 'プロジェクト')
+    const body = await readJsonBody(c)
+    const isActive = optionalBooleanField(body, 'isActive')
+    if (isActive === undefined) throw badRequest('isActive は必須です')
+    return c.json<UpdateProjectResponse>({ project: store.projects.setActive(project.id, isActive)! })
   })
 
   app.post(API_PATHS.projectsRescan, async (c) => {
@@ -102,7 +120,7 @@ export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices):
 
   app.post(API_PATHS.scanRoots, async (c) => {
     const body = await readJsonBody(c)
-    const inputPath = stringField(body, 'path', { min: 1, max: MAX_PATH_LENGTH })
+    const inputPath = expandHome(stringField(body, 'path', { min: 1, max: MAX_PATH_LENGTH }))
     const real = await fs.realpath(inputPath).catch(() => undefined)
     const isDirectory = real !== undefined && (await fs.stat(real).then((s) => s.isDirectory(), () => false))
     if (real === undefined || !isDirectory) throw badRequest('path は存在するディレクトリにしてください')

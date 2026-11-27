@@ -84,7 +84,7 @@ describe('Board', () => {
     fixtures.projects = []
     fixtures.tasks = []
     await render(fixtures)
-    expect(document.querySelector('[data-testid="empty-guide"]')?.textContent).toContain('設定からプロジェクトを追加')
+    expect(document.querySelector('[data-testid="empty-guide"]')?.textContent).toContain('設定でプロジェクトを追加するか Active に')
   })
 
   it('guides the user to create a task when projects exist but no tasks', async () => {

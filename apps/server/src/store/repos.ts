@@ -14,7 +14,8 @@ const nul = <T>(value: T | undefined): T | null => (value === undefined ? null :
 const ORPHANABLE: SessionStatus[] = ['starting', 'running', 'waiting']
 
 const toProject = (r: Row): Project => ({
-  id: r.id, name: r.name, path: r.path, source: r.source, ...(r.root_id !== null && { rootId: r.root_id }),
+  id: r.id, name: r.name, path: r.path, source: r.source, isActive: r.is_active === 1,
+  ...(r.root_id !== null && { rootId: r.root_id }),
 })
 const toPreset = (r: Row): AgentPreset => ({
   id: r.id, name: r.name, command: r.command, args: JSON.parse(r.args), env: JSON.parse(r.env),
@@ -54,11 +55,15 @@ export function createProjectRepo(db: Db) {
       const row = db.prepare('SELECT * FROM projects WHERE path = ?').get(path) as Row | undefined
       return row && toProject(row)
     },
-    create(input: { name: string; path: string; source: ProjectSource; rootId?: string }): Project {
+    create(input: { name: string; path: string; source: ProjectSource; rootId?: string; isActive?: boolean }): Project {
       const id = randomUUID()
-      db.prepare('INSERT INTO projects (id, name, path, source, root_id) VALUES (?, ?, ?, ?, ?)')
-        .run(id, input.name, input.path, input.source, nul(input.rootId))
+      db.prepare('INSERT INTO projects (id, name, path, source, root_id, is_active) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, input.name, input.path, input.source, nul(input.rootId), (input.isActive ?? true) ? 1 : 0)
       return this.get(id)!
+    },
+    setActive(id: string, isActive: boolean): Project | undefined {
+      db.prepare('UPDATE projects SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id)
+      return this.get(id)
     },
     delete(id: string): boolean {
       return Number(db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes) > 0

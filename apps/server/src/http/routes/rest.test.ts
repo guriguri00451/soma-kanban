@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_PATHS } from '@soma-kanban/shared'
@@ -15,7 +16,7 @@ async function addProject(name = 'proj', options: Parameters<typeof initRepo>[1]
   const repo = initRepo(path.join(h.root, name), options)
   const res = await h.call('POST', API_PATHS.projects, { body: { path: repo } })
   expect(res.status).toBe(201)
-  return { repo, project: res.body.project as { id: string; name: string; path: string } }
+  return { repo, project: res.body.project as { id: string; name: string; path: string; isActive: boolean } }
 }
 
 async function addTask(projectId: string, extra: Record<string, unknown> = {}) {
@@ -33,7 +34,7 @@ describe('authentication', () => {
     ['POST', API_PATHS.taskMove('x')], ['GET', API_PATHS.taskSessions('x')],
     ['GET', API_PATHS.sessions], ['POST', API_PATHS.sessions], ['POST', API_PATHS.sessionStop('x')], ['GET', API_PATHS.sessionLogs('x')],
     ['GET', API_PATHS.presets], ['POST', API_PATHS.presets], ['PATCH', API_PATHS.preset('x')], ['DELETE', API_PATHS.preset('x')],
-    ['GET', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlayStop('x')],
+    ['GET', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlay('x')], ['GET', API_PATHS.taskPlayOutput('x')], ['POST', API_PATHS.taskPlayStop('x')],
     ['POST', API_PATHS.hook('stop')], ['POST', API_PATHS.hook('notification')],
   ]
 
@@ -116,6 +117,36 @@ describe('projects and scan roots', () => {
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: file } })).status).toBe(400)
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: h.root } })).status).toBe(201)
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: h.root } })).status).toBe(409)
+  })
+
+  it('expands a leading ~ in a scan root path to the home directory', async () => {
+    const home = path.join(h.root, 'home')
+    fs.mkdirSync(path.join(home, 'orca'), { recursive: true })
+    vi.spyOn(os, 'homedir').mockReturnValue(home)
+    const response = await h.call('POST', API_PATHS.scanRoots, { body: { path: '~/orca' } })
+    expect(response.body.scanRoot.path).toBe(fs.realpathSync(path.join(home, 'orca')))
+  })
+
+  it('scan-discovered projects start inactive, manual ones active, and PATCH toggles isActive', async () => {
+    const rootDir = path.join(h.root, 'code')
+    initRepo(path.join(rootDir, 'one'))
+    await h.call('POST', API_PATHS.scanRoots, { body: { path: rootDir } })
+    const scanned = (await h.call('GET', API_PATHS.projects)).body.projects[0]
+    expect(scanned.isActive).toBe(false)
+    expect((await addProject()).project.isActive).toBe(true)
+
+    const res = await h.call('PATCH', API_PATHS.project(scanned.id), { body: { isActive: true } })
+    expect(res.status).toBe(200)
+    expect(res.body.project.isActive).toBe(true)
+  })
+
+  it.each([[{}], [{ isActive: 'yes' }]])('rejects PATCH project body %j with 400', async (body) => {
+    const { project } = await addProject()
+    expect((await h.call('PATCH', API_PATHS.project(project.id), { body })).status).toBe(400)
+  })
+
+  it('PATCH on an unknown project returns 404', async () => {
+    expect((await h.call('PATCH', API_PATHS.project('nope'), { body: { isActive: true } })).status).toBe(404)
   })
 
   it('rescan picks up repositories created after the root was added', async () => {
@@ -293,6 +324,16 @@ describe('presets', () => {
     const env = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`K${i}`, 'v']))
     const res = await h.call('POST', API_PATHS.presets, { body: { ...valid, command: 'c'.repeat(1024), args: Array(100).fill('a'.repeat(4096)), env } })
     expect(res.status).toBe(201)
+  })
+})
+
+describe('play output', () => {
+  it('returns the output of the start command for a task, and 404 for an unknown task', async () => {
+    const { project } = await addProject()
+    const task = await addTask(project.id)
+    vi.spyOn(h.services.play, 'getOutput').mockReturnValue('npm ERR! missing script: dev\n')
+    expect((await h.call('GET', API_PATHS.taskPlayOutput(task.id))).body).toEqual({ output: 'npm ERR! missing script: dev\n' })
+    expect((await h.call('GET', API_PATHS.taskPlayOutput('nope'))).status).toBe(404)
   })
 })
 

@@ -37,7 +37,7 @@
   const projectNames = $derived(new Map(stores.projects.items.map((project) => [project.id, project.name])))
 
   const isEmptyBoard = $derived(stores.tasks.items.length === 0)
-  const hasProjects = $derived(stores.projects.items.length > 0)
+  const hasProjects = $derived(stores.projects.activeItems.length > 0)
 
   function handleConsider(column: TaskColumn, event: CustomEvent<DndEvent<Task>>): void {
     dragOverride = { ...columns, [column]: event.detail.items }
@@ -89,7 +89,7 @@
 <section class="board" aria-label="ボード">
   {#if isEmptyBoard}
     <p class="guide" data-testid="empty-guide">
-      {hasProjects ? '新規タスクを作ってください' : '設定からプロジェクトを追加してください'}
+      {hasProjects ? '新規タスクを作ってください' : '設定でプロジェクトを追加するか Active にしてください'}
     </p>
   {/if}
 

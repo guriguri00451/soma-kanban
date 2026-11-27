@@ -21,6 +21,8 @@ http.createServer((req, res) => res.end('dev-server port=' + process.env.PORT)).
 `
 const IDLE_NODE = `node -e "require('fs').writeFileSync('idle.pid', String(process.pid)); setInterval(() => {}, 1000)"`
 
+const NOOP_INSTALL = { file: process.execPath, args: ['-e', ''] }
+
 let root: string
 let store: Store
 let service: PlayService
@@ -30,7 +32,7 @@ let counter = 0
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'soma-play-'))
   store = openStore({ home: path.join(root, 'home') })
-  service = new PlayService({ store, killGraceMs: 1_000 })
+  service = new PlayService({ store, killGraceMs: 1_000, installCommand: NOOP_INSTALL })
   states = []
   service.onState((state) => states.push(state))
 })
@@ -197,6 +199,42 @@ describe('PlayConfig', () => {
     const { taskId } = await makeTask(devProject(), { command: 'node server.js', readyPattern: '(' })
     await service.start(taskId)
     expect((await waitForState(taskId, 'ready')).status).toBe('ready')
+  })
+})
+
+describe('dependency install', () => {
+  const installer = (script: string) => ({ file: process.execPath, args: ['-e', script] })
+
+  it('installs before starting the dev server when node_modules is missing', async () => {
+    service = new PlayService({ store, killGraceMs: 1_000, installCommand: installer("require('fs').writeFileSync('installed.txt', 'x')") })
+    states = []
+    service.onState((state) => states.push(state))
+    const { dir, taskId } = await makeTask(devProject())
+    await service.start(taskId)
+    await waitForState(taskId, 'ready')
+    expect(await readText(path.join(dir, 'installed.txt'))).toBe('x')
+  })
+
+  it('skips the install when node_modules exists', async () => {
+    service = new PlayService({ store, killGraceMs: 1_000, installCommand: installer("require('fs').writeFileSync('installed.txt', 'x')") })
+    states = []
+    service.onState((state) => states.push(state))
+    const { dir, taskId } = await makeTask(devProject())
+    await fs.mkdir(path.join(dir, 'node_modules'))
+    await service.start(taskId)
+    await waitForState(taskId, 'ready')
+    await expect(fs.access(path.join(dir, 'installed.txt'))).rejects.toThrow()
+  })
+
+  it('reports failed with the install output and never starts the dev server when install fails', async () => {
+    service = new PlayService({ store, killGraceMs: 1_000, installCommand: installer("console.error('boom'); process.exit(1)") })
+    states = []
+    service.onState((state) => states.push(state))
+    const { dir, taskId } = await makeTask(devProject())
+    await service.start(taskId)
+    await waitForState(taskId, 'failed')
+    expect(service.getOutput(taskId)).toContain('boom')
+    await expect(fs.access(path.join(dir, 'server.pid'))).rejects.toThrow()
   })
 })
 

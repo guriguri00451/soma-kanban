@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { Terminal } from '@xterm/xterm'
   import { FitAddon } from '@xterm/addon-fit'
+  import { WebglAddon } from '@xterm/addon-webgl'
   import '@xterm/xterm/css/xterm.css'
   import { PTY_SIZE_MAX, PTY_SIZE_MIN, type Session } from '@soma-kanban/shared'
   import type { WsClient } from '../../lib/api/ws'
@@ -73,6 +74,21 @@
     if (active) scheduleFit()
   })
 
+  /**
+   * DOM レンダラーは行間ぶんだけブロック文字（Claude のマスコットなど）に隙間ができる。
+   * WebGL レンダラーはそれらをセルいっぱいに自前描画するので崩れない。使えない環境では DOM のまま動かす
+   */
+  function enableGlyphRenderer(term: Terminal): void {
+    try {
+      const webgl = new WebglAddon()
+      // GPU コンテキストを失ったら DOM 描画へ戻す（戻さないと画面が固まる）
+      webgl.onContextLoss(() => webgl.dispose())
+      term.loadAddon(webgl)
+    } catch (error) {
+      console.warn('WebGL renderer unavailable, falling back to DOM:', error instanceof Error ? error.message : error)
+    }
+  }
+
   onMount(() => {
     const font = readTerminalFont()
     const term = new Terminal({
@@ -90,6 +106,7 @@
     fitAddon = fit
     term.loadAddon(fit)
     term.open(host)
+    enableGlyphRenderer(term)
 
     let isEscapePending = false
     // xterm は Tab を端末へ送ってしまいフォーカスが抜けられない。Esc → Tab のときだけブラウザの既定動作に任せる

@@ -18,6 +18,7 @@ import {
   type CreateTaskRequest,
   type CreateTaskResponse,
   type GetPlayConfigResponse,
+  type GetPlayOutputResponse,
   type GetPlayStateResponse,
   type GetSessionLogsResponse,
   type ListMediaResponse,
@@ -43,6 +44,8 @@ import {
   type StopSessionResponse,
   type Task,
   type UpdatePlayConfigRequest,
+  type UpdateProjectRequest,
+  type UpdateProjectResponse,
   type UpdatePlayConfigResponse,
   type UpdatePresetRequest,
   type UpdatePresetResponse,
@@ -65,6 +68,7 @@ export class ApiError extends Error {
 export interface ApiClient {
   listProjects(): Promise<Project[]>
   createProject(request: CreateProjectRequest): Promise<Project>
+  updateProject(projectId: string, request: UpdateProjectRequest): Promise<Project>
   rescanProjects(): Promise<Project[]>
   listScanRoots(): Promise<ScanRoot[]>
   createScanRoot(request: CreateScanRootRequest): Promise<ScanRoot>
@@ -89,6 +93,7 @@ export interface ApiClient {
   startPlay(taskId: string): Promise<PlayState>
   stopPlay(taskId: string): Promise<PlayState>
   getPlayState(taskId: string): Promise<PlayState>
+  getPlayOutput(taskId: string): Promise<string>
   getPlayConfig(projectId: string): Promise<PlayConfig>
   updatePlayConfig(projectId: string, request: UpdatePlayConfigRequest): Promise<PlayConfig>
 
@@ -200,6 +205,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   return {
     listProjects: async () => (await request<ListProjectsResponse>('GET', API_PATHS.projects)).projects,
     createProject: async (req) => (await request<CreateProjectResponse>('POST', API_PATHS.projects, req)).project,
+    updateProject: async (projectId, req) =>
+      (await request<UpdateProjectResponse>('PATCH', API_PATHS.project(encodeId(projectId)), req)).project,
     rescanProjects: async () => (await request<RescanResponse>('POST', API_PATHS.projectsRescan)).projects,
     listScanRoots: async () => (await request<ListScanRootsResponse>('GET', API_PATHS.scanRoots)).scanRoots,
     createScanRoot: async (req) => (await request<CreateScanRootResponse>('POST', API_PATHS.scanRoots, req)).scanRoot,
@@ -229,6 +236,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     startPlay: async (taskId) => (await request<StartPlayResponse>('POST', API_PATHS.taskPlay(encodeId(taskId)))).play,
     stopPlay: async (taskId) => (await request<StopPlayResponse>('POST', API_PATHS.taskPlayStop(encodeId(taskId)))).play,
     getPlayState: async (taskId) => (await request<GetPlayStateResponse>('GET', API_PATHS.taskPlay(encodeId(taskId)))).play,
+    getPlayOutput: async (taskId) => (await request<GetPlayOutputResponse>('GET', API_PATHS.taskPlayOutput(encodeId(taskId)))).output,
     getPlayConfig: async (projectId) =>
       (await request<GetPlayConfigResponse>('GET', API_PATHS.projectPlayConfig(encodeId(projectId)))).config,
     updatePlayConfig: async (projectId, req) =>
