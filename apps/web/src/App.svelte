@@ -71,7 +71,6 @@
     return { ok: false, message }
   }
 
-<<<<<<< HEAD
   async function updateTask(taskId: string, request: UpdateTaskRequest): Promise<SubmitResult> {
     const task = await stores.tasks.update(taskId, request)
     if (task) {
@@ -85,7 +84,7 @@
 
   const editingTask = $derived(stores.tasks.items.find((task) => task.id === editingTaskId))
 
-=======
+
   // チャットの下書き用。ダイアログを閉じず、失敗はチャット側が固定文言で出すのでバナーには残さない
   async function createDraftTask(request: CreateTaskRequest): Promise<boolean> {
     const task = await stores.tasks.create(request)
@@ -93,7 +92,6 @@
     return task !== undefined
   }
 
->>>>>>> orch/ai-task-chat
   onMount(() => {
     void Promise.all([stores.projects.load(), stores.tasks.load(), stores.sessions.load()])
     ws.connect()
