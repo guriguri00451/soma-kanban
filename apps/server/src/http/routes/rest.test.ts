@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_PATHS } from '@soma-kanban/shared'
@@ -116,6 +117,14 @@ describe('projects and scan roots', () => {
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: file } })).status).toBe(400)
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: h.root } })).status).toBe(201)
     expect((await h.call('POST', API_PATHS.scanRoots, { body: { path: h.root } })).status).toBe(409)
+  })
+
+  it('expands a leading ~ in a scan root path to the home directory', async () => {
+    const home = path.join(h.root, 'home')
+    fs.mkdirSync(path.join(home, 'orca'), { recursive: true })
+    vi.spyOn(os, 'homedir').mockReturnValue(home)
+    const response = await h.call('POST', API_PATHS.scanRoots, { body: { path: '~/orca' } })
+    expect(response.body.scanRoot.path).toBe(fs.realpathSync(path.join(home, 'orca')))
   })
 
   it('rescan picks up repositories created after the root was added', async () => {

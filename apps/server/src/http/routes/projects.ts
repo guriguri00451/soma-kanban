@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import type { Hono } from 'hono'
 import {
   API_PATHS,
@@ -29,6 +31,13 @@ function checkProjectName(name: string): string {
     throw badRequest('name に / \\ や . .. は使えません')
   }
   return name
+}
+
+// UI からは「~/orca」のように入力される。fs はシェルではないので自前で展開する
+function expandHome(inputPath: string): string {
+  if (inputPath === '~') return os.homedir()
+  if (inputPath.startsWith('~/')) return path.join(os.homedir(), inputPath.slice(2))
+  return inputPath
 }
 
 export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices): void {
@@ -102,7 +111,7 @@ export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices):
 
   app.post(API_PATHS.scanRoots, async (c) => {
     const body = await readJsonBody(c)
-    const inputPath = stringField(body, 'path', { min: 1, max: MAX_PATH_LENGTH })
+    const inputPath = expandHome(stringField(body, 'path', { min: 1, max: MAX_PATH_LENGTH }))
     const real = await fs.realpath(inputPath).catch(() => undefined)
     const isDirectory = real !== undefined && (await fs.stat(real).then((s) => s.isDirectory(), () => false))
     if (real === undefined || !isDirectory) throw badRequest('path は存在するディレクトリにしてください')
