@@ -335,6 +335,7 @@ describe('static serving', () => {
     await mkdir(path.join(dist, 'assets'), { recursive: true })
     await writeFile(path.join(dist, 'index.html'), '<html>index</html>')
     await writeFile(path.join(dist, 'assets', 'app.js'), 'console.log(1)')
+    await writeFile(path.join(dist, 'manifest.webmanifest'), '{"name":"x"}')
     await writeFile(path.join(base, 'package.json'), '{"secret":true}')
     await writeFile(path.join(base, 'secret.txt'), 'secret')
     await symlink(path.join(base, 'secret.txt'), path.join(dist, 'link.txt'))
@@ -358,6 +359,12 @@ describe('static serving', () => {
     const res = await get('/assets/app.js')
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('javascript')
+  })
+
+  it('serves the web app manifest without auth as application/manifest+json', async () => {
+    const res = await get('/manifest.webmanifest')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('application/manifest+json')
   })
 
   it('returns a JSON 404 for unknown /api paths', async () => {
