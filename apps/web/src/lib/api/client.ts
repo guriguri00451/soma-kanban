@@ -2,6 +2,8 @@ import {
   API_ERROR_CODES,
   API_PATHS,
   type AgentPreset,
+  type AiProjectContext,
+  type AiRole,
   type AuthExchangeRequest,
   type AuthExchangeResponse,
   type WsTicketResponse,
@@ -17,10 +19,12 @@ import {
   type CreateScanRootResponse,
   type CreateTaskRequest,
   type CreateTaskResponse,
+  type GetAiContextResponse,
   type GetPlayConfigResponse,
   type GetPlayOutputResponse,
   type GetPlayStateResponse,
   type GetSessionLogsResponse,
+  type ListAiRolesResponse,
   type ListMediaResponse,
   type ListPresetsResponse,
   type ListProjectsResponse,
@@ -37,12 +41,19 @@ import {
   type ScanRoot,
   type Session,
   type SessionLog,
+  type RefreshAiContextResponse,
   type StartPlayResponse,
   type StartSessionRequest,
   type StartSessionResponse,
   type StopPlayResponse,
   type StopSessionResponse,
   type Task,
+  type TaskChatRequest,
+  type TaskChatResponse,
+  type UpdateAiContextRequest,
+  type UpdateAiContextResponse,
+  type UpdateAiRolesRequest,
+  type UpdateAiRolesResponse,
   type UpdatePlayConfigRequest,
   type UpdateProjectRequest,
   type UpdateProjectResponse,
@@ -99,6 +110,13 @@ export interface ApiClient {
 
   listMedia(taskId: string): Promise<Media[]>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
+
+  taskChat(projectId: string, request: TaskChatRequest): Promise<TaskChatResponse>
+  getAiContext(projectId: string): Promise<AiProjectContext>
+  updateAiContext(projectId: string, request: UpdateAiContextRequest): Promise<AiProjectContext>
+  refreshAiContext(projectId: string): Promise<AiProjectContext>
+  listAiRoles(): Promise<AiRole[]>
+  updateAiRoles(request: UpdateAiRolesRequest): Promise<AiRole[]>
 
   /** 起動コードをセッショントークンに交換する。認証不要で、401 でも onUnauthorized は呼ばない */
   exchangeCode(code: string): Promise<string>
@@ -245,6 +263,15 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
     createAnnotation: async (req) =>
       (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
+
+    taskChat: (projectId, req) => request<TaskChatResponse>('POST', API_PATHS.projectTaskChat(encodeId(projectId)), req),
+    getAiContext: (projectId) => request<GetAiContextResponse>('GET', API_PATHS.projectAiContext(encodeId(projectId))),
+    updateAiContext: (projectId, req) =>
+      request<UpdateAiContextResponse>('PUT', API_PATHS.projectAiContext(encodeId(projectId)), req),
+    refreshAiContext: (projectId) =>
+      request<RefreshAiContextResponse>('POST', API_PATHS.projectAiContextRefresh(encodeId(projectId))),
+    listAiRoles: async () => (await request<ListAiRolesResponse>('GET', API_PATHS.aiRoles)).roles,
+    updateAiRoles: async (req) => (await request<UpdateAiRolesResponse>('PUT', API_PATHS.aiRoles, req)).roles,
 
     exchangeCode: async (code) =>
       (await request<AuthExchangeResponse>('POST', API_PATHS.authExchange, { code } satisfies AuthExchangeRequest, true)).token,

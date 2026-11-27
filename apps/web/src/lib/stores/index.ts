@@ -1,6 +1,7 @@
 import { createAuthSession, MESSAGE_SESSION_EXPIRED, type AuthSession, type AuthSessionOptions } from '../api/auth.svelte'
 import { createApiClient, type ApiClient } from '../api/client'
 import { createWsClient, type WsClient } from '../api/ws'
+import { AiStore } from './ai.svelte'
 import { MediaStore } from './media.svelte'
 import { NotificationsStore } from './notifications.svelte'
 import { PlayStore } from './play.svelte'
@@ -18,6 +19,7 @@ export interface Stores {
   media: MediaStore
   play: PlayStore
   notifications: NotificationsStore
+  ai: AiStore
   /** WS の購読を外す（テストや HMR 用） */
   dispose(): void
 }
@@ -30,6 +32,7 @@ export function createStores({ api, ws }: { api: ApiClient; ws: WsClient }): Sto
   const media = new MediaStore(api)
   const play = new PlayStore(api)
   const notifications = new NotificationsStore()
+  const ai = new AiStore(api)
 
   const unsubscribe = ws.on((message) => {
     // ストア 1 つの例外で他のストアへの配信を止めない
@@ -42,7 +45,7 @@ export function createStores({ api, ws }: { api: ApiClient; ws: WsClient }): Sto
     }
   })
 
-  return { projects, tasks, sessions, media, play, notifications, dispose: unsubscribe }
+  return { projects, tasks, sessions, media, play, notifications, ai, dispose: unsubscribe }
 }
 
 export interface App {
