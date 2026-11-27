@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CreateTaskRequest, UpdateTaskRequest } from '@soma-kanban/shared'
+  import { COLUMNS, type CreateTaskRequest, type UpdateTaskRequest } from '@soma-kanban/shared'
   import { onDestroy, onMount } from 'svelte'
   import AppHeader from './features/board/AppHeader.svelte'
   import Board from './features/board/Board.svelte'
@@ -39,6 +39,9 @@
   let openPanel = $state<{ kind: PanelKind; taskId: string } | null>(null)
 
   const titleOf = (taskId: string) => stores.tasks.items.find((task) => task.id === taskId)?.title
+  const openTask = $derived(openPanel ? stores.tasks.items.find((task) => task.id === openPanel!.taskId) : undefined)
+  const openColumnLabel = $derived(COLUMNS.find((column) => column.id === openTask?.column)?.label)
+  const PANEL_KIND_LABELS: Record<PanelKind, string> = { terminal: 'ターミナル', play: 'プレイ', review: 'レビュー' }
   const open = (kind: PanelKind) => (taskId: string) => (openPanel = { kind, taskId })
   const closePanel = () => (openPanel = null)
 
@@ -118,6 +121,17 @@
 
     {#if openPanel}
       <aside class="drawer" aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル">
+        <header class="drawer-head" data-testid="drawer-head">
+          <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
+          <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
+          {#if openTask}
+            <p class="drawer-meta">
+              <span class="drawer-column">{openColumnLabel ?? openTask.column}</span>
+              {#if openTask.branch}<code class="drawer-branch">{openTask.branch}</code>{/if}
+            </p>
+          {/if}
+        </header>
+        <div class="drawer-body">
         <!-- key: 別のカード・別の種類へ切り替えたとき、前のパネルの状態を引き継がない -->
         {#key `${openPanel.kind}:${openPanel.taskId}`}
           {#if openPanel.kind === 'terminal'}
@@ -128,6 +142,7 @@
             <ReviewPanel taskId={openPanel.taskId} {stores} {api} onClose={closePanel} />
           {/if}
         {/key}
+        </div>
       </aside>
     {/if}
   </div>
@@ -183,8 +198,58 @@
     flex: none;
     width: min(62vw, calc(var(--dialog-width-wide) * 1.5));
     min-height: 0;
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
     background: var(--color-surface);
     border-left: var(--border-width) solid var(--color-border);
+  }
+
+  .drawer-head {
+    flex: none;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: var(--border-width) solid var(--color-border);
+    background: var(--color-surface-sunken);
+  }
+
+  .drawer-head > * {
+    margin: 0;
+  }
+
+  .drawer-kind {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+  }
+
+  .drawer-title {
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    overflow-wrap: anywhere;
+  }
+
+  .drawer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+  }
+
+  .drawer-column {
+    padding: 0 var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-pill);
+  }
+
+  .drawer-branch {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
 </style>
