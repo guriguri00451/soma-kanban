@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
+import path from 'node:path'
 import type { PlayState } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
 import { detectPlayCommand, PORT_PLACEHOLDER } from './command.js'
@@ -19,6 +20,8 @@ export interface PlayServiceOptions {
   store: Store
   readyTimeoutMs?: number
   killGraceMs?: number
+  /** テストで本物の npm install を避けるための差し替え口 */
+  installCommand?: { file: string; args: readonly string[] }
 }
 
 export class PlayStartError extends Error {
@@ -39,6 +42,10 @@ interface Entry {
   terminating?: Promise<void>
   readyPattern?: RegExp
   timers: NodeJS.Timeout[]
+}
+
+function needsInstall(dir: string): boolean {
+  return fs.existsSync(path.join(dir, 'package.json')) && !fs.existsSync(path.join(dir, 'node_modules'))
 }
 
 function sleep(ms: number): Promise<void> {
@@ -117,6 +124,7 @@ function compileReadyPattern(source: string | undefined): RegExp | undefined {
 export class PlayService {
   private readonly store: Store
   private readonly readyTimeoutMs: number
+  private readonly installCommand: { file: string; args: readonly string[] }
   private readonly killGraceMs: number
   private readonly entries = new Map<string, Entry>()
   private readonly states = new Map<string, PlayState>()
@@ -129,6 +137,7 @@ export class PlayService {
   constructor(options: PlayServiceOptions) {
     this.store = options.store
     this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS
+    this.installCommand = options.installCommand ?? { file: 'npm', args: ['install'] }
     this.killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS
   }
 
@@ -230,11 +239,43 @@ export class PlayService {
       const [file, args] = detected.kind === 'shell'
         ? ['/bin/sh', ['-c', detected.command.replaceAll(PORT_PLACEHOLDER, portText)]] as const
         : [detected.file, detected.args.map((arg) => arg.replaceAll(PORT_PLACEHOLDER, portText))] as const
-      this.spawnChild(entry, file, args, cwd)
+      if (needsInstall(cwd)) this.installThenSpawn(entry, file, args, cwd)
+      else this.spawnChild(entry, file, args, cwd)
     } catch (error) {
       void this.fail(entry, `起動に失敗しました: ${error instanceof Error ? error.message : String(error)}\n`)
     }
     return starting
+  }
+
+  /** 新しい worktree は依存が未インストールなので、dev server の前に入れる。待ち時間は readyTimeoutMs に含めない */
+  private installThenSpawn(entry: Entry, file: string, args: readonly string[], cwd: string): void {
+    this.appendOutput(entry.taskId, '依存パッケージをインストールします（node_modules が無いため）\n')
+    const install = spawn(this.installCommand.file, [...this.installCommand.args], {
+      cwd, env: buildChildEnv(entry.port), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    entry.child = install
+    const onData = (chunk: Buffer) => this.appendOutput(entry.taskId, chunk.toString('utf8'))
+    install.stdout?.on('data', onData)
+    install.stderr?.on('data', onData)
+    install.on('error', (error) => {
+      entry.exited = true
+      void this.fail(entry, `インストールを起動できません: ${error.message}\n`)
+    })
+    install.on('exit', (code, signal) => {
+      // stop() / 失敗で止められた場合は、続きを起動しない
+      if (entry.closeKind || this.entries.get(entry.taskId) !== entry) return
+      if (code === 0) {
+        entry.child = undefined
+        try {
+          this.spawnChild(entry, file, args, cwd)
+        } catch (error) {
+          void this.fail(entry, `起動に失敗しました: ${error instanceof Error ? error.message : String(error)}\n`)
+        }
+        return
+      }
+      entry.exited = true
+      void this.fail(entry, `インストールに失敗しました (code=${code ?? 'null'}, signal=${signal ?? 'null'})\n`)
+    })
   }
 
   private spawnChild(entry: Entry, file: string, args: readonly string[], cwd: string): void {
