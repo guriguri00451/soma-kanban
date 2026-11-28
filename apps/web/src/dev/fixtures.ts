@@ -1,4 +1,5 @@
-import type { AgentPreset, Media, Project, ScanRoot, Session, Task } from '@soma-kanban/shared'
+import type { AgentPreset, Media, Project, ScanRoot, Session, Task, TaskAttachment } from '@soma-kanban/shared'
+import { seedAttachments } from './mock-attachments'
 
 /** モックのサンプルデータ。T-013〜T-015 の確認用に、必要なものはここへ足していく */
 export interface MockFixtures {
@@ -8,6 +9,7 @@ export interface MockFixtures {
   tasks: Task[]
   sessions: Session[]
   media: Media[]
+  attachments: TaskAttachment[]
 }
 
 const BASE_TIME = '2026-01-01T09:00:00.000Z'
@@ -99,5 +101,6 @@ export function createFixtures(): MockFixtures {
     media: [
       { id: 'm-1', taskId: 't-7', kind: 'image', source: 'capture', path: 'review/contact.png', createdAt: BASE_TIME },
     ],
+    attachments: seedAttachments(),
   }
 }

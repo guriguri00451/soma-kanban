@@ -13,8 +13,12 @@ async function bootstrap(): Promise<void> {
   // import.meta.env.DEV の分岐の中だけで動的 import するので、本番ビルドにはモックが入らない
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
     const { installMockApi } = await import('./dev/mock-api')
-    const server = installMockApi()
     const params = new URLSearchParams(location.search)
+    // 添付画像の確認用: ?mock&uploadDelay=3000 で「送信中」、?mock&uploadFail で失敗を見られる
+    const server = installMockApi({
+      attachmentUploadDelayMs: Number(params.get('uploadDelay') ?? 0) || undefined,
+      shouldFailAttachmentUpload: params.has('uploadFail'),
+    })
     if (params.get('panel') === 'terminal') {
       const { default: TerminalHarness } = await import('./features/terminal/TerminalHarness.svelte')
       mount(TerminalHarness, { target })

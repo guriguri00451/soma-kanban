@@ -48,6 +48,11 @@
 
   const projectNames = $derived(new Map(stores.projects.items.map((project) => [project.id, project.name])))
 
+  // カードの枚数バッジ用。Task に枚数が無いので、見えているタスクの分だけ一覧を取る
+  $effect(() => {
+    for (const task of stores.tasks.items) void stores.attachments.ensureLoaded(task.id)
+  })
+
   const isEmptyBoard = $derived(stores.tasks.items.length === 0)
   const hasProjects = $derived(stores.projects.activeItems.length > 0)
 
@@ -147,6 +152,7 @@
                   {task}
                   projectName={projectNames.get(task.projectId)}
                   status={stores.sessions.aggregateStatus(task.id)}
+                  attachmentCount={stores.attachments.count(task.id)}
                   {thumbnailSrc}
                   {onPlay}
                   {onOpenTerminal}

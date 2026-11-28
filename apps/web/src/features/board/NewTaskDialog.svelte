@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { CreateTaskRequest, Project } from '@soma-kanban/shared'
+  import type { ApiClient } from '../../lib/api/client'
   import type { AiStore } from '../../lib/stores/ai.svelte'
+  import type { AttachmentsStore } from '../../lib/stores/attachments.svelte'
+  import AttachmentField from './attachments/AttachmentField.svelte'
   import ChatPanel from './chat/ChatPanel.svelte'
   import type { DraftCreator } from './chat/task-chat.svelte'
   import { modal } from './modal'
@@ -11,7 +14,10 @@
     projects: Project[]
     /** 絞り込み中ならそのプロジェクト。無ければ先頭のプロジェクトを選ぶ */
     initialProjectId: string | null
-    onSubmit: (request: CreateTaskRequest) => Promise<SubmitResult>
+    /** files は添付する画像。タスク ID が要るので、作成後に親が送る（添付が無いときは渡さない） */
+    onSubmit: (request: CreateTaskRequest, files?: File[]) => Promise<SubmitResult>
+    /** 渡されたときだけ画像の添付欄を出す */
+    attachments?: { api: ApiClient; store: AttachmentsStore }
     /** 渡されたときだけ「AIと相談」を出す。手入力だけでも使える */
     ai?: AiStore
     /** チャットの下書きを 1 件作る。onSubmit と違い、成功してもダイアログを閉じない */
@@ -19,7 +25,7 @@
     onClose: () => void
   }
 
-  let { projects, initialProjectId, onSubmit, ai, createDraftTask, onClose }: Props = $props()
+  let { projects, initialProjectId, onSubmit, attachments, ai, createDraftTask, onClose }: Props = $props()
 
   // 初期値としてだけ使う（開いた後に絞り込みが変わっても入力中の選択を動かさない）
   // svelte-ignore state_referenced_locally
@@ -27,6 +33,7 @@
   let title = $state('')
   let description = $state('')
   let createWorktree = $state(true)
+  let attachedFiles = $state<File[]>([])
   let isSubmitting = $state(false)
   let errorMessage = $state<string | null>(null)
 
@@ -47,12 +54,13 @@
     errorMessage = null
     try {
       const trimmedDescription = description.trim()
-      const result = await onSubmit({
+      const request: CreateTaskRequest = {
         projectId,
         title: trimmedTitle,
         description: trimmedDescription === '' ? undefined : trimmedDescription,
         createWorktree,
-      })
+      }
+      const result = await (attachedFiles.length > 0 ? onSubmit(request, [...attachedFiles]) : onSubmit(request))
       // 失敗時は閉じず、入力を残したままエラーだけ見せる
       if (!result.ok) errorMessage = result.message
     } catch (error) {
@@ -107,6 +115,10 @@
         <span>説明</span>
         <textarea bind:value={description} rows="4" onkeydown={onDescriptionKeydown}></textarea>
       </label>
+
+      {#if attachments}
+        <AttachmentField api={attachments.api} store={attachments.store} bind:files={attachedFiles} />
+      {/if}
 
       <label class="check">
         <input type="checkbox" bind:checked={createWorktree} />

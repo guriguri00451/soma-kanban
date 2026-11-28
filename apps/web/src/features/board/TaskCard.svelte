@@ -7,6 +7,8 @@
     task: Task
     projectName?: string
     status: AggregateSessionStatus
+    /** 添付画像の枚数。0・未取得のときはバッジを出さない */
+    attachmentCount?: number
     /** 取得（認証つき fetch → blob URL）は T-015 の担当。ここでは受け取った src を出すだけ */
     thumbnailSrc?: (taskId: string) => string | undefined
     onPlay: (taskId: string) => void
@@ -17,7 +19,7 @@
     isActive?: boolean
   }
 
-  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onDelete, onEdit, isActive = false }: Props = $props()
+  let { task, projectName, status, attachmentCount = 0, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onDelete, onEdit, isActive = false }: Props = $props()
 
   const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
   /** サーバが「セッションが待機に入った / 終了した」で review に移したカード。In Progress の列の中で見分ける */
@@ -57,6 +59,14 @@
   <div class="meta">
     {#if projectName}
       <span class="badge project" title="プロジェクト">{projectName}</span>
+    {/if}
+    {#if attachmentCount > 0}
+      <span class="badge attachment" data-testid="attachment-badge" title="添付画像 {attachmentCount} 枚" aria-label="添付画像 {attachmentCount} 枚">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M2 3h12v10H2z M2 11l3.5-3.5 2.5 2.5 2-2 4 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+        </svg>
+        {attachmentCount}
+      </span>
     {/if}
     {#if statusView}
       <span class="badge status status-{status}" data-testid="status-badge">
@@ -239,6 +249,12 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .attachment {
+    background: var(--color-surface-sunken);
+    color: var(--color-text-muted);
+    border: var(--border-width) solid var(--color-border);
   }
 
   .project {

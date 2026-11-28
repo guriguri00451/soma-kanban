@@ -122,6 +122,7 @@
       { source: 'タスク', error: stores.tasks.lastError },
       { source: 'プロジェクト', error: stores.projects.lastError },
       { source: 'セッション', error: stores.sessions.lastError },
+      { source: '添付画像', error: stores.attachments.lastError },
     ].flatMap(({ source, error }) => (error ? [{ source, message: error.message }] : [])),
   )
 
@@ -129,12 +130,15 @@
     if (source === 'タスク') stores.tasks.lastError = null
     if (source === 'プロジェクト') stores.projects.lastError = null
     if (source === 'セッション') stores.sessions.lastError = null
+    if (source === '添付画像') stores.attachments.lastError = null
   }
 
-  async function createTask(request: CreateTaskRequest): Promise<SubmitResult> {
+  async function createTask(request: CreateTaskRequest, files: File[] = []): Promise<SubmitResult> {
     const task = await stores.tasks.create(request)
     if (task) {
       isNewTaskOpen = false
+      // 失敗してもタスクは作成済みなのでダイアログは閉じ、結果はバナーに出す
+      if (files.length > 0) void stores.attachments.uploadMany(task.id, files)
       return { ok: true }
     }
     // エラーはダイアログ内に出すので、画面上部のバナーとの二重表示を避ける
@@ -285,6 +289,7 @@
       projects={stores.projects.activeItems}
       initialProjectId={stores.projects.selectedProjectId}
       onSubmit={createTask}
+      attachments={{ api, store: stores.attachments }}
       ai={stores.ai}
       {createDraftTask}
       onClose={() => (isNewTaskOpen = false)}
@@ -294,6 +299,7 @@
     <EditTaskDialog
       task={editingTask}
       onSubmit={(request) => updateTask(editingTask.id, request)}
+      attachments={{ api, store: stores.attachments }}
       onClose={() => (editingTaskId = null)}
     />
   {/if}
