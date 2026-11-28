@@ -63,3 +63,4 @@
 | 日時 | タスク | 担当 | 段階 | 結果 | メモ |
 |---|---|---|---|---|---|
 | 2026-11-29 | A-2 添付API | Sonnet/Opus | 第1段階・最終レビュー | completed | 1回差し戻し（typecheck の TS2578）。再実行 server760/web414/shared137 通過。Opus: high/medium なし。low: ①chunked 本文はグローバル bodyLimit(25MB)が先に効き route の早期打切りが働かない ②アップロード中にタスク削除すると 500＋空ディレクトリが残る ③fileName の bidi 制御文字。後回し（要対応は fix で）。ワーカー報告ではフレーク（ai/runner.test）1回 |
+| 2026-11-29 | A-4 セッションへの画像受け渡し | Sonnet/Opus | 第1段階・最終レビュー | completed（実機確認は人間） | Opus: medium 1（掃除エラーで DELETE が 500）→修正し回帰テスト追加。再実行 server813/web414/shared137 通過。claude のみ対応、他は unsupported_preset。残り low: 共有 .soma/attachments の他タスク先置き(EEXIST再利用)、並行POSTで二重送信。**人間の確認待ち**: 実機 Claude Code が画像を認識するか（手順は docs/attachments-sessions.md） |
