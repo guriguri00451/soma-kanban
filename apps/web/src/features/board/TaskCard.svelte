@@ -47,7 +47,8 @@
 
   const isParent = $derived(isParentTask(task) || childrenSummary !== undefined)
   const isBlocked = $derived(task.orchestrationState === 'blocked')
-  const stateView = $derived(task.orchestrationState && task.parentId ? ORCHESTRATION_STATE_VIEWS[task.orchestrationState] : undefined)
+  // 作業中はセッションの「実行中」バッジと同じ情報なので出さない。通常と違う状態（blocked など）だけ目立たせる
+  const stateView = $derived(task.orchestrationState && task.orchestrationState !== 'running' && task.parentId ? ORCHESTRATION_STATE_VIEWS[task.orchestrationState] : undefined)
   let isChildrenOpen = $state(false)
 
   const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
@@ -121,7 +122,7 @@
         <span class="chip chip-attention" class:zero={childrenSummary.needsAttention === 0} title="人間の判断待ち（Review 列）の子"><span aria-hidden="true">◐</span> 要対応 {childrenSummary.needsAttention}</span>
         <span class="chip chip-blocked" class:zero={childrenSummary.blocked === 0} title="止まっていて親の対応が要る子"><span aria-hidden="true">■</span> blocked {childrenSummary.blocked}</span>
       {/if}
-      {#if api}
+      {#if api && childrenSummary.total > 0}
         <button
           type="button"
           class="toggle"
