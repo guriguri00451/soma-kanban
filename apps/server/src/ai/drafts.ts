@@ -18,7 +18,11 @@ function extractDrafts(value: unknown): TaskDraft[] | undefined {
   return drafts
     .filter(isTaskDraft)
     .slice(0, MAX_DRAFTS)
-    .map(({ title, description }) => ({ title, description }))
+    .map(({ title, description, children }) =>
+      children
+        ? { title, description, children: children.map((child) => ({ title: child.title, description: child.description, role: child.role })) }
+        : { title, description },
+    )
 }
 
 function tryParse(text: string): unknown {
