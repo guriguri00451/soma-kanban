@@ -223,7 +223,8 @@ describe('pty:resize', () => {
     client.send({ type: 'pty:resize', sessionId: session.id, cols: 90, rows: 30 })
 
     const text = await client.waitForPtyText(session.id, 'SIZE=90x30;')
-    expect(text.match(/SIZE=/g)).toHaveLength(1)
+    // subscribe 直後の再描画要求でも resize が起きるので件数ではなく、範囲外の値が子に届いていないことを見る
+    expect(text).not.toMatch(/SIZE=0x|x100000;/)
     expect(client.ws.readyState).toBe(1)
   })
 })

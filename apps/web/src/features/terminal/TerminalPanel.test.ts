@@ -5,6 +5,7 @@ import { createFixtures, type MockFixtures } from '../../dev/fixtures'
 import { createTestStores, loadAll } from '../../dev/test-harness'
 import { FakeTerminal } from './fake-xterm'
 import { DEFAULT_PRESET_STORAGE_KEY } from './default-preset'
+import { dismissedSessions } from './dismissed-sessions.svelte'
 import { LAYOUT_STORAGE_KEY } from './layout'
 import { createFakeWs, FakeResizeObserver, stubElementSize } from './test-support'
 import TerminalPanel from './TerminalPanel.svelte'
@@ -34,6 +35,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   restoreSize = stubElementSize({ width: 800, height: 400 })
   localStorage.clear()
+  dismissedSessions.clear()
 })
 
 afterEach(() => {
@@ -143,6 +145,21 @@ describe('TerminalPanel: stop', () => {
     await click(buttonByName('タブを閉じる: Claude Code'))
     expect(tabs()).toHaveLength(1)
     expect(server.requests.filter((r) => r.includes('stop'))).toEqual([])
+  })
+})
+
+describe('TerminalPanel: dismissed tabs', () => {
+  it('keeps a closed exited tab hidden after the panel is remounted', async () => {
+    const { stores, api } = await render([session('a', { status: 'exited', exitCode: 1 }), session('b')])
+    await click(buttonByName('タブを閉じる: Claude Code'))
+    unmount(component!)
+    component = mount(TerminalPanel, {
+      target: document.body,
+      props: { taskId: TASK_ID, stores, ws: createFakeWs(), api, onClose: vi.fn() },
+    })
+    flushSync()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tabs()).toHaveLength(1)
   })
 })
 

@@ -5,6 +5,7 @@ const CONTINUATION_BYTE = 0b1000_0000
 export class RingBuffer {
   private chunks: Array<{ text: string; bytes: number }> = []
   private totalBytes = 0
+  private hasDropped = false
 
   constructor(private readonly limitBytes: number) {}
 
@@ -20,8 +21,15 @@ export class RingBuffer {
     return this.chunks.map((chunk) => chunk.text).join('')
   }
 
+  /** 再生用。古い側を捨てた後は、先頭が escape sequence の途中から始まっていることがあるので最初の行頭まで読み飛ばす */
+  toReplayString(): string {
+    const text = this.toString()
+    return this.hasDropped ? skipPartialLeadingLine(text) : text
+  }
+
   private trim(): void {
     while (this.totalBytes > this.limitBytes) {
+      this.hasDropped = true
       const first = this.chunks[0]
       if (!first) return
       const excess = this.totalBytes - this.limitBytes
@@ -44,4 +52,13 @@ function dropLeadingBytes(text: string, count: number): { text: string; bytes: n
   while (start < buffer.length && (buffer[start]! & CONTINUATION_BYTE_MASK) === CONTINUATION_BYTE) start++
   const rest = buffer.subarray(start)
   return { text: rest.toString(), bytes: rest.length }
+}
+
+/**
+ * 途中で切れた出力の先頭から、最初の改行までを捨てる。
+ * 差分描画の TUI は前の画面を前提にするので、欠けた断片を流すと行がずれる。改行が無ければ安全な開始位置が無いので空にする
+ */
+export function skipPartialLeadingLine(text: string): string {
+  const newlineIndex = text.indexOf('\n')
+  return newlineIndex === -1 ? '' : text.slice(newlineIndex + 1)
 }

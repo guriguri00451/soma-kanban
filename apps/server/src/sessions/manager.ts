@@ -11,6 +11,8 @@ import type { HookTokenIssuer } from './types.js'
 const DEFAULT_RING_BUFFER_BYTES = 256 * 1024
 const INITIAL_COLS = 120
 const INITIAL_ROWS = 30
+/** 縮めたサイズを戻すまでの待ち。アプリが縮んだ状態を一度は観測して再描画するための間 */
+const REPAINT_RESTORE_DELAY_MS = 80
 const MAX_WRITE_BYTES = 1024 * 1024
 const LOG_FLUSH_INTERVAL_MS = 200
 const LOG_FLUSH_BYTES = 64 * 1024
@@ -49,6 +51,10 @@ interface LiveSession {
   session: Session
   pty: PtyProcess
   ring: RingBuffer
+  cols: number
+  rows: number
+  /** requestRepaint が一時的に縮めたサイズを戻すタイマー。resize が来たらその指定を優先して破棄する */
+  repaintTimer?: NodeJS.Timeout
   listeners: Set<(event: SessionEvent) => void>
   pendingLog: string
   pendingLogBytes: number
@@ -132,7 +138,7 @@ export class SessionManager {
     const exited = new Promise<void>((resolve) => { markExited = resolve })
     const running = this.store.sessions.updateStatus(created.id, 'running', { pid: pty.pid })!
     const entry: LiveSession = {
-      session: running, pty, ring: new RingBuffer(this.ringBufferBytes), listeners: new Set(),
+      session: running, pty, ring: new RingBuffer(this.ringBufferBytes), cols: INITIAL_COLS, rows: INITIAL_ROWS, listeners: new Set(),
       pendingLog: '', pendingLogBytes: 0, storedLogBytes: 0, isLogLimitReached: false, exited, markExited, isFinished: false,
     }
     this.live.set(running.id, entry)
@@ -166,11 +172,40 @@ export class SessionManager {
       }
     }
     const entry = this.requireLive(sessionId)
+    clearTimeout(entry.repaintTimer)
+    entry.repaintTimer = undefined
     try {
       entry.pty.resize(cols, rows)
+      entry.cols = cols
+      entry.rows = rows
     } catch (error) {
       throw new SessionNotRunningError(`failed to resize session ${sessionId}: ${errorMessage(error)}`)
     }
+  }
+
+  /**
+   * TUI に画面を描き直させる。サイズが変わらない resize は SIGWINCH を出さないので、一度だけ 1 列ずらして戻す。
+   * replay は切り詰め・サイズ違いで崩れうるため、subscribe 直後に呼んで正しい画面で上書きする
+   */
+  requestRepaint(sessionId: string): void {
+    const entry = this.requireInteractive(sessionId)
+    if (entry.repaintTimer) return
+    const { cols, rows } = entry
+    try {
+      entry.pty.resize(cols > PTY_SIZE_MIN ? cols - 1 : cols + 1, rows)
+    } catch (error) {
+      throw new SessionNotRunningError(`failed to repaint session ${sessionId}: ${errorMessage(error)}`)
+    }
+    entry.repaintTimer = setTimeout(() => {
+      entry.repaintTimer = undefined
+      if (entry.isFinished) return
+      try {
+        entry.pty.resize(cols, rows)
+      } catch {
+        // 間にプロセスが終了しただけ。handleExit が状態を片付けるので何もしない
+      }
+    }, REPAINT_RESTORE_DELAY_MS)
+    entry.repaintTimer.unref()
   }
 
   /** replay の取得と購読開始を同じ tick で行う。間に data が割り込まないので欠落も重複も起きない */
@@ -182,7 +217,7 @@ export class SessionManager {
       return { replay: this.store.logs.tail(sessionId, this.ringBufferBytes), unsubscribe: () => {} }
     }
     entry.listeners.add(listener)
-    return { replay: entry.ring.toString(), unsubscribe: () => void entry.listeners.delete(listener) }
+    return { replay: entry.ring.toReplayString(), unsubscribe: () => void entry.listeners.delete(listener) }
   }
 
   markStatus(sessionId: string, status: 'running' | 'waiting'): Session {

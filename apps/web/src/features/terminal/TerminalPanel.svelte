@@ -7,6 +7,7 @@
   import { aggregateSessionStatus } from '../../lib/stores/sessions.svelte'
   import { STATUS_VIEWS } from '../board/status'
   import { loadDefaultPresetId } from './default-preset'
+  import { dismissedSessions } from './dismissed-sessions.svelte'
   import { LAYOUTS, loadLayout, pickVisibleIds, saveLayout, type TerminalLayout } from './layout'
   import TerminalPane from './TerminalPane.svelte'
 
@@ -27,11 +28,10 @@
   let isPickerOpen = $state(false)
   let pickedPresetId = $state('')
   let isStarting = $state(false)
-  // 終了済みセッションのタブを閉じるだけの操作。サーバには何も送らない（停止済みなので API は 409 になる）
-  let dismissedIds = $state<string[]>([])
   let panelElement: HTMLElement
 
-  const sessions = $derived(stores.sessions.forTask(taskId).filter((s) => !dismissedIds.includes(s.id)))
+  // 終了済みセッションのタブを閉じる操作はサーバに何も送らない（停止済みなので API は 409 になる）
+  const sessions = $derived(stores.sessions.forTask(taskId).filter((s) => !dismissedSessions.has(s.id)))
   const activeId = $derived(sessions.some((s) => s.id === selectedId) ? selectedId : sessions[0]?.id)
   const layoutSpec = $derived(LAYOUTS.find((l) => l.id === layout) ?? LAYOUTS[0]!)
   const visibleIds = $derived(
@@ -122,7 +122,7 @@
 
   function closeTab(session: Session): void {
     if (isLive(session)) void stores.sessions.stop(session.id)
-    else dismissedIds = [...dismissedIds, session.id]
+    else dismissedSessions.add(session.id)
   }
 
   const closeLabel = (session: Session): string =>
