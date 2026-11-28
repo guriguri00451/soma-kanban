@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import {
   API_PATHS,
+  type DeliverSessionAttachmentsResponse,
   type GetSessionLogsResponse,
   type ListSessionsResponse,
   type StartSessionResponse,
@@ -23,7 +24,7 @@ function parseAfterSeq(raw: string | undefined): number | undefined {
 }
 
 export function registerSessionRoutes(app: Hono<AppEnv>, services: AppServices): void {
-  const { store, sessions } = services
+  const { store, sessions, attachmentPrompts, status } = services
 
   app.get(API_PATHS.sessions, (c) => {
     const taskId = optionalQueryId(c, 'taskId')
@@ -63,6 +64,27 @@ export function registerSessionRoutes(app: Hono<AppEnv>, services: AppServices):
       }
       throw error
     }
+  })
+
+  // 実行中のセッションへ、タスクの添付画像のパスを送る。渡せない場合も 200 で理由を返す
+  app.post(API_PATHS.sessionAttachments(':id'), async (c) => {
+    const id = pathId(c, 'セッション')
+    const session = found(store.sessions.get(id), 'セッション')
+    if (session.status !== 'running' && session.status !== 'waiting') {
+      throw new ApiRequestError(409, 'session_not_running', 'セッションは実行中ではありません')
+    }
+    const result = await attachmentPrompts.build({ taskId: session.taskId, presetId: session.presetId })
+    if (result.status === 'skipped') return c.json<DeliverSessionAttachmentsResponse>({ delivery: result })
+    try {
+      sessions.write(id, `${result.prompt}\r`)
+    } catch (error) {
+      if (error instanceof SessionNotRunningError) {
+        throw new ApiRequestError(409, 'session_not_running', 'セッションは実行中ではありません')
+      }
+      throw error
+    }
+    status.noteUserInput(id)
+    return c.json<DeliverSessionAttachmentsResponse>({ delivery: { status: 'delivered', count: result.count } })
   })
 
   app.get(API_PATHS.sessionLogs(':id'), (c) => {

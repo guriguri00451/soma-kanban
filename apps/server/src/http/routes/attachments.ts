@@ -4,6 +4,7 @@ import {
   API_PATHS, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES,
   type ListAttachmentsResponse, type UploadAttachmentResponse,
 } from '@soma-kanban/shared'
+import { removeAttachmentCopies } from '../../attachments/workdir.js'
 import { AttachmentRejectedError } from '../../attachments/storage.js'
 import { AttachmentLimitError } from '../../store/repos.js'
 import type { AppServices } from '../../services.js'
@@ -98,6 +99,8 @@ export function registerAttachmentRoutes(app: Hono<AppEnv>, services: AppService
 
   app.delete(API_PATHS.taskAttachment(':id', ':attachmentId'), async (c) => {
     const attachment = findOwned(services, pathId(c, 'タスク'), pathId(c, '添付画像', 'attachmentId'))
+    const task = found(store.tasks.get(attachment.taskId), 'タスク')
+    await removeAttachmentCopies(task.worktreePath ?? store.projects.get(task.projectId)?.path, [attachment])
     await attachments.remove(attachment.id)
     return noContent(c)
   })

@@ -3,6 +3,7 @@ import type { Store } from '../store/index.js'
 import { buildCoordinatorPrompt } from './coordinator-prompt.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
 import type { SessionManager } from './manager.js'
+import type { AttachmentPromptBuilder } from '../attachments/delivery.js'
 import { flattenForTerminal } from './terminal-text.js'
 
 const MAX_PROMPT_CHARS = 4000
@@ -25,6 +26,8 @@ export interface AutoRunOptions {
   launchTiming?: LaunchTiming
   /** 親（role=coordinator）の起動プリセットと、子に使わせるプリセットの案内に使う。無ければ枠は未設定として扱う */
   orchestrationSettings?: { get(): Promise<OrchestrationSettings> }
+  /** 渡すと、添付画像のパスを指示の後ろに足して 1 回の入力で送る（通常タスクのみ。coordinator には足さない） */
+  attachmentPrompts?: Pick<AttachmentPromptBuilder, 'build'>
 }
 
 /**
@@ -72,10 +75,6 @@ export class TaskAutoRunner {
       this.warn(taskId, 'エージェントのプリセットが無いため、自動実行できません')
       return
     }
-    const prompt = isCoordinator
-      ? buildCoordinatorPrompt({ task, presets })
-      : flattenForTerminal(`${task.title} ${task.description}`, MAX_PROMPT_CHARS)
-
     let sessionId: string
     try {
       sessionId = (await startSessionAndWaitUntilReady(sessions, { taskId, presetId }, this.options.launchTiming)).id
@@ -83,9 +82,29 @@ export class TaskAutoRunner {
       this.warn(taskId, error instanceof SessionLaunchError ? FAILURE_MESSAGES[error.failure] : FAILURE_MESSAGES.start_failed)
       return
     }
-    // 末尾の \r はここで付ける 1 つだけ。本文は無害化済みなので追加の Enter や制御入力を含められない
-    sessions.write(sessionId, `${prompt}\r`)
+    // coordinator には添付を足さない（ルール本文が長く、パスを足すと上限で削れうるため）
+    const text = isCoordinator ? buildCoordinatorPrompt({ task, presets }) : await this.buildTaskPrompt(task, presetId)
+    // 末尾の \r はここで付ける 1 つだけ。本文は無害化済み・画像のパスは検査済みなので追加の Enter や制御入力を含められない。
+    // 指示と画像を別々に送ると、2 回目が作業中の入力として積まれてしまうので 1 回にまとめる
+    sessions.write(sessionId, `${text}\r`)
     this.options.noteUserInput?.(sessionId)
+  }
+
+  private async buildTaskPrompt(task: Task, presetId: string): Promise<string> {
+    const imagePrompt = await this.buildImagePrompt(task.id, presetId)
+    // 画像パスは途中で切れると読めなくなるので、削るのは指示の側。合計が上限に収まるようにする
+    const instructionBudget = Math.max(MAX_PROMPT_CHARS - (imagePrompt === '' ? 0 : Array.from(imagePrompt).length + 1), 0)
+    const instruction = flattenForTerminal(`${task.title} ${task.description}`, instructionBudget)
+    return [instruction, imagePrompt].filter((part) => part !== '').join(' ')
+  }
+
+  /** 渡せない場合は指示だけで続行し、理由を通知する（画像が無い・対象外のときは通知しない） */
+  private async buildImagePrompt(taskId: string, presetId: string): Promise<string> {
+    if (!this.options.attachmentPrompts) return ''
+    const result = await this.options.attachmentPrompts.build({ taskId, presetId })
+    if (result.status === 'ready') return result.prompt
+    if (result.reason === 'copy_failed' || result.reason === 'unsafe_path') this.warn(taskId, result.message)
+    return ''
   }
 
   /** 設定済みの枠、無ければ直前のセッションのプリセット。どちらも消されていれば先頭のプリセット */
