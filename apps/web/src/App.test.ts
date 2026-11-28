@@ -137,7 +137,7 @@ describe('App', () => {
     expect(document.querySelectorAll('aside section.panel').length).toBe(1)
   })
 
-  it('moves the open task to the review column from the complete button', async () => {
+  it('moves the open task to the done column from the complete button', async () => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
     document.querySelector<HTMLButtonElement>('[data-column="todo"] button[aria-label^="レビュー"]')!.click()
@@ -147,12 +147,7 @@ describe('App', () => {
       return button!
     })
     complete.click()
-    // Review 列は In Progress に統合済み。review のカードは In Progress 列に未読マーク付きで出る
-    await vi.waitFor(() => {
-      const card = [...document.querySelectorAll('[data-column="in_progress"] article')].find((article) => article.textContent?.includes('敵の弾幕パターン'))
-      expect(card).toBeDefined()
-      expect(card!.querySelector('[data-testid="unread-mark"]')).not.toBeNull()
-    })
+    await vi.waitFor(() => expect(document.querySelector('[data-column="done"]')?.textContent).toContain('敵の弾幕パターン'))
     await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-testid="complete-button"]')!.disabled).toBe(true))
   })
 
