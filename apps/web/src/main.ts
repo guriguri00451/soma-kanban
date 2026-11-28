@@ -14,8 +14,12 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
     const { installMockApi } = await import('./dev/mock-api')
     const params = new URLSearchParams(location.search)
+    // ?orch=family|empty|loading|error で親子表示のサンプルと子一覧の状態を出す（?orch だけなら family）
+    const orch = params.get('orch')
+    const orchMode = orch === null ? (params.has('orch') ? 'family' : undefined) : orch
     // 添付画像の確認用: ?mock&uploadDelay=3000 で「送信中」、?mock&uploadFail で失敗を見られる
     const server = installMockApi({
+      orchestration: orchMode === 'family' || orchMode === 'empty' || orchMode === 'loading' || orchMode === 'error' ? orchMode : undefined,
       attachmentUploadDelayMs: Number(params.get('uploadDelay') ?? 0) || undefined,
       shouldFailAttachmentUpload: params.has('uploadFail'),
     })

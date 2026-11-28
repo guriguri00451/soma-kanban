@@ -216,7 +216,7 @@
   </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
   <div class="main">
-    <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={(taskId) => (editingTaskId = taskId)} activeTaskId={openPanel?.taskId} />
+    <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={(taskId) => (editingTaskId = taskId)} activeTaskId={openPanel?.taskId} />
 
     {#if openPanel}
       <aside

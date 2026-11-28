@@ -9,10 +9,11 @@ import {
   type Project,
   type ServerMessage,
   type Session,
+  type OrchestrationSettings,
   type Task,
   type TaskColumn,
 } from '@soma-kanban/shared'
-import { createFixtures, type MockFixtures } from './fixtures'
+import { addOrchestrationFixtures, createFixtures, type MockFixtures, type OrchestrationMockMode } from './fixtures'
 import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
 import { createMockTerminal } from './mock-terminal'
@@ -92,6 +93,8 @@ function mockChatReply(messages: TaskChatMessage[]): { reply: string; drafts: Ta
 export interface MockServerOptions {
   /** チャット応答の待ち時間。開発時だけ送信中表示を見られるよう長くする */
   chatDelayMs?: number
+  /** 子の一覧（GET /api/tasks/:id/children）の見え方。親子表示の loading / error を画面で確認するため */
+  childrenMode?: 'ok' | 'loading' | 'error'
   /** 再生成が 'generating' を返し続ける GET の回数。0 なら即 ready（既存の挙動） */
   generatingPolls?: number
   /** 画像アップロードの待ち時間。「送信中」の表示を見るために開発時だけ長くする */
@@ -103,6 +106,7 @@ export interface MockServerOptions {
 export function createMockServer(state: MockFixtures = createFixtures(), options: MockServerOptions = {}): MockServer {
   let nextId = 1000
   const aiContexts = new Map<string, AiProjectContext>()
+  let orchestrationSettings: OrchestrationSettings = { presets: { coordinator: 'preset-claude' } }
   let aiRoles: AiRole[] = [
     { id: 'engineer', name: 'エンジニア', content: '実装の観点でタスクを分ける。' },
     { id: 'designer', name: 'デザイナー', content: 'UI・見た目の観点でタスクを分ける。' },
@@ -323,6 +327,23 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
           const moved = moveTask(state.tasks, id, body.column as TaskColumn, Number(body.order))
           return moved ? json(200, { task: moved }) : errorResponse('not_found', `タスク ${id} が見つかりません`)
         }
+        if (id && action === 'children' && method === 'GET') {
+          const parent = state.tasks.find((t) => t.id === id)
+          if (!parent) return errorResponse('not_found', `タスク ${id} が見つかりません`)
+          if (options.childrenMode === 'loading') return new Promise<Response>(() => {})
+          if (options.childrenMode === 'error') return errorResponse('internal_error', '子の状態を読み取れませんでした（モック）')
+          const children = state.tasks
+            .filter((t) => t.parentId === id)
+            .map((task) => {
+              const latestSession = [...state.sessions].reverse().find((s) => s.taskId === task.id)
+              return {
+                task,
+                ...(latestSession ? { latestSession } : {}),
+                ...(task.orchestrationState === 'blocked' ? { outputTail: 'compile ok\nどちらの配色案にしますか？ (A/B) を待っています' } : {}),
+              }
+            })
+          return json(200, { parent, children })
+        }
         if (id && action === 'media') return json(200, { media: state.media.filter((m) => m.taskId === id) })
         break
       }
@@ -356,6 +377,14 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
         if (id === 'roles' && method === 'PUT') {
           aiRoles = (body.roles ?? []) as AiRole[]
           return json(200, { roles: aiRoles })
+        }
+        break
+      }
+      case 'orchestration': {
+        if (id === 'settings' && method === 'GET') return json(200, orchestrationSettings)
+        if (id === 'settings' && method === 'PUT') {
+          orchestrationSettings = { presets: (body.presets ?? {}) as OrchestrationSettings['presets'] }
+          return json(200, orchestrationSettings)
         }
         break
       }
@@ -395,8 +424,14 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
 }
 
 /** `fetch` と `WebSocket` をモックに差し替える（開発時の `?mock` 用） */
-export function installMockApi(options: MockServerOptions = {}): MockServer {
-  const server = createMockServer(createFixtures(), { chatDelayMs: 600, ...options })
+export function installMockApi(options: MockServerOptions & { orchestration?: OrchestrationMockMode } = {}): MockServer {
+  const { orchestration, ...serverOptions } = options
+  const base = createFixtures()
+  const withOrchestration = orchestration === undefined ? base : addOrchestrationFixtures(base)
+  // empty は「子がいない親」を見るためのモード。子だけを外す
+  const state = orchestration === 'empty' ? { ...withOrchestration, tasks: withOrchestration.tasks.filter((t) => t.parentId === undefined) } : withOrchestration
+  const childrenMode = orchestration === 'loading' || orchestration === 'error' ? orchestration : 'ok'
+  const server = createMockServer(state, { chatDelayMs: 600, childrenMode, ...serverOptions })
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
   return server
