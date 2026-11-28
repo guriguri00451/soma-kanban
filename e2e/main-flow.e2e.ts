@@ -47,7 +47,15 @@ afterAll(async () => {
 })
 
 const column = (target: Page, id: string) => target.locator(`section[data-column="${id}"]`)
-const card = (target: Page, columnId: string, title = TASK_TITLE) => column(target, columnId).getByRole('article', { name: title })
+/**
+ * Review 列は In Progress 列に統合され、レビュー待ちは未読マーク（data-unread）で表される。
+ * 'review' は「In Progress 列の未読カード」、'in_progress' は「既読カード」として扱い、元の流れの意味を保つ
+ */
+const card = (target: Page, columnId: string, title = TASK_TITLE) => {
+  if (columnId !== 'review' && columnId !== 'in_progress') return column(target, columnId).getByRole('article', { name: title })
+  const isUnread = columnId === 'review'
+  return column(target, 'in_progress').locator(`article[data-unread="${isUnread}"]`).and(target.getByRole('article', { name: title }))
+}
 
 async function registerPreset(target: Page, command: string): Promise<void> {
   await target.getByRole('button', { name: '＋ プリセットを追加' }).click()

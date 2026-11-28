@@ -45,3 +45,16 @@
 | 2026-11-26 | fix-board-drag | Sonnet | 第1段階 | completed | 原因: 移動先の finalize で解除した dragOverride を、移動元の droppedIntoAnother の finalize が再設定していた。再現テスト3件追加。統合後 web376・board 5連続0失敗。`orch/v1` にマージ（cb8e9b6）。統合: server571 を6連続0失敗、`npm run e2e` 成功 |
 | 2026-11-26 | T-017 差し戻しでセッションを自動起動 | Sonnet/Opus | 第1段階・最終レビュー | completed | Opus: medium 1件（並行リクエストが `launching` を見ず起動直後のセッションに入力が届く／起動直後 exit で201になる）→ 修正、旧実装で落ちる回帰テスト2件を追加。再実行: server579 を6連続0失敗、e2e 3連続成功。low 3件は PLAN.md に記録。`orch/v1` にマージ。ワーカー側で server 全体の連続実行中に play.test・capture.test が各1件落ちたが、再実行・単独では再現せず（負荷依存の不安定さとして、静かな状態で調べる） |
 | 2026-11-26 | **停止（実装完了）** | 指示役 | - | - | T-001〜T-017 すべて `orch/v1` にマージ済み。最終統合: server579 / web376 / shared64、`npm run e2e` 成功、静かな状態で server 15連続0失敗。人間の確認待ち: T-012〜T-016a の見た目・操作感。blocked なし |
+
+## v1.1 AIタスクチャット（Run run_37c229096d26 / 統合 orch/ai-task-chat）
+| 日時 | タスク | 担当 | 段階 | 結果 | メモ |
+|---|---|---|---|---|---|
+| 2026-11-27 | C-001 共有の契約 | Sonnet | 第1段階 | completed | typecheck / shared 108 tests を自分で再実行。`8aad672` でマージ |
+| 2026-11-27 | C-002 AI実行器 | Sonnet | 第1段階 + Opus | 要修正 | 統合にはマージ済みだが **Opus レビューで high 2 / medium 3**。①`--restricted --strict-mcp-config --permission-prompts none --no-session-persistence` が無く、リポジトリの hooks が実行され Read が外を読める ②codex/gemini は未確認のため非対応に ③正常終了でも孫を止める ④相対パスの command を拒否。→ C-002-fix1 で修正中。**修正が入るまで C-004 以降を main に出さない** |
+| 2026-11-27 | C-003 概要・ロール | Sonnet | 第1段階 | completed | server 653 / web 383 / shared 108 を自分で再実行 |
+| 2026-11-27 | C-005 チャットUI | Sonnet | 第1段階→人間 | completed | web 383 通過。人間が見た目を確認してOK（2026-11-29）|
+| 備考 | | | | | `worker-start --run` は consumer_fenced で拒否される。`--run` を省略すると run_37c229096d26 に紐づく。報告は両方の Run を確認する |
+| 2026-11-29 | C-002-fix1 | Sonnet | 第1段階 | completed | runner に隔離フラグ・codex/gemini 非対応・孫の kill・相対パス拒否。実機で hooks が動かないことを確認（claude 2.1.332）。Opus 再レビューは省略（指摘が具体的で実測確認済み） |
+| 2026-11-29 | C-004 ルート | Sonnet | 第1段階 | 要修正 | 統合ブランチで `ai.test` の1件が毎回落ちる（概要生成の呼び出しが calls に混ざる）→ C-004-fix2。orch/v1 の新しい変更（Project.isActive 等）が統合ブランチに入った（C-003 のワーカーが orch/v1 を土台にしていたため）。C-005 のテストの isActive 欠落は C-006 で直す |
+| 2026-11-29 | C-006 設定のAI | Sonnet | 第1段階 | needs-human-review | web 406 / typecheck 0 エラーを自分で再実行しマージ。isActive の型エラーも解消。見た目は人間が確認（設定→AI、375px/1280px）。スクショ: `/private/tmp/claude-501/-Users-soma-orca-workspaces-soma-kanaban-c-006-settings-4/dabfb1eb-71c1-42df-a819-8a59e858d45a/scratchpad/ai-375.png` ほか |
+| 2026-11-29 | 統合の再確認 | 指示役 | 第1段階 | 通過 | `orch/ai-task-chat`（f08ab44）で typecheck 0 エラー・build・test（server704 / web406 / shared108）を自分で再実行。C-007（E2E）を起動 |
