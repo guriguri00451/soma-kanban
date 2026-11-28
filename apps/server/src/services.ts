@@ -4,12 +4,13 @@ import { AttachmentStorage } from './attachments/storage.js'
 import { createContextStore, type ContextStore } from './ai/context-store.js'
 import { createRoleStore, type RoleStore } from './ai/roles.js'
 import { runAgent as defaultRunAgent, type RunAgent } from './ai/runner.js'
-import { createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
+import { createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
-import { SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
+import { OrchestrationService, SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
+import { createOrchestrationSettingsStore, type OrchestrationSettingsStore } from './store/orchestration-settings.js'
 
 export interface EventBus {
   publish(message: ServerMessage): void
@@ -28,6 +29,8 @@ export interface AppServices {
   attachments: AttachmentStorage
   feedback: FeedbackService
   autoRun: TaskAutoRunner
+  orchestration: OrchestrationService
+  orchestrationSettings: OrchestrationSettingsStore
   ai: AiServices
   /** sessions → play → status → store の順に止める。何度呼んでも同じ Promise を返す */
   shutdown(): Promise<void>
@@ -51,6 +54,8 @@ export interface CreateServicesOptions {
   feedbackLaunchTiming?: LaunchTiming
   /** テスト用。In Progress への移動で自動起動したセッションの入力待ち時間 */
   autoRunLaunchTiming?: LaunchTiming
+  /** テスト用。親が起動する子・差し戻しで再起動する子の入力待ち時間 */
+  orchestrationLaunchTiming?: LaunchTiming
   /** テストで差し替える。省略時は実 CLI を起動する実行器 */
   runAgent?: RunAgent
   /** テスト用の ReviewWatcher / CaptureService の調整 */
@@ -117,6 +122,10 @@ export function createServices(options: CreateServicesOptions): AppServices {
     store, sessions, publish: (message) => events.publish(message),
     noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.autoRunLaunchTiming,
   })
+  const orchestration = new OrchestrationService({
+    store, sessions, worktrees, integration: createIntegrationService(),
+    noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.orchestrationLaunchTiming,
+  })
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
 
@@ -175,7 +184,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, ai,
+    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, orchestration, orchestrationSettings: createOrchestrationSettingsStore(store.home), ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }
