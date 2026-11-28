@@ -1,0 +1,229 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { API_PATHS, type Task } from '@soma-kanban/shared'
+import { assertAllowedIntegrationGit, assertIntegrationBranch } from '../../git/index.js'
+import { BLOCKED_CHILDREN_STOP_THRESHOLD, MAX_CONCURRENT_CHILDREN } from '../../sessions/index.js'
+import { createHarness, git, initRepo, LONG_RUNNING_SCRIPT, nodePreset, useIsolatedGit, type Harness } from './test-harness.js'
+
+beforeAll(() => {
+  useIsolatedGit()
+  // merge コミットに必要。グローバル設定は隔離しているのでここで与える
+  Object.assign(process.env, {
+    GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.com',
+  })
+})
+
+let h: Harness
+let repo: string
+let projectId: string
+let presetId: string
+/** 親タスクのセッションに発行した hook トークン（親の AI が持つもの） */
+let parentToken: string
+let parent: Task
+
+beforeEach(async () => {
+  h = createHarness({ orchestrationLaunchTiming: { quietMs: 100, timeoutMs: 8000 } })
+  repo = initRepo(path.join(h.root, 'proj'), { files: { 'a.txt': 'base\n' } })
+  projectId = (await h.call('POST', API_PATHS.projects, { body: { path: repo } })).body.project.id
+  for (const preset of h.services.store.presets.list()) h.services.store.presets.delete(preset.id)
+  presetId = h.services.store.presets.create({ ...nodePreset(LONG_RUNNING_SCRIPT), name: 'worker' }).id
+  ;({ parent, token: parentToken } = newParent('親'))
+})
+afterEach(async () => { await h.close() })
+
+function newParent(title: string): { parent: Task; token: string } {
+  const task = h.services.store.tasks.create({ projectId, title })
+  const session = h.services.store.sessions.create({ taskId: task.id, presetId })
+  return { parent: task, token: h.auth.hookTokens.issue(session.id) }
+}
+
+const createChild = (token: string, parentId: string, body: Record<string, unknown> = {}) =>
+  h.call('POST', API_PATHS.taskChildren(parentId), { token, body: { title: 'child', role: 'worker', createWorktree: false, ...body } })
+
+describe('auth', () => {
+  it('rejects a hook token on routes outside the orchestration allow-list', async () => {
+    expect((await h.call('GET', API_PATHS.tasks, { token: parentToken })).status).toBe(401)
+  })
+
+  it('rejects requests without a token', async () => {
+    expect((await createChild(null as unknown as string, parent.id)).status).toBe(401)
+  })
+})
+
+describe('concurrent children limit', () => {
+  it(`allows ${MAX_CONCURRENT_CHILDREN} running children and rejects the next one with 409`, async () => {
+    for (let i = 0; i < MAX_CONCURRENT_CHILDREN; i++) {
+      const res = await createChild(parentToken, parent.id, { title: `child ${i}`, presetId })
+      expect(res.status).toBe(201)
+      expect(res.body.task.orchestrationState).toBe('running')
+    }
+    const rejected = await createChild(parentToken, parent.id, { title: 'one too many', presetId })
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.code).toBe('conflict')
+    expect(h.services.store.tasks.listChildren(parent.id)).toHaveLength(MAX_CONCURRENT_CHILDREN)
+  })
+
+  it('holds the limit under parallel requests', async () => {
+    const results = await Promise.all(Array.from({ length: 5 }, (_, i) => createChild(parentToken, parent.id, { title: `p${i}`, presetId })))
+    expect(results.filter((r) => r.status === 201)).toHaveLength(MAX_CONCURRENT_CHILDREN)
+    expect(results.filter((r) => r.status === 409)).toHaveLength(2)
+  })
+
+  it('frees a slot when a child session ends', async () => {
+    const first = await createChild(parentToken, parent.id, { presetId })
+    for (let i = 1; i < MAX_CONCURRENT_CHILDREN; i++) await createChild(parentToken, parent.id, { presetId })
+    const live = h.services.store.sessions.list({ taskId: first.body.task.id }).at(-1)!
+    await h.services.sessions.stop(live.id)
+    expect((await createChild(parentToken, parent.id, { presetId })).status).toBe(201)
+  })
+})
+
+describe('ownership', () => {
+  it("rejects a hook token of another task's session when creating or listing children", async () => {
+    const other = newParent('別の親')
+    expect((await createChild(other.token, parent.id)).status).toBe(403)
+    expect((await h.call('GET', API_PATHS.taskChildren(parent.id), { token: other.token })).status).toBe(403)
+  })
+
+  it('does not let a child session act as a parent (no nesting)', async () => {
+    const child = (await createChild(parentToken, parent.id, { presetId })).body.task as Task
+    const childSession = h.services.store.sessions.list({ taskId: child.id }).at(-1)!
+    const childToken = h.auth.hookTokens.issue(childSession.id)
+    expect((await createChild(childToken, child.id)).status).toBe(403)
+    expect((await createChild(childToken, parent.id)).status).toBe(403)
+  })
+
+  it("rejects feedback to another parent's child", async () => {
+    const other = newParent('別の親')
+    const foreignChild = (await createChild(other.token, other.parent.id)).body.task as Task
+    const res = await h.call('POST', API_PATHS.taskChildFeedback(parent.id, foreignChild.id), { token: parentToken, body: { message: 'やり直して' } })
+    expect(res.status).toBe(403)
+  })
+
+  it("rejects merging another parent's child and merges nothing", async () => {
+    const other = newParent('別の親')
+    const foreignChild = (await createChild(other.token, other.parent.id)).body.task as Task
+    const res = await h.call('POST', API_PATHS.taskOrchestrationMerge(parent.id), { token: parentToken, body: { workName: 'x', childIds: [foreignChild.id] } })
+    expect(res.status).toBe(403)
+    expect(git(repo, 'branch', '--list', 'orch/*')).toBe('')
+  })
+
+  it('lists only own children with their state', async () => {
+    await createChild(parentToken, parent.id, { title: 'mine' })
+    const other = newParent('別の親')
+    await createChild(other.token, other.parent.id, { title: 'theirs' })
+    const res = await h.call('GET', API_PATHS.taskChildren(parent.id), { token: parentToken })
+    expect(res.body.children.map((c: { task: Task }) => c.task.title)).toEqual(['mine'])
+  })
+})
+
+describe('integration branch safety', () => {
+  it('refuses any merge target other than orch/<name>', () => {
+    for (const branch of ['main', 'master', 'develop', 'orch/', 'orch/../main', 'orch/a/b', 'feature/x']) {
+      expect(() => assertIntegrationBranch(branch), branch).toThrow(RangeError)
+    }
+    expect(() => assertIntegrationBranch('orch/feature-a')).not.toThrow()
+  })
+
+  it('refuses git push and other subcommands that could touch main or a remote', () => {
+    for (const subcommand of ['push', 'fetch', 'pull', 'checkout', 'reset', 'branch', 'remote']) {
+      expect(() => assertAllowedIntegrationGit([subcommand, 'origin', 'main']), subcommand).toThrow(RangeError)
+    }
+    expect(() => assertAllowedIntegrationGit(['merge', '--abort'])).not.toThrow()
+  })
+
+  it('rejects work names that would point at main or escape orch/', async () => {
+    const mainBefore = git(repo, 'rev-parse', 'main')
+    for (const workName of ['main', 'Main', '../main', 'a/b', '-x', '']) {
+      const res = await h.call('POST', API_PATHS.taskOrchestrationMerge(parent.id), { token: parentToken, body: { workName } })
+      // `main` は有効な作業名だが、統合先は常に orch/main になり main そのものには触れない
+      expect(workName === 'main' ? [200] : [400], workName).toContain(res.status)
+    }
+    expect(git(repo, 'rev-parse', 'main')).toBe(mainBefore)
+  })
+})
+
+async function childWithCommit(title: string, file: string, content: string): Promise<Task> {
+  const res = await createChild(parentToken, parent.id, { title, createWorktree: true })
+  expect(res.status).toBe(201)
+  const child = res.body.task as Task
+  fs.writeFileSync(path.join(child.worktreePath!, file), content)
+  git(child.worktreePath!, 'add', '-A')
+  git(child.worktreePath!, 'commit', '-q', '-m', `work: ${title}`)
+  return child
+}
+
+describe('merge into the integration branch', () => {
+  it('merges children into orch/<name> and leaves main untouched', async () => {
+    const mainBefore = git(repo, 'rev-parse', 'main')
+    const first = await childWithCommit('first', 'one.txt', '1\n')
+    const second = await childWithCommit('second', 'two.txt', '2\n')
+
+    const res = await h.call('POST', API_PATHS.taskOrchestrationMerge(parent.id), { token: parentToken, body: { workName: 'feature-a' } })
+
+    expect(res.status).toBe(200)
+    expect(res.body.branch).toBe('orch/feature-a')
+    expect(res.body.outcomes.map((o: { result: string }) => o.result)).toEqual(['merged', 'merged'])
+    expect(git(repo, 'rev-parse', 'main')).toBe(mainBefore)
+    const files = git(repo, 'ls-tree', '-r', '--name-only', 'orch/feature-a').split('\n')
+    expect(files).toEqual(expect.arrayContaining(['one.txt', 'two.txt']))
+    expect(h.services.store.tasks.get(first.id)!.orchestrationState).toBe('merged')
+    expect(h.services.store.tasks.get(second.id)!.orchestrationState).toBe('merged')
+  })
+
+  it('aborts a conflicting merge, marks the child blocked and leaves the integration branch clean', async () => {
+    const first = await childWithCommit('first', 'a.txt', 'first\n')
+    const second = await childWithCommit('second', 'a.txt', 'second\n')
+
+    const res = await h.call('POST', API_PATHS.taskOrchestrationMerge(parent.id), { token: parentToken, body: { workName: 'feature-b' } })
+
+    expect(res.status).toBe(200)
+    expect(res.body.outcomes).toEqual([
+      { childId: first.id, result: 'merged' },
+      { childId: second.id, result: 'conflict', reason: expect.stringContaining('a.txt') },
+    ])
+    expect(h.services.store.tasks.get(second.id)!.orchestrationState).toBe('blocked')
+    const integrationWorktree = git(repo, 'worktree', 'list', '--porcelain').split('\n').find((l) => l.includes('orch-feature-b'))!.replace('worktree ', '')
+    expect(git(integrationWorktree, 'status', '--porcelain')).toBe('')
+  })
+})
+
+describe('blocked children stop the parent', () => {
+  it(`refuses new children and marks the parent blocked once ${BLOCKED_CHILDREN_STOP_THRESHOLD} children are blocked`, async () => {
+    for (let i = 0; i < BLOCKED_CHILDREN_STOP_THRESHOLD; i++) {
+      const child = (await createChild(parentToken, parent.id, { title: `b${i}` })).body.task as Task
+      h.services.store.tasks.update(child.id, { orchestrationState: 'blocked' })
+    }
+
+    const rejected = await createChild(parentToken, parent.id, { title: 'more' })
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.message).toContain('報告')
+
+    const listed = await h.call('GET', API_PATHS.taskChildren(parent.id), { token: parentToken })
+    expect(listed.body.parent.orchestrationState).toBe('blocked')
+  })
+
+  it('does not stop the parent below the threshold', async () => {
+    const child = (await createChild(parentToken, parent.id)).body.task as Task
+    h.services.store.tasks.update(child.id, { orchestrationState: 'blocked' })
+    expect((await createChild(parentToken, parent.id, { title: 'ok' })).status).toBe(201)
+  })
+})
+
+describe('feedback', () => {
+  it('writes the message into a live child session and marks it rework', async () => {
+    const child = (await createChild(parentToken, parent.id, { presetId })).body.task as Task
+    const res = await h.call('POST', API_PATHS.taskChildFeedback(parent.id, child.id), { token: parentToken, body: { message: 'テストを足して' } })
+    expect(res.status).toBe(200)
+    expect(res.body.task.orchestrationState).toBe('rework')
+    expect(res.body.startedSessionId).toBeUndefined()
+  })
+
+  it('rejects feedback to a merged child', async () => {
+    const child = (await createChild(parentToken, parent.id)).body.task as Task
+    h.services.store.tasks.update(child.id, { orchestrationState: 'merged' })
+    const res = await h.call('POST', API_PATHS.taskChildFeedback(parent.id, child.id), { token: parentToken, body: { message: 'x' } })
+    expect(res.status).toBe(409)
+  })
+})

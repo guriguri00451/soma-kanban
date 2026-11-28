@@ -8,3 +8,4 @@ export { startSessionAndWaitUntilReady, SessionLaunchError, READY_QUIET_MS, READ
 export type { LaunchTiming, SessionLaunchFailure } from './launch.js'
 export { flattenForTerminal } from './terminal-text.js'
 export { TaskAutoRunner, type AutoRunOptions } from './auto-run.js'
+export { OrchestrationService, OrchestrationError, MAX_CONCURRENT_CHILDREN, BLOCKED_CHILDREN_STOP_THRESHOLD, type OrchestrationOptions } from './orchestration.js'

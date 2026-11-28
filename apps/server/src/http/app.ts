@@ -56,6 +56,22 @@ function errorResponse(c: Context, status: 400 | 413 | 401 | 403 | 404 | 500, co
 // 表記ゆれ（%2f・大文字小文字など）は fail closed（= hook トークンでは通さない）にする
 const HOOK_PATH_PATTERN = /^\/api\/hooks\/[A-Za-z0-9_-]+$/
 
+// 親（coordinator）の AI が、自分のセッションの hook トークンで子を操作するための経路。
+// マスタートークンをエージェントに渡さずに済むよう、この 4 つだけに限って hook トークンを通す。
+// 「その hook トークンのセッションが :parentId 自身のものか」はルート側（authorizeParent）で必ず確かめる
+const ID_SEGMENT = '[A-Za-z0-9_-]+'
+const ORCHESTRATION_HOOK_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
+  { method: 'POST', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/children$`) },
+  { method: 'GET', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/children$`) },
+  { method: 'POST', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/children/${ID_SEGMENT}/feedback$`) },
+  { method: 'POST', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/orchestration/merge$`) },
+]
+
+function isHookTokenRoute(method: string, pathname: string): boolean {
+  if (method === 'POST' && HOOK_PATH_PATTERN.test(pathname)) return true
+  return ORCHESTRATION_HOOK_ROUTES.some((route) => route.method === method && route.pattern.test(pathname))
+}
+
 /**
  * hooks のハンドラ用。本文の sessionId が、認証に使われた hook トークンのセッションと一致するか。
  * フル権限（マスター・セッショントークン）で認証されたリクエストは確認なしで true（hooks のテスト用）
@@ -136,7 +152,7 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
       const bearer = extractBearerToken(c.req.header('authorization'))
       if (!auth.isAuthorizedToken(bearer)) {
         const hook =
-          bearer !== undefined && method === 'POST' && HOOK_PATH_PATTERN.test(pathname)
+          bearer !== undefined && isHookTokenRoute(method, pathname)
             ? auth.hookTokens.verify(bearer)
             : undefined
         if (!hook) return errorResponse(c, 401, 'unauthorized', 'Authentication required')

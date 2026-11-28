@@ -3,3 +3,7 @@ export { scanRoot, syncScanRoot, resolveManualProject, type DiscoveredRepo } fro
 export {
   createWorktreeService, worktreeBaseDir, taskBranchName, ensureSomaExcluded, type WorktreeService,
 } from './worktree.js'
+export {
+  createIntegrationService, assertIntegrationBranch, assertAllowedIntegrationGit,
+  type IntegrationService, type IntegrationSource, type IntegrationOutcome,
+} from './integration.js'
