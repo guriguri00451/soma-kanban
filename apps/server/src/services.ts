@@ -3,7 +3,7 @@ import type { AuthContext } from './http/security/auth.js'
 import { createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
-import { SessionManager, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
+import { SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
 
@@ -22,6 +22,7 @@ export interface AppServices {
   worktrees: WorktreeService
   media: MediaStorage
   feedback: FeedbackService
+  autoRun: TaskAutoRunner
   /** sessions → play → status → store の順に止める。何度呼んでも同じ Promise を返す */
   shutdown(): Promise<void>
 }
@@ -36,6 +37,8 @@ export interface CreateServicesOptions {
   captureLauncher?: ConstructorParameters<typeof CaptureService>[0]['launch']
   /** テスト用。差し戻しで新しく起動したセッションの入力待ち時間 */
   feedbackLaunchTiming?: LaunchTiming
+  /** テスト用。In Progress への移動で自動起動したセッションの入力待ち時間 */
+  autoRunLaunchTiming?: LaunchTiming
   /** テスト用の ReviewWatcher / CaptureService の調整 */
   reviewOptions?: ReviewLifecycleOptions
 }
@@ -95,6 +98,10 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const worktrees = createWorktreeService()
   const media = new MediaStorage(store)
   const feedback = new FeedbackService({ store, sessions, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
+  const autoRun = new TaskAutoRunner({
+    store, sessions, publish: (message) => events.publish(message),
+    noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.autoRunLaunchTiming,
+  })
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
 
@@ -147,7 +154,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, feedback,
+    store, events, sessions, status, notifier, play, worktrees, media, feedback, autoRun,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }

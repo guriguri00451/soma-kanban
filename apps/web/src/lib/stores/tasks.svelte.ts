@@ -1,4 +1,4 @@
-import type { CreateTaskRequest, ServerMessage, Task, TaskColumn } from '@soma-kanban/shared'
+import type { CreateTaskRequest, ServerMessage, Task, TaskColumn, UpdateTaskRequest } from '@soma-kanban/shared'
 import type { ApiClient, ApiError } from '../api/client'
 import { toApiError } from './errors'
 import type { ProjectsStore } from './projects.svelte'
@@ -48,6 +48,18 @@ export class TasksStore {
     }
   }
 
+  async update(taskId: string, request: UpdateTaskRequest): Promise<Task | undefined> {
+    try {
+      const task = await this.#api.updateTask(taskId, request)
+      this.#upsert(task)
+      this.lastError = null
+      return task
+    } catch (error) {
+      this.lastError = toApiError(error)
+      return undefined
+    }
+  }
+
   /** 先に画面を動かし、API が失敗したらそのタスクだけ元の位置に戻す */
   async move(taskId: string, column: TaskColumn, order: number): Promise<void> {
     const before = this.items.find((task) => task.id === taskId)
@@ -62,6 +74,18 @@ export class TasksStore {
       const current = this.items.find((task) => task.id === taskId)
       if (current && current.column === column && current.order === order) this.#patch(taskId, previous)
       this.lastError = toApiError(error)
+    }
+  }
+
+  async remove(taskId: string): Promise<boolean> {
+    try {
+      await this.#api.deleteTask(taskId)
+      this.items = this.items.filter((task) => task.id !== taskId)
+      this.lastError = null
+      return true
+    } catch (error) {
+      this.lastError = toApiError(error)
+      return false
     }
   }
 

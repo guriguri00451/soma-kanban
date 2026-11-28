@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
-import { basename } from 'node:path'
+import { basename, isAbsolute } from 'node:path'
 import type { AgentPreset } from '@soma-kanban/shared'
-import { killProcessGroup } from '../sessions/pty.js'
+import { killProcessGroup, resolveExecutable } from '../sessions/pty.js'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
 export const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024
@@ -36,27 +36,43 @@ export class AgentRunError extends Error {
 }
 
 /**
+ * claude 以外は非対応。codex / gemini は、読み取り専用で非対話実行できる引数をこの環境の CLI で
+ * 確認できていない（推測した引数を渡すと、書き込みが許可されたまま動くおそれがある）。
+ * 再び対応させる条件: 実機で --help と読み取り専用の動作（書き込み・シェルが拒否されること）を確認し、
+ * そのフラグ組み立てを単体テストで固定できたとき。
  * プリセット自身の args は使わない。--dangerously-skip-permissions 等が入っていても
  * 読み取り専用の指定を壊されないようにするため。プロンプトは常に stdin。
  */
-function buildArgs(commandName: string): string[] | undefined {
+export function buildArgs(commandName: string): string[] | undefined {
   switch (commandName) {
     case 'claude':
-      // plan モードに加え、使えるツールを読み取り系だけに絞り、書き込み・実行系は明示的に拒否する
       return [
         '-p',
+        // cwd のリポジトリの .claude/settings.json の hooks を -p で走らせない・Read をリポジトリ内に閉じる・MCP を使わない
+        '--restricted',
+        '--strict-mcp-config',
+        '--permission-prompts', 'none',
+        '--no-session-persistence',
+        // plan モードに加え、使えるツールを読み取り系だけに絞り、書き込み・実行系は明示的に拒否する
         '--permission-mode', 'plan',
         '--tools', 'Read,Grep,Glob',
         '--disallowedTools', 'Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch',
       ]
-    case 'codex':
-      // 末尾の "-" は stdin からプロンプトを読む指定
-      return ['exec', '--sandbox', 'read-only', '-']
-    case 'gemini':
-      // 承認モードを指定しない非対話実行では、承認が要るツール（書き込み・シェル）は実行されない。stdin は -p に追記される
-      return ['-p', '']
     default:
       return undefined
+  }
+}
+
+/** 絶対パスか PATH 解決の素の名前だけ許可。cwd 基準の相対パスは、対象リポジトリ内の実行ファイルを起動しうるため拒否 */
+function resolveCommand(command: string, env: Record<string, string>, cwd: string): string {
+  if (command.includes('/')) {
+    if (!isAbsolute(command)) throw new UnsupportedAgentError()
+    return command
+  }
+  try {
+    return resolveExecutable(command, env, cwd)
+  } catch {
+    throw new AgentRunError('AI コマンドを起動できませんでした')
   }
 }
 
@@ -67,12 +83,19 @@ export function createRunAgent(limits: RunnerLimits = {}): RunAgent {
   return ({ preset, cwd, prompt }) => {
     const args = buildArgs(basename(preset.command))
     if (!args) return Promise.reject(new UnsupportedAgentError())
+    const env = { ...process.env, ...preset.env } as Record<string, string>
+    let file: string
+    try {
+      file = resolveCommand(preset.command, env, cwd)
+    } catch (error) {
+      return Promise.reject(error)
+    }
 
     return new Promise<string>((resolve, reject) => {
       // detached で新しいプロセスグループを作り、孫プロセスごと止められるようにする
-      const child = spawn(preset.command, args, {
+      const child = spawn(file, args, {
         cwd,
-        env: { ...process.env, ...preset.env },
+        env,
         detached: true,
         shell: false,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -116,6 +139,8 @@ export function createRunAgent(limits: RunnerLimits = {}): RunAgent {
       // 読み捨てないと子が stderr で詰まる。内容はエラー文言に出さない
       child.stderr.resume()
       child.on('close', (code) => {
+        // stdio を閉じて残った孫がいてもここで止める
+        killGroup()
         if (code === 0) finish(undefined, Buffer.concat(chunks).toString('utf8'))
         else finish(new AgentRunError('AI コマンドが失敗しました'))
       })

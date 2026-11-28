@@ -166,13 +166,21 @@ export class StatusEngine {
       this.store.tasks.move(task.id, task.column, task.order, { manual: false })
       return
     }
-    const target: TaskColumn | undefined =
-      aggregate === 'running' ? 'in_progress' : aggregate === 'exited' ? 'review' : undefined
+    const target = this.autoMoveTarget(aggregate, task.column)
     if (!target || task.column === target) return
     const moved = this.store.tasks.move(task.id, target, Number.MAX_SAFE_INTEGER, { manual: false })
     if (!moved) return
     const event = { taskId: moved.id, column: moved.column, order: moved.order }
     for (const listener of [...this.movedListeners]) listener(event)
+  }
+
+  private autoMoveTarget(aggregate: AggregateSessionStatus, current: TaskColumn): TaskColumn | undefined {
+    if (aggregate === 'running') return 'in_progress'
+    if (aggregate === 'exited') return 'review'
+    // 対話セッションは完了しても終了せず入力待ちになる。作業中の列にあるときだけ review へ送り、
+    // done など別の列にあるタスクを入力待ちだけで引き戻さない
+    if (aggregate === 'waiting' && current === 'in_progress') return 'review'
+    return undefined
   }
 
   private notifyOnce(session: Session, kind: NoticeKind): void {

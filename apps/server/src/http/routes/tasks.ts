@@ -22,7 +22,7 @@ const MAX_DESCRIPTION_LENGTH = 10_000
 const COLUMN_IDS: readonly TaskColumn[] = COLUMNS.map((column) => column.id)
 
 export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): void {
-  const { store, events, worktrees } = services
+  const { store, events, worktrees, autoRun } = services
 
   app.get(API_PATHS.tasks, (c) => {
     const projectId = optionalQueryId(c, 'projectId')
@@ -70,8 +70,11 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
     const body = await readJsonBody(c)
     const column = enumField(body, 'column', COLUMN_IDS)
     const order = nonNegativeIntField(body, 'order')
+    const previousColumn = found(store.tasks.get(id), 'タスク').column
     const task = found(store.tasks.move(id, column, order, { manual: true }), 'タスク')
     events.publish({ type: 'task:moved', taskId: task.id, column: task.column, order: task.order })
+    // 起動の入力待ちに数秒かかるので、移動のレスポンスは待たせない。失敗は notify で画面に出る
+    void autoRun.maybeStart(task, previousColumn)
     return c.json<MoveTaskResponse>({ task })
   })
 

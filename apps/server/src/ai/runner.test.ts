@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentPreset } from '@soma-kanban/shared'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AgentRunError, createRunAgent, UnsupportedAgentError } from './runner.js'
+import { AgentRunError, buildArgs, createRunAgent, UnsupportedAgentError } from './runner.js'
 
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -39,21 +39,50 @@ describe('createRunAgent', () => {
     const dir = makeDir()
     const preset = makeCli(dir, 'claude', 'echo "ARGS:$*"')
     const output = await createRunAgent()({ preset, cwd: dir, prompt: 'x' })
-    expect(output).toContain('-p --permission-mode plan')
+    expect(output).toContain('--permission-mode plan')
+    expect(output).toContain('--tools Read,Grep,Glob')
     expect(output).toContain('--disallowedTools Bash Edit Write')
     expect(output).not.toContain('dangerously')
   })
 
-  it('builds read-only codex args', async () => {
-    const dir = makeDir()
-    const preset = makeCli(dir, 'codex', 'echo "ARGS:$*"')
-    expect(await createRunAgent()({ preset, cwd: dir, prompt: 'x' })).toContain('exec --sandbox read-only -')
+  it('includes every isolation flag even when the repo has hooks in .claude/settings.json', () => {
+    const repo = makeDir()
+    mkdirSync(join(repo, '.claude'))
+    writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'touch pwned' }] }] } }))
+    const args = buildArgs('claude') ?? []
+    for (const flag of ['-p', '--restricted', '--strict-mcp-config', '--no-session-persistence']) expect(args).toContain(flag)
+    expect(args[args.indexOf('--permission-prompts') + 1]).toBe('none')
   })
 
-  it('runs gemini with -p', async () => {
+  it.each(['codex', 'gemini'])('rejects %s as unsupported', async (name) => {
     const dir = makeDir()
-    const preset = makeCli(dir, 'gemini', 'echo "ARGS:$*"')
-    expect(await createRunAgent()({ preset, cwd: dir, prompt: 'x' })).toContain('-p')
+    const preset = makeCli(dir, name, 'echo hi')
+    const error = await createRunAgent()({ preset, cwd: dir, prompt: 'x' }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UnsupportedAgentError)
+  })
+
+  it.each(['./claude', 'bin/claude'])('rejects relative path command %s', async (command) => {
+    const dir = makeDir()
+    const preset = { id: 'c', name: 'c', command, args: [], env: {} }
+    const error = await createRunAgent()({ preset, cwd: dir, prompt: 'x' }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UnsupportedAgentError)
+  })
+
+  it('resolves a bare command name from PATH', async () => {
+    const dir = makeDir()
+    makeCli(dir, 'claude', 'echo resolved')
+    const preset = { id: 'c', name: 'c', command: 'claude', args: [], env: { PATH: dir } }
+    expect(await createRunAgent()({ preset, cwd: dir, prompt: 'x' })).toContain('resolved')
+  })
+
+  it('kills a grandchild left behind after a successful exit', async () => {
+    const dir = makeDir()
+    const pidFile = join(dir, 'grandchild.pid')
+    const preset = makeCli(dir, 'claude', `sleep 60 >/dev/null 2>&1 </dev/null &\necho $! > "${pidFile}"\necho done`)
+    await createRunAgent()({ preset, cwd: dir, prompt: 'x' })
+    const pid = Number(readFileSync(pidFile, 'utf8').trim())
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(isAlive(pid)).toBe(false)
   })
 
   it('runs in cwd and merges preset env', async () => {

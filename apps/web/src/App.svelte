@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { CreateTaskRequest } from '@soma-kanban/shared'
+  import { COLUMNS, type CreateTaskRequest, type UpdateTaskRequest } from '@soma-kanban/shared'
   import { onDestroy, onMount } from 'svelte'
   import AppHeader from './features/board/AppHeader.svelte'
   import Board from './features/board/Board.svelte'
   import ErrorBanner, { type BannerError } from './features/board/ErrorBanner.svelte'
+  import EditTaskDialog from './features/board/EditTaskDialog.svelte'
   import NewTaskDialog, { type SubmitResult } from './features/board/NewTaskDialog.svelte'
   import NotificationCenter from './features/notify/NotificationCenter.svelte'
   import { startNotifyEffects } from './features/notify/notify-effects'
@@ -32,11 +33,15 @@
   type PanelKind = 'terminal' | 'play' | 'review'
 
   let isNewTaskOpen = $state(false)
+  let editingTaskId = $state<string | null>(null)
   let isSettingsOpen = $state(false)
   // 横のパネルは同時に 1 つだけ開く（ボードを隠さず、カードから続けて操作できるようにするため）
   let openPanel = $state<{ kind: PanelKind; taskId: string } | null>(null)
 
   const titleOf = (taskId: string) => stores.tasks.items.find((task) => task.id === taskId)?.title
+  const openTask = $derived(openPanel ? stores.tasks.items.find((task) => task.id === openPanel!.taskId) : undefined)
+  const openColumnLabel = $derived(COLUMNS.find((column) => column.id === openTask?.column)?.label)
+  const PANEL_KIND_LABELS: Record<PanelKind, string> = { terminal: 'ターミナル', play: 'プレイ', review: 'レビュー' }
   const open = (kind: PanelKind) => (taskId: string) => (openPanel = { kind, taskId })
   const closePanel = () => (openPanel = null)
 
@@ -65,6 +70,20 @@
     stores.tasks.lastError = null
     return { ok: false, message }
   }
+
+  async function updateTask(taskId: string, request: UpdateTaskRequest): Promise<SubmitResult> {
+    const task = await stores.tasks.update(taskId, request)
+    if (task) {
+      editingTaskId = null
+      return { ok: true }
+    }
+    const message = stores.tasks.lastError?.message ?? 'タスクを更新できませんでした'
+    stores.tasks.lastError = null
+    return { ok: false, message }
+  }
+
+  const editingTask = $derived(stores.tasks.items.find((task) => task.id === editingTaskId))
+
 
   // チャットの下書き用。ダイアログを閉じず、失敗はチャット側が固定文言で出すのでバナーには残さない
   async function createDraftTask(request: CreateTaskRequest): Promise<boolean> {
@@ -106,10 +125,21 @@
   </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
   <div class="main">
-    <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} />
+    <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={(taskId) => (editingTaskId = taskId)} />
 
     {#if openPanel}
       <aside class="drawer" aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル">
+        <header class="drawer-head" data-testid="drawer-head">
+          <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
+          <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
+          {#if openTask}
+            <p class="drawer-meta">
+              <span class="drawer-column">{openColumnLabel ?? openTask.column}</span>
+              {#if openTask.branch}<code class="drawer-branch">{openTask.branch}</code>{/if}
+            </p>
+          {/if}
+        </header>
+        <div class="drawer-body">
         <!-- key: 別のカード・別の種類へ切り替えたとき、前のパネルの状態を引き継がない -->
         {#key `${openPanel.kind}:${openPanel.taskId}`}
           {#if openPanel.kind === 'terminal'}
@@ -120,6 +150,7 @@
             <ReviewPanel taskId={openPanel.taskId} {stores} {api} onClose={closePanel} />
           {/if}
         {/key}
+        </div>
       </aside>
     {/if}
   </div>
@@ -132,6 +163,13 @@
       ai={stores.ai}
       {createDraftTask}
       onClose={() => (isNewTaskOpen = false)}
+    />
+  {/if}
+  {#if editingTask}
+    <EditTaskDialog
+      task={editingTask}
+      onSubmit={(request) => updateTask(editingTask.id, request)}
+      onClose={() => (editingTaskId = null)}
     />
   {/if}
   {#if isSettingsOpen}
@@ -170,8 +208,58 @@
     flex: none;
     width: min(62vw, calc(var(--dialog-width-wide) * 1.5));
     min-height: 0;
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
     background: var(--color-surface);
     border-left: var(--border-width) solid var(--color-border);
+  }
+
+  .drawer-head {
+    flex: none;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: var(--border-width) solid var(--color-border);
+    background: var(--color-surface-sunken);
+  }
+
+  .drawer-head > * {
+    margin: 0;
+  }
+
+  .drawer-kind {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+  }
+
+  .drawer-title {
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    overflow-wrap: anywhere;
+  }
+
+  .drawer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+  }
+
+  .drawer-column {
+    padding: 0 var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-pill);
+  }
+
+  .drawer-branch {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
 </style>

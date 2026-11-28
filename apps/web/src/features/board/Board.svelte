@@ -13,9 +13,10 @@
     onPlay: (taskId: string) => void
     onOpenTerminal: (taskId: string) => void
     onOpenReview: (taskId: string) => void
+    onEdit?: (taskId: string) => void
   }
 
-  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview }: Props = $props()
+  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit }: Props = $props()
 
   type ColumnItems = Record<TaskColumn, Task[]>
 
@@ -83,6 +84,15 @@
     if (stores.tasks.lastError === null) await stores.tasks.load()
   }
 
+  async function handleDelete(taskId: string): Promise<void> {
+    const task = stores.tasks.items.find((item) => item.id === taskId)
+    if (!task) return
+    // worktree とブランチはサーバ側で残す仕様なので、消えると誤解させない
+    const note = task.worktreePath === undefined ? '' : '\nworktree とブランチは残ります。'
+    if (!window.confirm(`「${task.title}」を削除しますか？実行中のセッションは停止されます。${note}`)) return
+    await stores.tasks.remove(taskId)
+  }
+
   const labelOf = (column: TaskColumn) => COLUMNS.find((c) => c.id === column)?.label ?? column
 </script>
 
@@ -130,6 +140,8 @@
                   {onPlay}
                   {onOpenTerminal}
                   {onOpenReview}
+                  onDelete={handleDelete}
+                  {onEdit}
                 />
               </div>
             {/each}

@@ -6,6 +6,7 @@
   import PresetsSection from './PresetsSection.svelte'
   import ProjectsSection from './ProjectsSection.svelte'
   import ScanRootsSection from './ScanRootsSection.svelte'
+  import ThemeSection from './ThemeSection.svelte'
 
   interface Props {
     api: ApiClient
@@ -28,6 +29,7 @@
       <ProjectsSection {api} {stores} />
       <PresetsSection {api} />
       <NotifySettings />
+      <ThemeSection />
     </div>
   </div>
 </div>

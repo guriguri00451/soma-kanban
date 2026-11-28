@@ -190,10 +190,34 @@ describe('auto move', () => {
     expect(columnOf(task.id)).toBe('review')
   })
 
-  it('does not move on waiting', () => {
+  it('moves in_progress to review when the session becomes waiting', () => {
     const task = newTask('t', 'in_progress')
     const id = newSession(task.id)
     transition(id, 'waiting')
+    expect(columnOf(task.id)).toBe('review')
+  })
+
+  it('stays in_progress while another session is still running', () => {
+    const task = newTask('t', 'in_progress')
+    const a = newSession(task.id)
+    newSession(task.id)
+    transition(a, 'waiting')
+    expect(columnOf(task.id)).toBe('in_progress')
+  })
+
+  it('does not pull a done task into review on waiting', () => {
+    const task = newTask('t', 'in_progress')
+    const id = newSession(task.id)
+    store.tasks.move(task.id, 'done', 0, { manual: false })
+    transition(id, 'waiting')
+    expect(columnOf(task.id)).toBe('done')
+  })
+
+  it('returns to in_progress when the user answers and it runs again', () => {
+    const task = newTask('t', 'in_progress')
+    const id = newSession(task.id)
+    transition(id, 'waiting')
+    transition(id, 'running')
     expect(columnOf(task.id)).toBe('in_progress')
   })
 
