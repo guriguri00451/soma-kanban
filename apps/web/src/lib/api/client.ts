@@ -29,6 +29,7 @@ import {
   type GetSessionLogsResponse,
   type ListAiRolesResponse,
   type ListChildTasksResponse,
+  type ListAttachmentsResponse,
   type ListMediaResponse,
   type ListPresetsResponse,
   type ListProjectsResponse,
@@ -52,6 +53,7 @@ import {
   type StopPlayResponse,
   type StopSessionResponse,
   type Task,
+  type TaskAttachment,
   type TaskChatRequest,
   type TaskChatResponse,
   type OrchestrationSettings,
@@ -68,6 +70,7 @@ import {
   type UpdatePresetResponse,
   type UpdateTaskRequest,
   type UpdateTaskResponse,
+  type UploadAttachmentResponse,
 } from '@soma-kanban/shared'
 
 export class ApiError extends Error {
@@ -120,6 +123,11 @@ export interface ApiClient {
 
   listMedia(taskId: string): Promise<Media[]>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
+
+  listAttachments(taskId: string): Promise<TaskAttachment[]>
+  /** 生の本文で送る（multipart ではない）。fileName は表示用 */
+  uploadAttachment(taskId: string, file: Blob, fileName: string): Promise<TaskAttachment>
+  deleteAttachment(taskId: string, attachmentId: string): Promise<void>
 
   taskChat(projectId: string, request: TaskChatRequest): Promise<TaskChatResponse>
   getAiContext(projectId: string): Promise<AiProjectContext>
@@ -199,7 +207,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   /** `isPublic` は認証不要の呼び出し（exchange）。Bearer を付けず、401 でも onUnauthorized を呼ばない */
   async function send(method: HttpMethod, path: string, body?: unknown, isPublic = false): Promise<Response> {
     const headers: Record<string, string> = {}
-    if (body !== undefined) headers['content-type'] = 'application/json'
+    const isRawBody = body instanceof Blob
+    if (isRawBody) headers['content-type'] = body.type || 'application/octet-stream'
+    else if (body !== undefined) headers['content-type'] = 'application/json'
     const token = isPublic ? undefined : options.getToken?.()
     if (token) headers.authorization = `Bearer ${token}`
     let response: Response
@@ -207,7 +217,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       response = await fetchImpl(path, {
         method,
         headers: Object.keys(headers).length > 0 ? headers : undefined,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : isRawBody ? body : JSON.stringify(body),
       })
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
@@ -279,6 +289,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
     createAnnotation: async (req) =>
       (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
+
+    listAttachments: async (taskId) =>
+      (await request<ListAttachmentsResponse>('GET', API_PATHS.taskAttachments(encodeId(taskId)))).attachments,
+    uploadAttachment: async (taskId, file, fileName) =>
+      (await request<UploadAttachmentResponse>('POST', withQuery(API_PATHS.taskAttachments(encodeId(taskId)), { fileName }), file)).attachment,
+    deleteAttachment: (taskId, attachmentId) =>
+      request<void>('DELETE', API_PATHS.taskAttachment(encodeId(taskId), encodeId(attachmentId))),
 
     taskChat: (projectId, req) => request<TaskChatResponse>('POST', API_PATHS.projectTaskChat(encodeId(projectId)), req),
     getAiContext: (projectId) => request<GetAiContextResponse>('GET', API_PATHS.projectAiContext(encodeId(projectId))),

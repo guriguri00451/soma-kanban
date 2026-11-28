@@ -173,4 +173,17 @@ describe('ApiClient auth', () => {
     await expect(api.getBlob('/api/media/m1')).rejects.toMatchObject({ name: 'ApiError', status: 401 })
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
+
+  it('uploads an attachment as a raw body with the file name in the query', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ attachment: { id: 'a1' } }, 201))
+    const api = createApiClient({ fetch: fetchMock })
+    const file = new File([new Uint8Array([1, 2])], 'my shot.png', { type: 'image/png' })
+
+    await api.uploadAttachment('t1', file, file.name)
+
+    const [path, init] = fetchMock.mock.calls[0]!
+    expect(path).toBe(`${API_PATHS.taskAttachments('t1')}?fileName=my+shot.png`)
+    expect(init.body).toBe(file)
+    expect(init.headers['content-type']).toBe('image/png')
+  })
 })

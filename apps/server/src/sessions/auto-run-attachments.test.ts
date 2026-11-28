@@ -6,12 +6,13 @@ import { TaskAutoRunner } from './auto-run.js'
 const task = { id: 't1', title: 'fix', description: 'desc', column: 'in_progress' } as Task
 const session = { id: 's1', taskId: 't1', presetId: 'p1', status: 'running' } as Session
 
-function setup(result: AttachmentPromptResult | undefined) {
+function setup(result: AttachmentPromptResult | undefined, startedTask: Task = task) {
   const written: string[] = []
   const notices: ServerMessage[] = []
+  const buildCalls: unknown[][] = []
   const runner = new TaskAutoRunner({
     store: {
-      tasks: { get: () => task },
+      tasks: { get: () => startedTask },
       sessions: { list: () => [] },
       presets: { get: () => ({ id: 'p1' }), list: () => [{ id: 'p1' }] },
     } as never,
@@ -23,9 +24,9 @@ function setup(result: AttachmentPromptResult | undefined) {
     } as never,
     publish: (message) => notices.push(message),
     launchTiming: { quietMs: 5, timeoutMs: 1000 },
-    attachmentPrompts: result ? { build: async () => result } : undefined,
+    attachmentPrompts: result ? { build: async (...args: unknown[]) => { buildCalls.push(args); return result } } : undefined,
   })
-  return { runner, written, notices }
+  return { runner, written, notices, buildCalls }
 }
 
 const start = (runner: TaskAutoRunner) => runner.maybeStart(task, 'todo')
@@ -71,5 +72,24 @@ describe('auto run prompt length', () => {
     const sent = written[0]!.slice(0, -1)
     expect(Array.from(sent).length).toBeLessThanOrEqual(4000)
     expect(sent.endsWith(imagePrompt)).toBe(true)
+  })
+})
+
+describe('auto run for a coordinator task with attachments', () => {
+  const coordinatorTask = { ...task, id: 't1', role: 'coordinator' } as Task
+  const imageResult: AttachmentPromptResult = { status: 'ready', prompt: 'Reference images: "/w/a.png"', count: 1 }
+
+  it('sends the coordinator prompt and does not append image paths', async () => {
+    const { runner, written } = setup(imageResult, coordinatorTask)
+    await runner.maybeStart(coordinatorTask, 'todo')
+    expect(written).toHaveLength(1)
+    expect(written[0]).toContain('/api/tasks/t1/children')
+    expect(written[0]).not.toContain('Reference images')
+  })
+
+  it('does not even build the attachment prompt for a coordinator', async () => {
+    const { runner, buildCalls } = setup(imageResult, coordinatorTask)
+    await runner.maybeStart(coordinatorTask, 'todo')
+    expect(buildCalls).toEqual([])
   })
 })

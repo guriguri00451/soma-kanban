@@ -17,7 +17,12 @@ async function bootstrap(): Promise<void> {
     // ?orch=family|empty|loading|error で親子表示のサンプルと子一覧の状態を出す（?orch だけなら family）
     const orch = params.get('orch')
     const orchMode = orch === null ? (params.has('orch') ? 'family' : undefined) : orch
-    const server = installMockApi(orchMode === 'family' || orchMode === 'empty' || orchMode === 'loading' || orchMode === 'error' ? orchMode : undefined)
+    // 添付画像の確認用: ?mock&uploadDelay=3000 で「送信中」、?mock&uploadFail で失敗を見られる
+    const server = installMockApi({
+      orchestration: orchMode === 'family' || orchMode === 'empty' || orchMode === 'loading' || orchMode === 'error' ? orchMode : undefined,
+      attachmentUploadDelayMs: Number(params.get('uploadDelay') ?? 0) || undefined,
+      shouldFailAttachmentUpload: params.has('uploadFail'),
+    })
     if (params.get('panel') === 'terminal') {
       const { default: TerminalHarness } = await import('./features/terminal/TerminalHarness.svelte')
       mount(TerminalHarness, { target })

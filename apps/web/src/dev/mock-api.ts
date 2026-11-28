@@ -14,6 +14,7 @@ import {
   type TaskColumn,
 } from '@soma-kanban/shared'
 import { addOrchestrationFixtures, createFixtures, type MockFixtures, type OrchestrationMockMode } from './fixtures'
+import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
 import { createMockTerminal } from './mock-terminal'
 
@@ -96,6 +97,10 @@ export interface MockServerOptions {
   childrenMode?: 'ok' | 'loading' | 'error'
   /** 再生成が 'generating' を返し続ける GET の回数。0 なら即 ready（既存の挙動） */
   generatingPolls?: number
+  /** 画像アップロードの待ち時間。「送信中」の表示を見るために開発時だけ長くする */
+  attachmentUploadDelayMs?: number
+  /** true のとき画像アップロードを 400 で失敗させる（エラー表示の確認用） */
+  shouldFailAttachmentUpload?: boolean
 }
 
 export function createMockServer(state: MockFixtures = createFixtures(), options: MockServerOptions = {}): MockServer {
@@ -145,7 +150,45 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
   }
 
   const readBody = async (init?: RequestInit): Promise<Record<string, unknown>> =>
-    init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+    init?.body && typeof init.body === 'string' ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+
+  const uploadedImages = new Map<string, Blob>()
+
+  async function handleAttachments(method: string, taskId: string, attachmentId: string | undefined, url: URL, init?: RequestInit): Promise<Response> {
+    const ofTask = () => state.attachments.filter((a) => a.taskId === taskId)
+    if (!state.tasks.some((t) => t.id === taskId)) return errorResponse('not_found', 'タスクが見つかりません')
+    if (!attachmentId) {
+      if (method === 'GET') return json(200, { attachments: ofTask() })
+      if (method === 'POST') {
+        if (options.attachmentUploadDelayMs) await new Promise((resolve) => setTimeout(resolve, options.attachmentUploadDelayMs))
+        if (options.shouldFailAttachmentUpload) return errorResponse('bad_request', 'PNG か JPEG の画像だけ添付できます')
+        if (ofTask().length >= 5) return errorResponse('conflict', '添付は 1 タスクにつき 5 枚までです')
+        const content = init?.body instanceof Blob ? init.body : new Blob()
+        const attachment = {
+          id: newId('att'),
+          taskId,
+          fileName: url.searchParams.get('fileName') ?? 'image',
+          mime: content.type === 'image/jpeg' ? ('image/jpeg' as const) : ('image/png' as const),
+          sizeBytes: content.size,
+          createdAt: new Date().toISOString(),
+        }
+        state.attachments.push(attachment)
+        uploadedImages.set(attachment.id, content)
+        return json(201, { attachment })
+      }
+    }
+    const attachment = ofTask().find((a) => a.id === attachmentId)
+    if (!attachment) return errorResponse('not_found', '添付画像が見つかりません')
+    if (method === 'GET') {
+      const index = state.attachments.indexOf(attachment)
+      return new Response(uploadedImages.get(attachment.id) ?? placeholderImage(index), { status: 200 })
+    }
+    if (method === 'DELETE') {
+      state.attachments = state.attachments.filter((a) => a.id !== attachment.id)
+      return new Response(null, { status: 204 })
+    }
+    return errorResponse('not_found', `モック未対応: ${method} ${url.pathname}`)
+  }
 
   async function handle(method: string, url: URL, init?: RequestInit): Promise<Response> {
     const path = url.pathname
@@ -255,6 +298,7 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
         break
       }
       case 'tasks': {
+        if (id && action === 'attachments') return handleAttachments(method, id, subAction, url, init)
         if (!id && method === 'GET') {
           const projectId = url.searchParams.get('projectId')
           return json(200, { tasks: state.tasks.filter((t) => projectId === null || t.projectId === projectId) })
@@ -380,13 +424,14 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
 }
 
 /** `fetch` と `WebSocket` をモックに差し替える（開発時の `?mock` 用） */
-export function installMockApi(orchestration?: OrchestrationMockMode): MockServer {
+export function installMockApi(options: MockServerOptions & { orchestration?: OrchestrationMockMode } = {}): MockServer {
+  const { orchestration, ...serverOptions } = options
   const base = createFixtures()
   const withOrchestration = orchestration === undefined ? base : addOrchestrationFixtures(base)
   // empty は「子がいない親」を見るためのモード。子だけを外す
   const state = orchestration === 'empty' ? { ...withOrchestration, tasks: withOrchestration.tasks.filter((t) => t.parentId === undefined) } : withOrchestration
   const childrenMode = orchestration === 'loading' || orchestration === 'error' ? orchestration : 'ok'
-  const server = createMockServer(state, { chatDelayMs: 600, childrenMode })
+  const server = createMockServer(state, { chatDelayMs: 600, childrenMode, ...serverOptions })
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
   return server

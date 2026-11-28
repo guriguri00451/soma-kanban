@@ -1,5 +1,6 @@
-import type { ServerMessage, Task } from '@soma-kanban/shared'
+import type { OrchestrationSettings, ServerMessage, Task } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
+import { buildCoordinatorPrompt } from './coordinator-prompt.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
 import type { SessionManager } from './manager.js'
 import type { AttachmentPromptBuilder } from '../attachments/delivery.js'
@@ -23,7 +24,9 @@ export interface AutoRunOptions {
   /** 送信後に呼ぶ。WS の入力と同じく StatusEngine.noteUserInput を渡す */
   noteUserInput?: (sessionId: string) => void
   launchTiming?: LaunchTiming
-  /** 渡すと、添付画像のパスを指示の後ろに足して 1 回の入力で送る */
+  /** 親（role=coordinator）の起動プリセットと、子に使わせるプリセットの案内に使う。無ければ枠は未設定として扱う */
+  orchestrationSettings?: { get(): Promise<OrchestrationSettings> }
+  /** 渡すと、添付画像のパスを指示の後ろに足して 1 回の入力で送る（通常タスクのみ。coordinator には足さない） */
   attachmentPrompts?: Pick<AttachmentPromptBuilder, 'build'>
 }
 
@@ -65,7 +68,9 @@ export class TaskAutoRunner {
     // 既に動いているエージェントがあれば、二重に起動して指示を重ねない
     if (history.some((session) => LIVE_STATUSES.includes(session.status))) return
 
-    const presetId = this.pickPresetId(history.at(-1)?.presetId)
+    const isCoordinator = task.role === 'coordinator'
+    const presets = isCoordinator ? (await this.options.orchestrationSettings?.get())?.presets ?? {} : {}
+    const presetId = this.pickPresetId(isCoordinator ? presets.coordinator : undefined, history.at(-1)?.presetId)
     if (!presetId) {
       this.warn(taskId, 'エージェントのプリセットが無いため、自動実行できません')
       return
@@ -77,14 +82,20 @@ export class TaskAutoRunner {
       this.warn(taskId, error instanceof SessionLaunchError ? FAILURE_MESSAGES[error.failure] : FAILURE_MESSAGES.start_failed)
       return
     }
-    const imagePrompt = await this.buildImagePrompt(taskId, presetId)
-    // 画像パスは途中で切れると読めなくなるので、削るのは指示の側。合計が上限に収まるようにする
-    const instructionBudget = Math.max(MAX_PROMPT_CHARS - (imagePrompt === '' ? 0 : Array.from(imagePrompt).length + 1), 0)
-    const prompt = flattenForTerminal(`${task.title} ${task.description}`, instructionBudget)
+    // coordinator には添付を足さない（ルール本文が長く、パスを足すと上限で削れうるため）
+    const text = isCoordinator ? buildCoordinatorPrompt({ task, presets }) : await this.buildTaskPrompt(task, presetId)
     // 末尾の \r はここで付ける 1 つだけ。本文は無害化済み・画像のパスは検査済みなので追加の Enter や制御入力を含められない。
     // 指示と画像を別々に送ると、2 回目が作業中の入力として積まれてしまうので 1 回にまとめる
-    sessions.write(sessionId, `${[prompt, imagePrompt].filter((part) => part !== '').join(' ')}\r`)
+    sessions.write(sessionId, `${text}\r`)
     this.options.noteUserInput?.(sessionId)
+  }
+
+  private async buildTaskPrompt(task: Task, presetId: string): Promise<string> {
+    const imagePrompt = await this.buildImagePrompt(task.id, presetId)
+    // 画像パスは途中で切れると読めなくなるので、削るのは指示の側。合計が上限に収まるようにする
+    const instructionBudget = Math.max(MAX_PROMPT_CHARS - (imagePrompt === '' ? 0 : Array.from(imagePrompt).length + 1), 0)
+    const instruction = flattenForTerminal(`${task.title} ${task.description}`, instructionBudget)
+    return [instruction, imagePrompt].filter((part) => part !== '').join(' ')
   }
 
   /** 渡せない場合は指示だけで続行し、理由を通知する（画像が無い・対象外のときは通知しない） */
@@ -96,9 +107,10 @@ export class TaskAutoRunner {
     return ''
   }
 
-  /** 直前のセッションのプリセット。消されていれば先頭のプリセット */
-  private pickPresetId(previousPresetId: string | undefined): string | undefined {
+  /** 設定済みの枠、無ければ直前のセッションのプリセット。どちらも消されていれば先頭のプリセット */
+  private pickPresetId(configuredPresetId: string | undefined, previousPresetId: string | undefined): string | undefined {
     const { presets } = this.options.store
+    if (configuredPresetId && presets.get(configuredPresetId)) return configuredPresetId
     if (previousPresetId && presets.get(previousPresetId)) return previousPresetId
     return presets.list()[0]?.id
   }

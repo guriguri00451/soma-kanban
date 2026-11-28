@@ -1,15 +1,20 @@
 <script lang="ts">
   import type { Task, UpdateTaskRequest } from '@soma-kanban/shared'
+  import type { ApiClient } from '../../lib/api/client'
+  import type { AttachmentsStore } from '../../lib/stores/attachments.svelte'
+  import AttachmentField from './attachments/AttachmentField.svelte'
   import { modal } from './modal'
   import type { SubmitResult } from './NewTaskDialog.svelte'
 
   interface Props {
     task: Task
     onSubmit: (request: UpdateTaskRequest) => Promise<SubmitResult>
+    /** 渡されたときだけ画像の添付欄を出す。追加・削除は保存を待たず即時に反映する */
+    attachments?: { api: ApiClient; store: AttachmentsStore }
     onClose: () => void
   }
 
-  let { task, onSubmit, onClose }: Props = $props()
+  let { task, onSubmit, attachments, onClose }: Props = $props()
 
   // 開いた時点の値を初期値にする（編集中に WS 等で task が更新されても入力を上書きしない）
   // svelte-ignore state_referenced_locally
@@ -59,6 +64,10 @@
         <span>説明</span>
         <textarea bind:value={description} rows="4" onkeydown={onDescriptionKeydown}></textarea>
       </label>
+
+      {#if attachments}
+        <AttachmentField api={attachments.api} store={attachments.store} taskId={task.id} />
+      {/if}
 
       {#if errorMessage}
         <p class="error" role="alert">{errorMessage}</p>
