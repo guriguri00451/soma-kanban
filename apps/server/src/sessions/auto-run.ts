@@ -70,8 +70,6 @@ export class TaskAutoRunner {
       this.warn(taskId, 'エージェントのプリセットが無いため、自動実行できません')
       return
     }
-    const prompt = flattenForTerminal(`${task.title} ${task.description}`, MAX_PROMPT_CHARS)
-
     let sessionId: string
     try {
       sessionId = (await startSessionAndWaitUntilReady(sessions, { taskId, presetId }, this.options.launchTiming)).id
@@ -80,6 +78,9 @@ export class TaskAutoRunner {
       return
     }
     const imagePrompt = await this.buildImagePrompt(taskId, presetId)
+    // 画像パスは途中で切れると読めなくなるので、削るのは指示の側。合計が上限に収まるようにする
+    const instructionBudget = Math.max(MAX_PROMPT_CHARS - (imagePrompt === '' ? 0 : Array.from(imagePrompt).length + 1), 0)
+    const prompt = flattenForTerminal(`${task.title} ${task.description}`, instructionBudget)
     // 末尾の \r はここで付ける 1 つだけ。本文は無害化済み・画像のパスは検査済みなので追加の Enter や制御入力を含められない。
     // 指示と画像を別々に送ると、2 回目が作業中の入力として積まれてしまうので 1 回にまとめる
     sessions.write(sessionId, `${[prompt, imagePrompt].filter((part) => part !== '').join(' ')}\r`)

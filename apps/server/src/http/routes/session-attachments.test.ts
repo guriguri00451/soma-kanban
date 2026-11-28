@@ -107,4 +107,36 @@ describe('POST /api/sessions/:id/attachments', () => {
 
     expect(fs.existsSync(copied)).toBe(false)
   })
+
+  it('still deletes the attachment when the workdir copy cannot be removed', async () => {
+    const { sessionId } = seedRunningSession('claude')
+    const attachment = (await upload()).body.attachment
+    await h.call('POST', API_PATHS.sessionAttachments(sessionId))
+    const copied = path.join(fs.realpathSync(repo), '.soma', 'attachments', `${attachment.id}.png`)
+    fs.rmSync(copied)
+    fs.mkdirSync(path.join(copied, 'inner'), { recursive: true }) // rm（非 recursive）は EISDIR/ENOTEMPTY で失敗する
+
+    const res = await h.call('DELETE', API_PATHS.taskAttachment(taskId, attachment.id))
+
+    expect(res.status).toBe(204)
+    expect(h.services.store.attachments.get(attachment.id)).toBeUndefined()
+  })
+
+  it('still deletes the task when a workdir copy cannot be removed', async () => {
+    const { sessionId } = seedRunningSession('claude')
+    const attachment = (await upload()).body.attachment
+    await h.call('POST', API_PATHS.sessionAttachments(sessionId))
+    h.services.store.sessions.updateStatus(sessionId, 'exited', { exitCode: 0 })
+    const copied = path.join(fs.realpathSync(repo), '.soma', 'attachments', `${attachment.id}.png`)
+    fs.rmSync(copied)
+    fs.mkdirSync(path.join(copied, 'inner'), { recursive: true })
+
+    expect((await h.call('DELETE', API_PATHS.task(taskId))).status).toBe(204)
+  })
+
+  it('does not create .soma/attachments just to clean up', async () => {
+    const attachment = (await upload()).body.attachment
+    await h.call('DELETE', API_PATHS.taskAttachment(taskId, attachment.id))
+    expect(fs.existsSync(path.join(repo, '.soma'))).toBe(false)
+  })
 })

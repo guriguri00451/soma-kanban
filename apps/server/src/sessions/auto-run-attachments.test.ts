@@ -57,3 +57,19 @@ describe('auto run with attachments', () => {
     expect(written).toEqual(['fix desc\r'])
   })
 })
+
+describe('auto run prompt length', () => {
+  it('keeps the whole input within MAX_PROMPT_CHARS by trimming the instruction, not the image paths', async () => {
+    const imagePrompt = `Reference images: "/w/${'a'.repeat(200)}.png"`
+    const { runner, written } = setup({ status: 'ready', prompt: imagePrompt, count: 1 })
+    task.description = 'x'.repeat(10_000)
+    try {
+      await start(runner)
+    } finally {
+      task.description = 'desc'
+    }
+    const sent = written[0]!.slice(0, -1)
+    expect(Array.from(sent).length).toBeLessThanOrEqual(4000)
+    expect(sent.endsWith(imagePrompt)).toBe(true)
+  })
+})

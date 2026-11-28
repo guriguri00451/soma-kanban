@@ -77,21 +77,43 @@ async function copyOne(source: string, destination: string, realWorkdir: string)
   await handle.close()
 }
 
-/** 添付・タスクの削除に合わせてコピーを消す。無い・作業ディレクトリが無いのは正常（worktree ごと消えている） */
+/**
+ * 添付・タスクの削除に合わせてコピーを消す。削除 API を止めないため、ここでは例外を投げない
+ * （無い・作業ディレクトリが無いのは正常。消せないファイルは警告だけ出して続ける）。
+ * ディレクトリは作らない: 掃除のために `.soma/attachments` を新規作成すると、worktree 削除後や git 管理外に残骸を作る
+ */
 export async function removeAttachmentCopies(
   workdir: string | undefined,
   attachments: ReadonlyArray<Pick<TaskAttachment, 'id' | 'mime'>>,
 ): Promise<void> {
   if (workdir === undefined) return
-  let realDir: string
-  try {
-    ;({ realDir } = await ensureSafeDirectory(workdir, ATTACHMENT_SEGMENTS))
-  } catch {
-    // 作業ディレクトリが無い／安全でないなら、触らない
-    return
-  }
+  const realDir = await resolveExistingAttachmentDir(workdir)
+  if (realDir === undefined) return
   for (const attachment of attachments) {
-    await fsp.rm(path.join(realDir, workdirFileName(attachment)), { force: true })
+    try {
+      await fsp.rm(path.join(realDir, workdirFileName(attachment)), { force: true })
+    } catch (error) {
+      // 絶対パスは出さず ID だけ残す。コピーが残っても次回の削除・worktree 削除で消える
+      console.warn(`[attachments] could not remove workdir copy of ${attachment.id}: ${errorCode(error)}`)
+    }
+  }
+}
+
+/** `.soma/attachments` が実在し、symlink を含まず作業ディレクトリ内にある場合だけ realpath を返す。何も作らない */
+async function resolveExistingAttachmentDir(workdir: string): Promise<string | undefined> {
+  try {
+    const realWorkdir = await fsp.realpath(workdir)
+    let current = workdir
+    for (const segment of ATTACHMENT_SEGMENTS) {
+      current = path.join(current, segment)
+      const stat = await fsp.lstat(current)
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined
+    }
+    const realDir = await fsp.realpath(current)
+    return realDir === path.join(realWorkdir, ...ATTACHMENT_SEGMENTS) ? realDir : undefined
+  } catch {
+    // 無い（ENOENT）・読めない場合は掃除する対象が無いのと同じ
+    return undefined
   }
 }
 
