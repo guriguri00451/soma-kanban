@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
   Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
-  ScanRoot, Session, SessionLog, SessionStatus, Stroke, Task, TaskColumn,
+  OrchestrationState, ScanRoot, Session, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
 } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
 
@@ -25,6 +25,9 @@ const toTask = (r: Row): Task => ({
   column: r.column_name, order: r.position, manualOverride: r.manual_override === 1,
   ...(r.branch !== null && { branch: r.branch }),
   ...(r.worktree_path !== null && { worktreePath: r.worktree_path }),
+  ...(r.parent_id !== null && { parentId: r.parent_id }),
+  ...(r.role !== null && { role: r.role }),
+  ...(r.orchestration_state !== null && { orchestrationState: r.orchestration_state }),
   createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const toSession = (r: Row): Session => ({
@@ -134,21 +137,35 @@ export function createTaskRepo(db: Db) {
       const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
       return row && toTask(row)
     },
-    create(input: { projectId: string; title: string; description?: string; branch?: string; worktreePath?: string }): Task {
+    /** 親の直下の子（作成順）。孫は持たない設計なので 1 階層だけ返す */
+    listChildren(parentId: string): Task[] {
+      return (db.prepare('SELECT * FROM tasks WHERE parent_id = ? ORDER BY created_at, id').all(parentId) as Row[]).map(toTask)
+    },
+    create(input: {
+      projectId: string; title: string; description?: string; branch?: string; worktreePath?: string
+      parentId?: string; role?: TaskRole; orchestrationState?: OrchestrationState
+    }): Task {
       const id = randomUUID()
       const timestamp = now()
       const position = idsInColumn(input.projectId, 'todo').length
-      db.prepare(`INSERT INTO tasks (id, project_id, title, description, column_name, position, manual_override, branch, worktree_path, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'todo', ?, 0, ?, ?, ?, ?)`)
-        .run(id, input.projectId, input.title, input.description ?? '', position, nul(input.branch), nul(input.worktreePath), timestamp, timestamp)
+      db.prepare(`INSERT INTO tasks (id, project_id, title, description, column_name, position, manual_override, branch, worktree_path,
+          parent_id, role, orchestration_state, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'todo', ?, 0, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, input.projectId, input.title, input.description ?? '', position, nul(input.branch), nul(input.worktreePath),
+          nul(input.parentId), nul(input.role), nul(input.orchestrationState), timestamp, timestamp)
       return this.get(id)!
     },
-    update(id: string, patch: { title?: string; description?: string; branch?: string; worktreePath?: string }): Task | undefined {
+    /** orchestrationState は null で解除（undefined は変更なし）。parentId / role は作成時に固定で更新しない */
+    update(id: string, patch: {
+      title?: string; description?: string; branch?: string; worktreePath?: string; orchestrationState?: OrchestrationState | null
+    }): Task | undefined {
       const current = this.get(id)
       if (!current) return undefined
-      const next = { ...current, ...patch }
-      db.prepare('UPDATE tasks SET title = ?, description = ?, branch = ?, worktree_path = ?, updated_at = ? WHERE id = ?')
-        .run(next.title, next.description, nul(next.branch), nul(next.worktreePath), now(), id)
+      const { orchestrationState: statePatch, ...rest } = patch
+      const next = { ...current, ...rest }
+      const state = statePatch === undefined ? current.orchestrationState : statePatch
+      db.prepare('UPDATE tasks SET title = ?, description = ?, branch = ?, worktree_path = ?, orchestration_state = ?, updated_at = ? WHERE id = ?')
+        .run(next.title, next.description, nul(next.branch), nul(next.worktreePath), nul(state), now(), id)
       return this.get(id)
     },
     delete(id: string): boolean {

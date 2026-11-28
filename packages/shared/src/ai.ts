@@ -1,3 +1,5 @@
+import { isChildTaskRole, type ChildTaskRole } from './models.js'
+
 /** タスクの title / description の長さ上限。apps/server/src/http/routes/tasks.ts の定数と同じ値に揃える */
 export const MAX_TASK_TITLE_LENGTH = 200
 export const MAX_TASK_DESCRIPTION_LENGTH = 10_000
@@ -10,10 +12,24 @@ export interface TaskChatMessage {
   content: string
 }
 
-/** AI が提案するタスクの下書き。作成はユーザーが選んで確定する */
+/** 親 1 つにつきの子の上限。並行実行の暴走を防ぐ */
+export const MAX_DRAFT_CHILDREN = 10
+
+/** 親の下書きにぶら下がる子。子同士の依存は持たない（独立して並行に進められるものだけを子にする） */
+export interface ChildTaskDraft {
+  title: string
+  description: string
+  role: ChildTaskRole
+}
+
+/**
+ * AI が提案するタスクの下書き。作成はユーザーが選んで確定する。
+ * children がある下書きは親（coordinator）で、子は 1 階層だけ。無ければ通常のタスク
+ */
 export interface TaskDraft {
   title: string
   description: string
+  children?: ChildTaskDraft[]
 }
 
 export const AI_CONTEXT_STATUSES = ['missing', 'generating', 'ready'] as const
@@ -52,15 +68,30 @@ export function isTaskChatMessage(value: unknown): value is TaskChatMessage {
   )
 }
 
-/** 長さ上限まで検証する。title は空でないこと */
-export function isTaskDraft(value: unknown): value is TaskDraft {
+function hasValidTitleAndDescription(value: Record<string, unknown>): boolean {
   return (
-    isRecord(value) &&
     typeof value.title === 'string' &&
     value.title.length > 0 &&
     value.title.length <= MAX_TASK_TITLE_LENGTH &&
     typeof value.description === 'string' &&
     value.description.length <= MAX_TASK_DESCRIPTION_LENGTH
+  )
+}
+
+export function isChildTaskDraft(value: unknown): value is ChildTaskDraft {
+  // 子の入れ子は許さない（children を持つ子は弾く）
+  return isRecord(value) && hasValidTitleAndDescription(value) && isChildTaskRole(value.role) && !('children' in value)
+}
+
+/** 長さ上限まで検証する。title は空でないこと。children は省略可（あれば 1〜MAX_DRAFT_CHILDREN 件） */
+export function isTaskDraft(value: unknown): value is TaskDraft {
+  if (!isRecord(value) || !hasValidTitleAndDescription(value)) return false
+  if (value.children === undefined) return true
+  return (
+    Array.isArray(value.children) &&
+    value.children.length >= 1 &&
+    value.children.length <= MAX_DRAFT_CHILDREN &&
+    value.children.every(isChildTaskDraft)
   )
 }
 

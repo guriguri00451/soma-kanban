@@ -1,0 +1,101 @@
+import type { ChildTaskRole, Session, Task } from './models.js'
+
+/** プリセットを割り当てる枠。final_review は役割ではなく、統合後の最終レビュー用の枠 */
+export const ORCHESTRATION_PRESET_SLOTS = ['coordinator', 'worker', 'investigator', 'final_review'] as const
+export type OrchestrationPresetSlot = (typeof ORCHESTRATION_PRESET_SLOTS)[number]
+
+/**
+ * 枠ごとに使う AgentPreset の ID。未指定の枠は UI で選ぶまで起動しない。
+ * モデルの切り替えは既存方式のまま、プリセットの args に `--model <id>` を入れて行う（スキーマ変更なし）
+ */
+export type OrchestrationPresetSettings = Partial<Record<OrchestrationPresetSlot, string>>
+
+export const ORCHESTRATION_MODEL_FAMILIES = ['sonnet', 'opus'] as const
+export type OrchestrationModelFamily = (typeof ORCHESTRATION_MODEL_FAMILIES)[number]
+
+/** 推奨のモデル系統。coordinator と実装は Sonnet、調査と最終レビューは Opus */
+export const RECOMMENDED_MODEL_FAMILIES: Readonly<Record<OrchestrationPresetSlot, OrchestrationModelFamily>> = {
+  coordinator: 'sonnet',
+  worker: 'sonnet',
+  investigator: 'opus',
+  final_review: 'opus',
+}
+
+export function isOrchestrationPresetSlot(value: unknown): value is OrchestrationPresetSlot {
+  return (ORCHESTRATION_PRESET_SLOTS as readonly unknown[]).includes(value)
+}
+
+/** 統合用ブランチの接頭辞。ブランチ名は `orch/<作業名>` */
+export const INTEGRATION_BRANCH_PREFIX = 'orch/'
+export const MAX_WORK_NAME_LENGTH = 64
+const WORK_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/
+
+/** git の ref として安全な作業名か（小文字英数とハイフン。`/` や `..` を含めない） */
+export function isValidWorkName(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_WORK_NAME_LENGTH && WORK_NAME_PATTERN.test(value)
+}
+
+export function integrationBranchName(workName: string): string {
+  if (!isValidWorkName(workName)) throw new Error(`Invalid work name: ${JSON.stringify(workName)}`)
+  return `${INTEGRATION_BRANCH_PREFIX}${workName}`
+}
+
+// ---- API 型（パスは api.ts の API_PATHS） ----
+
+/** POST /api/tasks/:parentId/children */
+export interface CreateChildTaskRequest {
+  title: string
+  description?: string
+  role: ChildTaskRole
+  /** 省略時は true（子は親と別の worktree で作業させる） */
+  createWorktree?: boolean
+}
+export type CreateChildTaskResponse = { task: Task }
+
+/** 子 1 件の現在の状態。親が進捗を読むための要約 */
+export interface ChildTaskStatus {
+  task: Task
+  /** 最新のセッション。まだ起動していなければ無い */
+  latestSession?: Session
+  /** 最新セッションの出力の末尾（判断材料用。長さはサーバが丸める） */
+  outputTail?: string
+}
+
+/** GET /api/tasks/:parentId/children */
+export type ListChildTasksResponse = { parent: Task; children: ChildTaskStatus[] }
+
+/** POST /api/tasks/:parentId/children/:childId/feedback（子への差し戻し） */
+export interface SendChildFeedbackRequest {
+  message: string
+}
+export interface SendChildFeedbackResponse {
+  task: Task
+  /** 実行中のセッションが無く、差し戻しのために新しく起動したセッションの ID */
+  startedSessionId?: string
+}
+
+/** POST /api/tasks/:parentId/orchestration/merge（子のブランチを `orch/<workName>` へマージ） */
+export interface MergeChildrenRequest {
+  workName: string
+  /** 省略時は、マージ可能な（merged / failed でない）子すべて */
+  childIds?: string[]
+}
+export interface MergeChildOutcome {
+  childId: string
+  result: 'merged' | 'conflict' | 'skipped'
+  /** conflict / skipped の理由 */
+  reason?: string
+}
+export interface MergeChildrenResponse {
+  /** 統合先ブランチ（`orch/<workName>`） */
+  branch: string
+  outcomes: MergeChildOutcome[]
+}
+
+/** GET・PUT /api/orchestration/settings */
+export interface OrchestrationSettings {
+  presets: OrchestrationPresetSettings
+}
+export type GetOrchestrationSettingsResponse = OrchestrationSettings
+export type UpdateOrchestrationSettingsRequest = OrchestrationSettings
+export type UpdateOrchestrationSettingsResponse = OrchestrationSettings

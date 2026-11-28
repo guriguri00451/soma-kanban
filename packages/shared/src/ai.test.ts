@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_DRAFT_CHILDREN,
   MAX_TASK_DESCRIPTION_LENGTH,
   MAX_TASK_TITLE_LENGTH,
   isAiProjectContext,
@@ -107,5 +108,34 @@ describe('AI API paths', () => {
   })
   it('exposes the roles path', () => {
     expect(API_PATHS.aiRoles).toBe('/api/ai/roles')
+  })
+})
+
+describe('isTaskDraft with children', () => {
+  const child = { title: 'c', description: '', role: 'worker' }
+
+  it('returns true for a parent with independent children', () => {
+    expect(isTaskDraft({ title: 'p', description: '', children: [child, { ...child, role: 'investigator' }] })).toBe(true)
+  })
+  it('returns false for an empty children array', () => {
+    expect(isTaskDraft({ title: 'p', description: '', children: [] })).toBe(false)
+  })
+  it('returns true at MAX_DRAFT_CHILDREN and false above it', () => {
+    const make = (n: number) => ({ title: 'p', description: '', children: Array.from({ length: n }, () => child) })
+    expect(isTaskDraft(make(MAX_DRAFT_CHILDREN))).toBe(true)
+    expect(isTaskDraft(make(MAX_DRAFT_CHILDREN + 1))).toBe(false)
+  })
+  it('returns false for a child with coordinator or unknown role', () => {
+    expect(isTaskDraft({ title: 'p', description: '', children: [{ ...child, role: 'coordinator' }] })).toBe(false)
+    expect(isTaskDraft({ title: 'p', description: '', children: [{ ...child, role: undefined }] })).toBe(false)
+  })
+  it('returns false for a nested child', () => {
+    expect(isTaskDraft({ title: 'p', description: '', children: [{ ...child, children: [child] }] })).toBe(false)
+  })
+  it('returns false for an over-long child title', () => {
+    expect(isTaskDraft({ title: 'p', description: '', children: [{ ...child, title: 'a'.repeat(MAX_TASK_TITLE_LENGTH + 1) }] })).toBe(false)
+  })
+  it('returns false when children is not an array', () => {
+    expect(isTaskDraft({ title: 'p', description: '', children: 'x' })).toBe(false)
   })
 })

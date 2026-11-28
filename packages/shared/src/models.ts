@@ -6,6 +6,32 @@ export type MediaKind = 'image' | 'video'
 export type MediaSource = 'capture' | 'agent'
 export type ProjectSource = 'scan' | 'manual'
 
+export const TASK_ROLES = ['coordinator', 'worker', 'investigator'] as const
+/** 親子タスクでの役割。role が無いタスクは通常のタスク */
+export type TaskRole = (typeof TASK_ROLES)[number]
+
+/** 子に割り当てられる役割（coordinator は親だけが持つ） */
+export const CHILD_TASK_ROLES = ['worker', 'investigator'] as const
+export type ChildTaskRole = (typeof CHILD_TASK_ROLES)[number]
+
+/**
+ * オーケストレーション上の進行状態。ボードの列（TaskColumn）とは独立に持つ。
+ * blocked: 子が判断待ち・外部要因で止まっていて、親の対応が要る
+ * rework: 差し戻しを受けて作業をやり直している
+ */
+export const ORCHESTRATION_STATES = ['pending', 'running', 'blocked', 'rework', 'merged', 'failed'] as const
+export type OrchestrationState = (typeof ORCHESTRATION_STATES)[number]
+
+export function isTaskRole(value: unknown): value is TaskRole {
+  return (TASK_ROLES as readonly unknown[]).includes(value)
+}
+export function isChildTaskRole(value: unknown): value is ChildTaskRole {
+  return (CHILD_TASK_ROLES as readonly unknown[]).includes(value)
+}
+export function isOrchestrationState(value: unknown): value is OrchestrationState {
+  return (ORCHESTRATION_STATES as readonly unknown[]).includes(value)
+}
+
 export interface Project {
   id: string
   name: string
@@ -41,6 +67,10 @@ export interface Task {
   manualOverride: boolean
   branch?: string
   worktreePath?: string
+  /** 親（coordinator）のタスク ID。親が削除されると外れる（子の作業成果は残すため） */
+  parentId?: string
+  role?: TaskRole
+  orchestrationState?: OrchestrationState
   createdAt: string
   updatedAt: string
 }

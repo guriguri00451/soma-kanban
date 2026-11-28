@@ -89,4 +89,16 @@ export const migrations: Migration[] = [
     // 既存プロジェクトは今まで通り見えるよう、既定は 1（Active）
     sql: `ALTER TABLE projects ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;`,
   },
+  {
+    version: 3,
+    // 親削除は SET NULL: 子の作業成果（ブランチ・worktree）を巻き込んで消さないため。
+    // role / orchestration_state は NULL = 通常のタスク（既存行はそのまま通常タスクになる）
+    sql: `
+      ALTER TABLE tasks ADD COLUMN parent_id TEXT REFERENCES tasks(id) ON DELETE SET NULL;
+      ALTER TABLE tasks ADD COLUMN role TEXT CHECK (role IN ('coordinator','worker','investigator'));
+      ALTER TABLE tasks ADD COLUMN orchestration_state TEXT
+        CHECK (orchestration_state IN ('pending','running','blocked','rework','merged','failed'));
+      CREATE INDEX idx_tasks_parent ON tasks(parent_id);
+    `,
+  },
 ]

@@ -27,6 +27,11 @@ export const API_PATHS = {
   taskSessions: (taskId: string) => `/api/tasks/${taskId}/sessions`,
   taskMedia: (taskId: string) => `/api/tasks/${taskId}/media`,
 
+  taskChildren: (parentId: string) => `/api/tasks/${parentId}/children`,
+  taskChildFeedback: (parentId: string, childId: string) => `/api/tasks/${parentId}/children/${childId}/feedback`,
+  taskOrchestrationMerge: (parentId: string) => `/api/tasks/${parentId}/orchestration/merge`,
+  orchestrationSettings: '/api/orchestration/settings',
+
   sessions: '/api/sessions',
   session: (sessionId: string) => `/api/sessions/${sessionId}`,
   sessionStop: (sessionId: string) => `/api/sessions/${sessionId}/stop`,

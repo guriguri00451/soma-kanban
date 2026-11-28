@@ -5,6 +5,8 @@ import { createRequire } from 'node:module'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Task } from '@soma-kanban/shared'
 import { openStore, type Store } from './index.js'
+import { openDatabase } from './db.js'
+import { migrations } from './migrations.js'
 
 let home: string
 let store: Store
@@ -84,6 +86,51 @@ describe('tasks', () => {
     seedTask(p2.id, 'y')
     expect(store.tasks.list({ projectId: p1.id }).map((t) => t.title)).toEqual(['x'])
     expect(store.tasks.list()).toHaveLength(2)
+  })
+
+  describe('parent / child', () => {
+    it('stores parentId, role and orchestrationState, and lists children of a parent only', () => {
+      const p = seedProject()
+      const parent = store.tasks.create({ projectId: p.id, title: 'parent', role: 'coordinator', orchestrationState: 'running' })
+      const child = store.tasks.create({ projectId: p.id, title: 'child', parentId: parent.id, role: 'worker', orchestrationState: 'pending' })
+      seedTask(p.id, 'unrelated')
+      expect(store.tasks.get(child.id)).toMatchObject({ parentId: parent.id, role: 'worker', orchestrationState: 'pending' })
+      expect(store.tasks.listChildren(parent.id).map((t) => t.id)).toEqual([child.id])
+      expect(store.tasks.listChildren(child.id)).toEqual([])
+    })
+
+    it('leaves the three fields absent on an ordinary task', () => {
+      const task = seedTask(seedProject().id, 'plain')
+      expect(task).not.toHaveProperty('parentId')
+      expect(task).not.toHaveProperty('role')
+      expect(task).not.toHaveProperty('orchestrationState')
+    })
+
+    it('updates orchestrationState, keeps it when omitted, and clears it with null', () => {
+      const p = seedProject()
+      const parent = store.tasks.create({ projectId: p.id, title: 'parent', role: 'coordinator' })
+      const child = store.tasks.create({ projectId: p.id, title: 'c', parentId: parent.id, role: 'worker', orchestrationState: 'running' })
+      expect(store.tasks.update(child.id, { orchestrationState: 'blocked' })?.orchestrationState).toBe('blocked')
+      expect(store.tasks.update(child.id, { title: 'c2' })).toMatchObject({ title: 'c2', orchestrationState: 'blocked' })
+      expect(store.tasks.update(child.id, { orchestrationState: null })).not.toHaveProperty('orchestrationState')
+    })
+
+    it('detaches children (keeps them) when the parent is deleted', () => {
+      const p = seedProject()
+      const parent = store.tasks.create({ projectId: p.id, title: 'parent', role: 'coordinator' })
+      const child = store.tasks.create({ projectId: p.id, title: 'c', parentId: parent.id, role: 'worker' })
+      store.tasks.delete(parent.id)
+      const kept = store.tasks.get(child.id)
+      expect(kept).toBeDefined()
+      expect(kept).not.toHaveProperty('parentId')
+    })
+
+    it('rejects an unknown role, an unknown state and a missing parent', () => {
+      const p = seedProject()
+      expect(() => store.tasks.create({ projectId: p.id, title: 'x', role: 'boss' as never })).toThrow()
+      expect(() => store.tasks.create({ projectId: p.id, title: 'x', orchestrationState: 'zzz' as never })).toThrow()
+      expect(() => store.tasks.create({ projectId: p.id, title: 'x', parentId: 'missing' })).toThrow()
+    })
   })
 
   describe('move', () => {
@@ -279,6 +326,26 @@ describe('persistence and cascade', () => {
 })
 
 describe('migrations', () => {
+  it('upgrades a v2 database to v3 keeping existing tasks as ordinary tasks', () => {
+    store.close()
+    const upgradeHome = path.join(home, 'upgrade')
+    const v2 = openDatabase(upgradeHome, migrations.filter((m) => m.version <= 2))
+    v2.exec(`INSERT INTO projects (id, name, path, source) VALUES ('p', 'p', '/p', 'manual');
+      INSERT INTO tasks (id, project_id, title, column_name, position, created_at, updated_at)
+      VALUES ('t', 'p', 'old', 'todo', 0, 'x', 'x')`)
+    v2.close()
+    const upgraded = openStore({ home: upgradeHome })
+    try {
+      const task = upgraded.tasks.get('t')
+      expect(task).toMatchObject({ id: 't', title: 'old' })
+      expect(task).not.toHaveProperty('parentId')
+      expect(task).not.toHaveProperty('role')
+    } finally {
+      upgraded.close()
+    }
+    store = openStore({ home })
+  })
+
   it('fails with a clear message when the database is newer than the code', () => {
     store.close()
     const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
