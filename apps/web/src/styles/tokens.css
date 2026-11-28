@@ -93,6 +93,8 @@
   --color-warning-bg: #fdf3e0;
   --color-success-bg: #e6f5ec;
   --color-accent-bg: #e8eefe;
+  --color-unread: #e5484d;
+  --unread-mark-size: 0.75rem;
   --color-focus-ring: #3b6ef5;
   --color-drop-target: #e8eefe;
   --color-status-running: #1f6feb;

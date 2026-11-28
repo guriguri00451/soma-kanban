@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { COLUMNS, type Task, type TaskColumn } from '@soma-kanban/shared'
+  import { type Task } from '@soma-kanban/shared'
   import { dndzone, SOURCES, TRIGGERS, type DndEvent } from 'svelte-dnd-action'
   import { flip } from 'svelte/animate'
   import type { Stores } from '../../lib/stores'
@@ -18,7 +18,17 @@
 
   let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit }: Props = $props()
 
-  type ColumnItems = Record<TaskColumn, Task[]>
+  /**
+   * 画面に出す列。review は列にせず In Progress に同居させ、カードの未読マークで見分ける。
+   * DB / サーバ側の `review` は自動遷移（セッション待機 → レビュー待ち）に使うので残している
+   */
+  const BOARD_COLUMNS = [
+    { id: 'todo', label: 'Todo' },
+    { id: 'in_progress', label: 'In Progress' },
+    { id: 'done', label: 'Done' },
+  ] as const
+  type BoardColumn = (typeof BOARD_COLUMNS)[number]['id']
+  type ColumnItems = Record<BoardColumn, Task[]>
 
   /** ドラッグ中だけ、ライブラリが返す仮の並びを表示に使う。null のときはストアの内容をそのまま出す */
   let dragOverride = $state<ColumnItems | null>(null)
@@ -29,8 +39,7 @@
 
   const storeColumns = $derived<ColumnItems>({
     todo: stores.tasks.byColumn('todo'),
-    in_progress: stores.tasks.byColumn('in_progress'),
-    review: stores.tasks.byColumn('review'),
+    in_progress: [...stores.tasks.byColumn('in_progress'), ...stores.tasks.byColumn('review')],
     done: stores.tasks.byColumn('done'),
   })
   const columns = $derived(dragOverride ?? storeColumns)
@@ -40,12 +49,12 @@
   const isEmptyBoard = $derived(stores.tasks.items.length === 0)
   const hasProjects = $derived(stores.projects.activeItems.length > 0)
 
-  function handleConsider(column: TaskColumn, event: CustomEvent<DndEvent<Task>>): void {
+  function handleConsider(column: BoardColumn, event: CustomEvent<DndEvent<Task>>): void {
     dragOverride = { ...columns, [column]: event.detail.items }
     if (event.detail.info.trigger === TRIGGERS.DRAG_STOPPED) finishKeyboardDrag()
   }
 
-  function handleFinalize(column: TaskColumn, event: CustomEvent<DndEvent<Task>>): void {
+  function handleFinalize(column: BoardColumn, event: CustomEvent<DndEvent<Task>>): void {
     const { items, info } = event.detail
     // 移動元の列には、移動先の finalize の「後」に droppedIntoAnother が届く。移動先の commit が
     // dragOverride を解除したあとにここで上書きすると、解除されないまま古い並びが固まる。
@@ -93,7 +102,7 @@
     await stores.tasks.remove(taskId)
   }
 
-  const labelOf = (column: TaskColumn) => COLUMNS.find((c) => c.id === column)?.label ?? column
+  const labelOf = (column: BoardColumn) => BOARD_COLUMNS.find((c) => c.id === column)?.label ?? column
 </script>
 
 <section class="board" aria-label="ボード">
@@ -104,7 +113,7 @@
   {/if}
 
   <div class="columns">
-    {#each COLUMNS as column (column.id)}
+    {#each BOARD_COLUMNS as column (column.id)}
       {@const items = columns[column.id]}
       {@const count = items.filter((task) => !isShadowItem(task)).length}
       <section class="column" aria-labelledby="col-{column.id}" data-column={column.id}>
@@ -172,7 +181,7 @@
 
   .columns {
     display: grid;
-    grid-template-columns: repeat(4, minmax(var(--column-min-width), 1fr));
+    grid-template-columns: repeat(3, minmax(var(--column-min-width), 1fr));
     gap: var(--column-gap);
     flex: 1;
     min-height: 0;

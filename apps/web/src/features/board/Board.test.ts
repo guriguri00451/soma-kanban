@@ -25,10 +25,10 @@ const column = (id: TaskColumn) => document.querySelector<HTMLElement>(`[data-co
 const titlesIn = (id: TaskColumn) => Array.from(column(id).querySelectorAll('h3')).map((h) => h.textContent)
 
 describe('Board', () => {
-  it('shows the four columns in order', async () => {
+  it('shows the three columns in order (review is merged into In Progress)', async () => {
     await render()
     const headings = Array.from(document.querySelectorAll('h2')).map((h) => h.textContent)
-    expect(headings).toEqual(['Todo', 'In Progress', 'Review', 'Done'])
+    expect(headings).toEqual(['Todo', 'In Progress', 'Done'])
   })
 
   it('orders cards by task order within a column', async () => {
@@ -45,8 +45,8 @@ describe('Board', () => {
   it('shows the task count in each column header', async () => {
     await render()
     expect(document.querySelector('[data-testid="count-todo"]')?.textContent).toBe('3')
-    expect(document.querySelector('[data-testid="count-in_progress"]')?.textContent).toBe('3')
-    expect(document.querySelector('[data-testid="count-review"]')?.textContent).toBe('2')
+    expect(document.querySelector('[data-testid="count-in_progress"]')?.textContent).toBe('5')
+    expect(document.querySelector('[data-testid="count-review"]')).toBeNull()
     expect(document.querySelector('[data-testid="count-done"]')?.textContent).toBe('2')
   })
 
@@ -87,6 +87,14 @@ describe('Board', () => {
     expect(document.querySelector('[data-testid="empty-guide"]')?.textContent).toContain('設定でプロジェクトを追加するか Active に')
   })
 
+  it('lists review tasks in the In Progress column with an unread mark', async () => {
+    await render()
+    const cards = Array.from(column('in_progress').querySelectorAll('article'))
+    const unreadTitles = cards.filter((card) => card.querySelector('[data-testid="unread-mark"]')).map((card) => card.querySelector('h3')?.textContent)
+    expect(unreadTitles).toEqual(['Contact form validation', 'ステージ2のタイルマップ'])
+    expect(cards).toHaveLength(5)
+  })
+
   it('guides the user to create a task when projects exist but no tasks', async () => {
     const fixtures = createFixtures()
     fixtures.tasks = []
@@ -96,13 +104,13 @@ describe('Board', () => {
 
   it('moves the task via the store when the zone reports a drop into another column', async () => {
     const { stores, server } = await render()
-    const reviewZone = column('review').querySelector('.zone')!
-    const items = [...stores.tasks.byColumn('review'), stores.tasks.items.find((t) => t.id === 't-2')!]
-    reviewZone.dispatchEvent(
+    const doneZone = column('done').querySelector('.zone')!
+    const items = [...stores.tasks.byColumn('done'), stores.tasks.items.find((t) => t.id === 't-2')!]
+    doneZone.dispatchEvent(
       new CustomEvent('finalize', { detail: { items, info: { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' } } }),
     )
-    await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === 't-2')).toMatchObject({ column: 'review' }))
-    await vi.waitFor(() => expect(titlesIn('review')).toContain('Fix the hero section on mobile'))
+    await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === 't-2')).toMatchObject({ column: 'done' }))
+    await vi.waitFor(() => expect(titlesIn('done')).toContain('Fix the hero section on mobile'))
   })
 
   it('does not call the API when a card is dropped back where it was', async () => {
@@ -152,14 +160,14 @@ describe('Board', () => {
       const { stores, server } = await render()
       const task = stores.tasks.items.find((t) => t.id === 't-2')!
       const originItems = stores.tasks.byColumn('todo').filter((t) => t.id !== 't-2')
-      fire('review', 'finalize', [...stores.tasks.byColumn('review'), task], { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' })
+      fire('done', 'finalize', [...stores.tasks.byColumn('done'), task], { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' })
       fire('todo', 'finalize', originItems, { id: 't-2', trigger: 'droppedIntoAnother', source: 'pointer' })
-      await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === 't-2')).toMatchObject({ column: 'review' }))
-      await vi.waitFor(() => expect(titlesIn('review')).toContain(task.title))
+      await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === 't-2')).toMatchObject({ column: 'done' }))
+      await vi.waitFor(() => expect(titlesIn('done')).toContain(task.title))
 
       stores.tasks.handleMessage({ type: 'task:moved', taskId: 't-2', column: 'in_progress', order: 0 })
       await tick()
-      expect(titlesIn('review')).not.toContain(task.title)
+      expect(titlesIn('done')).not.toContain(task.title)
       expect(titlesIn('in_progress')).toContain(task.title)
     })
 
@@ -179,12 +187,12 @@ describe('Board', () => {
       const { stores, server } = await render()
       const task = stores.tasks.items.find((t) => t.id === 't-2')!
       server.failNext('POST /api/tasks/t-2/move', 'internal_error' as never, 'boom')
-      fire('review', 'finalize', [...stores.tasks.byColumn('review'), task], { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' })
+      fire('done', 'finalize', [...stores.tasks.byColumn('done'), task], { id: 't-2', trigger: 'droppedIntoZone', source: 'pointer' })
       fire('todo', 'finalize', stores.tasks.byColumn('todo').filter((t) => t.id !== 't-2'), { id: 't-2', trigger: 'droppedIntoAnother', source: 'pointer' })
       await vi.waitFor(() => expect(stores.tasks.lastError).not.toBeNull())
       await tick()
       expect(titlesIn('todo')).toContain(task.title)
-      expect(titlesIn('review')).not.toContain(task.title)
+      expect(titlesIn('done')).not.toContain(task.title)
 
       stores.tasks.handleMessage({ type: 'task:moved', taskId: 't-2', column: 'done', order: 0 })
       await tick()
