@@ -16,17 +16,21 @@
 
   $effect(() => closeButton?.focus())
 
-  function onKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return
-    // 親ダイアログの Esc（ダイアログごと閉じる）に渡さず、拡大表示だけ閉じる
-    event.preventDefault()
-    event.stopPropagation()
-    onClose()
+  // Svelte の onkeydown は上位でまとめて受ける（委譲）ので、親ダイアログの素のリスナーより後に動いてしまう。
+  // 親の Esc（ダイアログごと閉じる）より先に止めるため、素のリスナーで付ける
+  function handleEscape(node: HTMLElement) {
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
+    node.addEventListener('keydown', onKeydown)
+    return { destroy: () => node.removeEventListener('keydown', onKeydown) }
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="lightbox" role="dialog" aria-modal="true" aria-label="画像の拡大: {alt}" tabindex="-1" onkeydown={onKeydown}>
+<div class="lightbox" role="dialog" aria-modal="true" aria-label="画像の拡大: {alt}" tabindex="-1" use:handleEscape>
   <button type="button" class="backdrop" aria-label="拡大を閉じる" tabindex="-1" onclick={onClose}></button>
   <div class="frame">
     <BlobImage {alt} {api} {path} {file} />

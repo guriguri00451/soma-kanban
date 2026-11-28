@@ -95,3 +95,17 @@ describe('TaskCard', () => {
     expect(document.querySelector('.placeholder')).not.toBeNull()
   })
 })
+
+describe('TaskCard attachment badge', () => {
+  it('shows the attachment count', () => {
+    render({ attachmentCount: 3 })
+    const badge = document.querySelector('[data-testid="attachment-badge"]')!
+    expect(badge.textContent?.trim()).toBe('3')
+    expect(badge.getAttribute('aria-label')).toBe('添付画像 3 枚')
+  })
+
+  it('hides the badge when there are no attachments', () => {
+    render({ attachmentCount: 0 })
+    expect(document.querySelector('[data-testid="attachment-badge"]')).toBeNull()
+  })
+})
