@@ -22,11 +22,13 @@ import {
   type CreateTaskRequest,
   type CreateTaskResponse,
   type GetAiContextResponse,
+  type GetOrchestrationSettingsResponse,
   type GetPlayConfigResponse,
   type GetPlayOutputResponse,
   type GetPlayStateResponse,
   type GetSessionLogsResponse,
   type ListAiRolesResponse,
+  type ListChildTasksResponse,
   type ListMediaResponse,
   type ListPresetsResponse,
   type ListProjectsResponse,
@@ -52,6 +54,7 @@ import {
   type Task,
   type TaskChatRequest,
   type TaskChatResponse,
+  type OrchestrationSettings,
   type UpdateAiContextRequest,
   type UpdateAiContextResponse,
   type UpdateAiRolesRequest,
@@ -59,6 +62,7 @@ import {
   type UpdatePlayConfigRequest,
   type UpdateProjectRequest,
   type UpdateProjectResponse,
+  type UpdateOrchestrationSettingsResponse,
   type UpdatePlayConfigResponse,
   type UpdatePresetRequest,
   type UpdatePresetResponse,
@@ -93,6 +97,9 @@ export interface ApiClient {
   moveTask(taskId: string, request: MoveTaskRequest): Promise<Task>
   deleteTask(taskId: string): Promise<void>
   cleanupWorktrees(request: CleanupWorktreesRequest): Promise<CleanupWorktreesResponse>
+  listChildTasks(parentId: string): Promise<ListChildTasksResponse>
+  getOrchestrationSettings(): Promise<OrchestrationSettings>
+  updateOrchestrationSettings(request: OrchestrationSettings): Promise<OrchestrationSettings>
 
   listSessions(query?: { taskId?: string }): Promise<Session[]>
   startSession(request: StartSessionRequest): Promise<Session>
@@ -248,6 +255,11 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       (await request<StopSessionResponse>('POST', API_PATHS.sessionStop(encodeId(sessionId)))).session,
     getSessionLogs: async (sessionId, query = {}) =>
       (await request<GetSessionLogsResponse>('GET', withQuery(API_PATHS.sessionLogs(encodeId(sessionId)), { afterSeq: query.afterSeq }))).logs,
+
+    listChildTasks: (parentId) => request<ListChildTasksResponse>('GET', API_PATHS.taskChildren(encodeId(parentId))),
+    getOrchestrationSettings: () => request<GetOrchestrationSettingsResponse>('GET', API_PATHS.orchestrationSettings),
+    updateOrchestrationSettings: (req) =>
+      request<UpdateOrchestrationSettingsResponse>('PUT', API_PATHS.orchestrationSettings, req),
 
     listPresets: async () => (await request<ListPresetsResponse>('GET', API_PATHS.presets)).presets,
     createPreset: async (req) => (await request<CreatePresetResponse>('POST', API_PATHS.presets, req)).preset,

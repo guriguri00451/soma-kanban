@@ -101,3 +101,45 @@ export function createFixtures(): MockFixtures {
     ],
   }
 }
+
+/** 親子表示の確認用（?mock&orch）。既存の件数に依存するテストを壊さないよう、既定のサンプルには足さない */
+export type OrchestrationMockMode = 'family' | 'empty' | 'loading' | 'error'
+
+export function addOrchestrationFixtures(fixtures: MockFixtures): MockFixtures {
+  const parent = task({
+    id: 't-parent',
+    projectId: 'p-site',
+    title: 'ポートフォリオのトップページを刷新する',
+    column: 'in_progress',
+    order: 2,
+    role: 'coordinator',
+    orchestrationState: 'running',
+    branch: 'orch/top-redesign',
+  })
+  const emptyParent = task({
+    id: 't-parent-empty',
+    projectId: 'p-game',
+    title: 'ステージ選択画面を作る（子はまだいない）',
+    column: 'todo',
+    order: 5,
+    role: 'coordinator',
+  })
+  const child = (id: string, title: string, partial: Partial<Task>) =>
+    task({ id, projectId: 'p-site', title, column: 'in_progress', order: 3, parentId: parent.id, ...partial })
+  const children = [
+    child('t-child-1', 'ヒーローセクションを実装する', { role: 'worker', orchestrationState: 'running', branch: 'task/hero' }),
+    child('t-child-2', 'フッターのリンクを実装する', { role: 'worker', orchestrationState: 'blocked', branch: 'task/footer' }),
+    child('t-child-3', '競合サイトの配色を調査する', { role: 'investigator', column: 'review', orchestrationState: 'running' }),
+    child('t-child-4', 'ナビゲーションをマージ可能にする', { role: 'worker', column: 'done', orchestrationState: 'merged' }),
+  ]
+  return {
+    ...fixtures,
+    tasks: [...fixtures.tasks, parent, emptyParent, ...children],
+    sessions: [
+      ...fixtures.sessions,
+      { id: 's-p', taskId: parent.id, presetId: 'preset-claude', status: 'running', startedAt: BASE_TIME },
+      { id: 's-c1', taskId: 't-child-1', presetId: 'preset-claude', status: 'running', startedAt: BASE_TIME },
+      { id: 's-c2', taskId: 't-child-2', presetId: 'preset-claude', status: 'waiting', startedAt: BASE_TIME },
+    ],
+  }
+}

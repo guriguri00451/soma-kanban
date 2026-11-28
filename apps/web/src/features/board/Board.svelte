@@ -2,8 +2,10 @@
   import { type Task } from '@soma-kanban/shared'
   import { dndzone, SOURCES, TRIGGERS, type DndEvent } from 'svelte-dnd-action'
   import { flip } from 'svelte/animate'
+  import type { ApiClient } from '../../lib/api/client'
   import type { Stores } from '../../lib/stores'
   import { cssDurationMs } from './css'
+  import { childrenByParent, isParentTask, summarizeChildren } from './orchestration'
   import { isShadowItem, resolveMove, type MoveRequest } from './reorder'
   import TaskCard from './TaskCard.svelte'
 
@@ -16,9 +18,11 @@
     onEdit?: (taskId: string) => void
     /** 右の作業パネルで開いているタスク。カードを強調して、どれを見ているか分かるようにする */
     activeTaskId?: string
+    /** 渡されたときだけ、親カードで子の一覧（最新セッション付き）を開ける */
+    api?: ApiClient
   }
 
-  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit, activeTaskId }: Props = $props()
+  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit, activeTaskId, api }: Props = $props()
 
   /**
    * 画面に出す列。review は列にせず In Progress に同居させ、カードの未読マークで見分ける。
@@ -47,6 +51,14 @@
   const columns = $derived(dragOverride ?? storeColumns)
 
   const projectNames = $derived(new Map(stores.projects.items.map((project) => [project.id, project.name])))
+
+  // 集計は絞り込み前の全タスクから作る。プロジェクトで絞っても親の数字が変わらないようにする
+  const childrenOf = $derived(childrenByParent(stores.tasks.items))
+  const taskTitles = $derived(new Map(stores.tasks.items.map((task) => [task.id, task.title])))
+
+  /** 子の id・状態・列が変わると値が変わる。ChildTaskList の再取得の合図に使う */
+  const versionOf = (children: readonly Task[]) =>
+    children.map((child) => `${child.id}:${child.column}:${child.orchestrationState ?? ''}:${child.updatedAt}`).join('|')
 
   const isEmptyBoard = $derived(stores.tasks.items.length === 0)
   const hasProjects = $derived(stores.projects.activeItems.length > 0)
@@ -154,6 +166,10 @@
                   onDelete={handleDelete}
                   {onEdit}
                   isActive={task.id === activeTaskId}
+                  parentTitle={task.parentId === undefined ? undefined : taskTitles.get(task.parentId)}
+                  childrenSummary={isParentTask(task) ? summarizeChildren(childrenOf.get(task.id) ?? []) : undefined}
+                  childrenVersion={versionOf(childrenOf.get(task.id) ?? [])}
+                  {api}
                 />
               </div>
             {/each}

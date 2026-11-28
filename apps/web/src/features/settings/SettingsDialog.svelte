@@ -4,6 +4,7 @@
   import { modal } from '../board/modal'
   import AiSection from './AiSection.svelte'
   import NotifySettings from '../notify/NotifySettings.svelte'
+  import OrchestrationSection from './OrchestrationSection.svelte'
   import PresetsSection from './PresetsSection.svelte'
   import ProjectsSection from './ProjectsSection.svelte'
   import ScanRootsSection from './ScanRootsSection.svelte'
@@ -29,6 +30,7 @@
       <ScanRootsSection {api} {stores} />
       <ProjectsSection {api} {stores} />
       <PresetsSection {api} />
+      <OrchestrationSection {api} />
       <AiSection {stores} />
       <NotifySettings />
       <ThemeSection />

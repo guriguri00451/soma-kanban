@@ -13,8 +13,11 @@ async function bootstrap(): Promise<void> {
   // import.meta.env.DEV の分岐の中だけで動的 import するので、本番ビルドにはモックが入らない
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
     const { installMockApi } = await import('./dev/mock-api')
-    const server = installMockApi()
     const params = new URLSearchParams(location.search)
+    // ?orch=family|empty|loading|error で親子表示のサンプルと子一覧の状態を出す（?orch だけなら family）
+    const orch = params.get('orch')
+    const orchMode = orch === null ? (params.has('orch') ? 'family' : undefined) : orch
+    const server = installMockApi(orchMode === 'family' || orchMode === 'empty' || orchMode === 'loading' || orchMode === 'error' ? orchMode : undefined)
     if (params.get('panel') === 'terminal') {
       const { default: TerminalHarness } = await import('./features/terminal/TerminalHarness.svelte')
       mount(TerminalHarness, { target })

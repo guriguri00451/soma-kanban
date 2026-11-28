@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { Task } from '@soma-kanban/shared'
   import type { AggregateSessionStatus } from '../../lib/stores'
+  import type { ApiClient } from '../../lib/api/client'
+  import ChildTaskList from './ChildTaskList.svelte'
+  import { isParentTask, ORCHESTRATION_STATE_VIEWS, ROLE_LABELS, type ChildrenSummary } from './orchestration'
   import { STATUS_VIEWS } from './status'
 
   interface Props {
@@ -15,9 +18,37 @@
     onDelete: (taskId: string) => void
     onEdit?: (taskId: string) => void
     isActive?: boolean
+    /** 子から見た親のタイトル。親が別プロジェクトの絞り込みで見えないときは渡さない */
+    parentTitle?: string
+    /** 親カードだけに渡す。子からの集計 */
+    childrenSummary?: ChildrenSummary
+    /** 子の状態が変わったことを ChildTaskList へ伝える印 */
+    childrenVersion?: string
+    /** 渡されたときだけ、親カードで子の一覧を開ける */
+    api?: ApiClient
   }
 
-  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onDelete, onEdit, isActive = false }: Props = $props()
+  let {
+    task,
+    projectName,
+    status,
+    thumbnailSrc,
+    onPlay,
+    onOpenTerminal,
+    onOpenReview,
+    onDelete,
+    onEdit,
+    isActive = false,
+    parentTitle,
+    childrenSummary,
+    childrenVersion = '',
+    api,
+  }: Props = $props()
+
+  const isParent = $derived(isParentTask(task) || childrenSummary !== undefined)
+  const isBlocked = $derived(task.orchestrationState === 'blocked')
+  const stateView = $derived(task.orchestrationState && task.parentId ? ORCHESTRATION_STATE_VIEWS[task.orchestrationState] : undefined)
+  let isChildrenOpen = $state(false)
 
   const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
   /** サーバが「セッションが待機に入った / 終了した」で review に移したカード。In Progress の列の中で見分ける */
@@ -25,7 +56,7 @@
   const thumbnail = $derived(thumbnailSrc?.(task.id))
 </script>
 
-<article class="card" class:active={isActive} data-status={status} aria-label={task.title} aria-current={isActive ? 'true' : undefined} data-unread={isUnread}>
+<article class="card" class:active={isActive} data-status={status} aria-label={task.title} aria-current={isActive ? 'true' : undefined} data-unread={isUnread} data-blocked={isBlocked} data-parent={isParent} data-child={task.parentId !== undefined}>
   {#if isUnread}
     <span class="unread" data-testid="unread-mark" role="img" aria-label="未読（レビュー待ち）" title="未読（レビュー待ち）"></span>
   {/if}
@@ -36,6 +67,10 @@
       <span class="placeholder" aria-hidden="true">{statusView?.glyph ?? '▫'}</span>
     {/if}
   </div>
+
+  {#if task.parentId !== undefined && parentTitle !== undefined}
+    <p class="lineage" data-testid="parent-link" title="親: {parentTitle}"><span aria-hidden="true">↳</span> {parentTitle}</p>
+  {/if}
 
   <div class="heading">
     <h3 class="title">{task.title}</h3>
@@ -55,6 +90,17 @@
   </div>
 
   <div class="meta">
+    {#if isParent}
+      <span class="badge role-badge parent" data-testid="parent-badge">{ROLE_LABELS.coordinator}</span>
+    {:else if task.role}
+      <span class="badge role-badge" data-testid="role-badge">{ROLE_LABELS[task.role]}</span>
+    {/if}
+    {#if stateView}
+      <span class="badge orch orch-{task.orchestrationState}" data-testid="orchestration-badge">
+        <span aria-hidden="true">{stateView.glyph}</span>
+        {stateView.label}
+      </span>
+    {/if}
     {#if projectName}
       <span class="badge project" title="プロジェクト">{projectName}</span>
     {/if}
@@ -65,6 +111,30 @@
       </span>
     {/if}
   </div>
+
+  {#if isParent && childrenSummary}
+    <div class="summary" data-testid="children-summary">
+      {#if childrenSummary.total === 0}
+        <span class="summary-empty">子はまだいません</span>
+      {:else}
+        <span class="chip chip-running" class:zero={childrenSummary.running === 0} title="作業中の子"><span aria-hidden="true">●</span> 進行中 {childrenSummary.running}</span>
+        <span class="chip chip-attention" class:zero={childrenSummary.needsAttention === 0} title="人間の判断待ち（Review 列）の子"><span aria-hidden="true">◐</span> 要対応 {childrenSummary.needsAttention}</span>
+        <span class="chip chip-blocked" class:zero={childrenSummary.blocked === 0} title="止まっていて親の対応が要る子"><span aria-hidden="true">■</span> blocked {childrenSummary.blocked}</span>
+      {/if}
+      {#if api}
+        <button
+          type="button"
+          class="toggle"
+          aria-expanded={isChildrenOpen}
+          aria-label="子の一覧を{isChildrenOpen ? '閉じる' : '開く'}: {task.title}"
+          onclick={() => (isChildrenOpen = !isChildrenOpen)}
+        >{isChildrenOpen ? '▾' : '▸'} 子 {childrenSummary.total}</button>
+      {/if}
+    </div>
+    {#if api && isChildrenOpen}
+      <ChildTaskList {api} parentId={task.id} version={childrenVersion} {onOpenTerminal} />
+    {/if}
+  {/if}
 
   {#if task.branch}
     <div class="branch" title={task.branch}><span aria-hidden="true">⎇</span> {task.branch}</div>
@@ -143,6 +213,17 @@
 
   .card:hover {
     box-shadow: var(--shadow-md);
+  }
+
+  /* 子の blocked は親の対応待ち。failed と同じ色でも、太い枠と記号付きバッジで区別できる */
+  .card[data-blocked='true'] {
+    border-color: var(--color-status-failed);
+    box-shadow: 0 0 0 var(--border-width) var(--color-status-failed);
+  }
+
+  /* 子カードは親との関係が左の線で分かるようにする。親カードは線なしのまま */
+  .card[data-child='true'] {
+    border-inline-start: var(--space-1) solid var(--color-accent);
   }
 
   .card[data-status='failed'] {
@@ -266,6 +347,116 @@
   .status-failed {
     color: var(--color-status-failed);
     background: var(--color-status-failed-bg);
+  }
+
+  .lineage {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .role-badge {
+    color: var(--color-text-muted);
+    background: var(--color-surface-sunken);
+    border: var(--border-width) solid var(--color-border);
+  }
+  .role-badge.parent {
+    color: var(--color-accent-text);
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .orch {
+    font-weight: var(--font-weight-bold);
+    border: var(--border-width) solid currentcolor;
+  }
+  .orch-running,
+  .orch-rework {
+    color: var(--color-status-running);
+    background: var(--color-status-running-bg);
+  }
+  .orch-blocked,
+  .orch-failed {
+    color: var(--color-status-failed);
+    background: var(--color-status-failed-bg);
+  }
+  .orch-merged {
+    color: var(--color-status-exited);
+    background: var(--color-status-exited-bg);
+  }
+  .orch-pending {
+    color: var(--color-text-muted);
+    background: var(--color-surface-sunken);
+  }
+
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .summary-empty {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    font-size: var(--font-size-xs);
+    line-height: 1.6;
+    font-weight: var(--font-weight-bold);
+    white-space: nowrap;
+  }
+  .chip-running {
+    color: var(--color-status-running);
+    background: var(--color-status-running-bg);
+  }
+  .chip-attention {
+    color: var(--color-status-waiting);
+    background: var(--color-status-waiting-bg);
+  }
+  .chip-blocked {
+    color: var(--color-status-failed);
+    background: var(--color-status-failed-bg);
+  }
+  /* 0 件は目立たせない。件数が出ている枠だけが目に入るようにする */
+  .chip.zero {
+    color: var(--color-text-muted);
+    background: transparent;
+    font-weight: var(--font-weight-medium);
+    opacity: 0.7;
+  }
+
+  .toggle {
+    margin-left: auto;
+    padding: 0 var(--space-2);
+    color: var(--color-text-muted);
+    background: transparent;
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    line-height: 1.6;
+    cursor: pointer;
+  }
+
+  .toggle:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+  }
+
+  .toggle:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .branch {
