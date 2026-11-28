@@ -14,9 +14,11 @@
     onOpenTerminal: (taskId: string) => void
     onOpenReview: (taskId: string) => void
     onEdit?: (taskId: string) => void
+    /** 右の作業パネルで開いているタスク。カードを強調して、どれを見ているか分かるようにする */
+    activeTaskId?: string
   }
 
-  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit }: Props = $props()
+  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit, activeTaskId }: Props = $props()
 
   type ColumnItems = Record<TaskColumn, Task[]>
 
@@ -142,6 +144,7 @@
                   {onOpenReview}
                   onDelete={handleDelete}
                   {onEdit}
+                  isActive={task.id === activeTaskId}
                 />
               </div>
             {/each}
