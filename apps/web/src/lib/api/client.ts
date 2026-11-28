@@ -4,6 +4,8 @@ import {
   type AgentPreset,
   type AuthExchangeRequest,
   type AuthExchangeResponse,
+  type CleanupWorktreesRequest,
+  type CleanupWorktreesResponse,
   type WsTicketResponse,
   type Annotation,
   type ApiErrorCode,
@@ -79,6 +81,7 @@ export interface ApiClient {
   updateTask(taskId: string, request: UpdateTaskRequest): Promise<Task>
   moveTask(taskId: string, request: MoveTaskRequest): Promise<Task>
   deleteTask(taskId: string): Promise<void>
+  cleanupWorktrees(request: CleanupWorktreesRequest): Promise<CleanupWorktreesResponse>
 
   listSessions(query?: { taskId?: string }): Promise<Session[]>
   startSession(request: StartSessionRequest): Promise<Session>
@@ -218,6 +221,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     updateTask: async (taskId, req) => (await request<UpdateTaskResponse>('PATCH', API_PATHS.task(encodeId(taskId)), req)).task,
     moveTask: async (taskId, req) => (await request<MoveTaskResponse>('POST', API_PATHS.taskMove(encodeId(taskId)), req)).task,
     deleteTask: (taskId) => request<void>('DELETE', API_PATHS.task(encodeId(taskId))),
+    cleanupWorktrees: (req) => request<CleanupWorktreesResponse>('POST', API_PATHS.worktreesCleanup, req),
 
     listSessions: async (query = {}) =>
       (await request<ListSessionsResponse>('GET', withQuery(API_PATHS.sessions, { taskId: query.taskId }))).sessions,

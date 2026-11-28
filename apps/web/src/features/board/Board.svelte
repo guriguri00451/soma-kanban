@@ -14,9 +14,11 @@
     onOpenTerminal: (taskId: string) => void
     onOpenReview: (taskId: string) => void
     onEdit?: (taskId: string) => void
+    /** 右の作業パネルで開いているタスク。カードを強調して、どれを見ているか分かるようにする */
+    activeTaskId?: string
   }
 
-  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit }: Props = $props()
+  let { stores, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onEdit, activeTaskId }: Props = $props()
 
   /**
    * 画面に出す列。review は列にせず In Progress に同居させ、カードの未読マークで見分ける。
@@ -151,6 +153,7 @@
                   {onOpenReview}
                   onDelete={handleDelete}
                   {onEdit}
+                  isActive={task.id === activeTaskId}
                 />
               </div>
             {/each}
