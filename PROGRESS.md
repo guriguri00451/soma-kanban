@@ -68,3 +68,13 @@
 | 2026-11-29 | A-3 添付UI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 1回差し戻し（バッジが出ない: AttachmentsStore.load の展開が await より前で並行取得を上書き→修正、取得を同時4件に制限、テスト追加）。統合後 typecheck/test/build 通過。第2段階（Vite のみ・`/?mock`・1280px）: バッジ 1/2/5 枚、編集ダイアログの 5/5 サムネイル・上限メッセージ・削除ボタンを確認。**未確認（人間）**: 375px、拡大表示の操作感、貼り付け/D&D の実操作、アップロード中・エラー表示（`&uploadDelay=3000` / `&uploadFail`）。確認ページ `/?mock` |
 | 2026-11-29 | A-5 添付画像の赤ペン編集 | Sonnet | 第1段階 | **needs-human-review** | 再実行 server841/web446/shared137・build・`npm run e2e`（3シナリオ、添付→編集→削除を含む）通過。Annotator に saver モードを追加し UI は複製なし。package/lockfile 差分なし。**人間の確認**: 赤ペン編集の描き心地、375px/1280px、上限(5枚)時の保存無効＋理由表示 |
 | 2026-11-29 | **停止（A-2〜A-5 実装完了）** | 指示役 | - | - | 1/5〜5/5 すべて `orch/v1` にマージ済み。blocked なし |
+
+## orchestration 機能（Run run_786bdb0a9e73 / 統合 orch/v1）
+| 日時 | タスク | 担当 | 段階 | 結果 | メモ |
+|---|---|---|---|---|---|
+| 2026-11-29 | orch 1/5 契約・migration | Sonnet | 第1段階 | completed | `orch/v1` に取り込み済み（migration は v4） |
+| 2026-11-29 | orch 2/5 AIチャットの親子ドラフト | Sonnet | 第1段階 | completed | server752 / web414 / shared137。`b8ddd61` |
+| 2026-11-29 | orch 3/5 orchestration API | Sonnet/Opus | 第1段階・最終レビュー | completed | Opus: high なし・medium 1（衝突以外のmerge失敗で MERGE_HEAD が残る）→修正+回帰テスト。settings API も追加。`presetId` は契約外の任意項目（許容）。low 3件は未対応: presetIdなしの子の上限、firstLine のスペース含むパス、統合worktreeのsymlink。`7d309d4` |
+| 2026-11-29 | orch 4/5 coordinator プロンプト同梱 | Sonnet | 第1段階 | completed | 添付機能と auto-run.ts が衝突→ワーカーが解消。**既知の穴**: 子を blocked にする API と、UI の子を Review 列へ動かす手段が無く、プロンプトでは親の記録・報告で扱わせている。`a358ee2` |
+| 2026-11-29 | orch 5/5 ボード親子表示・設定UI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 添付UIと衝突→ワーカーが解消。web457。`ade76f1`。確認: `?mock&orch=family|empty|loading|error`、375px/1280px |
+| 備考 | | | | | `ai/runner.test.ts`「kills the whole process group on timeout」が単独でも5回に1回ほど落ちる（C-002 由来・今回の変更とは無関係の不安定さ）。要調査 |
