@@ -4,6 +4,8 @@ import { toApiError } from './errors'
 
 export type AttachmentResult<T = void> = { ok: true; value: T } | { ok: false; message: string }
 
+const MAX_CONCURRENT_LOADS = 4
+
 export class AttachmentsStore {
   /** 読み込み済みのタスクだけがキーを持つ。キーの有無で「未取得」と「0 枚」を区別する */
   byTask = $state<Record<string, TaskAttachment[]>>({})
@@ -11,6 +13,8 @@ export class AttachmentsStore {
 
   readonly #api: ApiClient
   readonly #requested = new Set<string>()
+  readonly #queue: string[] = []
+  #runningLoads = 0
 
   constructor(api: ApiClient) {
     this.#api = api
@@ -24,17 +28,35 @@ export class AttachmentsStore {
     return this.forTask(taskId).length
   }
 
-  /** カードのバッジ用。取得済み・取得中のタスクは再取得しない（失敗しても再試行で連打しない） */
-  async ensureLoaded(taskId: string): Promise<void> {
+  /**
+   * カードのバッジ用。取得済み・待ち中のタスクは再取得しない（失敗しても再試行で連打しない）。
+   * タスクが多くても一覧 API を一斉に撃たないよう、同時に走らせる数を絞る
+   */
+  ensureLoaded(taskId: string): void {
     if (this.#requested.has(taskId)) return
     this.#requested.add(taskId)
-    await this.load(taskId)
+    this.#queue.push(taskId)
+    this.#drain()
+  }
+
+  #drain(): void {
+    while (this.#runningLoads < MAX_CONCURRENT_LOADS && this.#queue.length > 0) {
+      const taskId = this.#queue.shift()!
+      this.#runningLoads++
+      void this.load(taskId).finally(() => {
+        this.#runningLoads--
+        this.#drain()
+      })
+    }
   }
 
   async load(taskId: string): Promise<void> {
     this.#requested.add(taskId)
     try {
-      this.byTask = { ...this.byTask, [taskId]: await this.#api.listAttachments(taskId) }
+      // await の結果を先に受ける。`{ ...this.byTask, [id]: await ... }` だと展開が await より前に
+      // 評価され、並行する他タスクの取得結果を古いスナップショットで上書きして消してしまう
+      const loaded = await this.#api.listAttachments(taskId)
+      this.byTask = { ...this.byTask, [taskId]: loaded }
     } catch (error) {
       this.lastError = toApiError(error)
     }
