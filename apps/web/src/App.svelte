@@ -45,14 +45,14 @@
   const open = (kind: PanelKind) => (taskId: string) => (openPanel = { kind, taskId })
   const closePanel = () => (openPanel = null)
 
-  const isInReview = $derived(openTask?.column === 'review')
+  const isDone = $derived(openTask?.column === 'done')
 
   // order は「同じプロジェクトの列内での挿入位置」なので、末尾 = その列の同プロジェクトの件数
-  async function sendToReview(): Promise<void> {
-    if (!openTask || isInReview) return
+  async function sendToDone(): Promise<void> {
+    if (!openTask || isDone) return
     const { id, projectId } = openTask
-    const order = stores.tasks.items.filter((task) => task.column === 'review' && task.projectId === projectId).length
-    await stores.tasks.move(id, 'review', order)
+    const order = stores.tasks.items.filter((task) => task.column === 'done' && task.projectId === projectId).length
+    await stores.tasks.move(id, 'done', order)
     // ストアは動かしたカードの order しか更新しない。残りの並びはサーバが振り直すので取り直す
     if (stores.tasks.lastError === null) await stores.tasks.load()
   }
@@ -242,9 +242,9 @@
               type="button"
               class="drawer-complete"
               data-testid="complete-button"
-              disabled={isInReview}
-              title={isInReview ? 'すでにレビュー中です' : 'レビュー列へ移します'}
-              onclick={sendToReview}
+              disabled={isDone}
+              title={isDone ? 'すでに Done です' : 'Done 列へ移します'}
+              onclick={sendToDone}
             >
               <span aria-hidden="true">✓</span> 完了
             </button>
