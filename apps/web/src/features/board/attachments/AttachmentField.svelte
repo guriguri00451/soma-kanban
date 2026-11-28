@@ -1,0 +1,310 @@
+<script lang="ts">
+  import { ATTACHMENT_MIME_TYPES, API_PATHS, MAX_ATTACHMENTS_PER_TASK, type TaskAttachment } from '@soma-kanban/shared'
+  import { untrack } from 'svelte'
+  import type { ApiClient } from '../../../lib/api/client'
+  import type { AttachmentsStore } from '../../../lib/stores/attachments.svelte'
+  import BlobImage from './BlobImage.svelte'
+  import ImageLightbox from './ImageLightbox.svelte'
+  import { checkAttachmentFiles } from './validate'
+
+  interface Props {
+    api: ApiClient
+    store: AttachmentsStore
+    /** 編集時のタスク。無いとき（新規作成）は送らず `files` に溜め、作成後に親がアップロードする */
+    taskId?: string
+    files?: File[]
+  }
+
+  let { api, store, taskId, files = $bindable([]) }: Props = $props()
+
+  type Entry =
+    | { key: string; kind: 'saved'; attachment: TaskAttachment }
+    | { key: string; kind: 'pending'; file: File }
+    | { key: string; kind: 'uploading'; file: File }
+
+  let uploadingFiles = $state<File[]>([])
+  let errors = $state<string[]>([])
+  let isDragging = $state(false)
+  let zoomed = $state<Entry | undefined>()
+  let fileInput: HTMLInputElement | undefined = $state()
+
+  // File には安定した ID が無いので、行の key はファイルの並び順で払い出した番号にする
+  const fileKeys = new WeakMap<File, string>()
+  let nextFileKey = 0
+  const keyOf = (file: File) => {
+    let key = fileKeys.get(file)
+    if (!key) fileKeys.set(file, (key = `file-${nextFileKey++}`))
+    return key
+  }
+
+  const entries = $derived<Entry[]>(
+    taskId
+      ? [
+          ...store.forTask(taskId).map((attachment): Entry => ({ key: attachment.id, kind: 'saved', attachment })),
+          ...uploadingFiles.map((file): Entry => ({ key: keyOf(file), kind: 'uploading', file })),
+        ]
+      : files.map((file): Entry => ({ key: keyOf(file), kind: 'pending', file })),
+  )
+  const isFull = $derived(entries.length >= MAX_ATTACHMENTS_PER_TASK)
+
+  $effect(() => {
+    if (taskId) void untrack(() => store.load(taskId))
+  })
+
+  async function addFiles(incoming: readonly File[]): Promise<void> {
+    if (incoming.length === 0) return
+    const { accepted, errors: rejected } = checkAttachmentFiles(incoming, entries.length)
+    errors = rejected
+    if (accepted.length === 0) return
+    if (!taskId) {
+      files = [...files, ...accepted]
+      return
+    }
+    // 先に全部「送信中」に並べる。1 枚ずつ待つ間も枠（上限）を押さえるため
+    uploadingFiles = [...uploadingFiles, ...accepted]
+    for (const file of accepted) {
+      const result = await store.upload(taskId, file)
+      if (!result.ok) errors = [...errors, `「${file.name}」を添付できませんでした: ${result.message}`]
+      uploadingFiles = uploadingFiles.filter((candidate) => candidate !== file)
+    }
+  }
+
+  async function remove(entry: Entry): Promise<void> {
+    errors = []
+    if (entry.kind === 'pending') {
+      files = files.filter((file) => file !== entry.file)
+    } else if (entry.kind === 'saved' && taskId) {
+      const result = await store.remove(taskId, entry.attachment.id)
+      if (!result.ok) errors = [`「${entry.attachment.fileName}」を削除できませんでした: ${result.message}`]
+    }
+  }
+
+  const imageFiles = (list: FileList | null | undefined): File[] =>
+    Array.from(list ?? []).filter((file) => file.type.startsWith('image/') || file.type === '')
+
+  function onPaste(event: ClipboardEvent): void {
+    const pasted = Array.from(event.clipboardData?.files ?? [])
+    if (pasted.length === 0) return
+    // 画像が無い貼り付け（テキスト等）は入力欄の既定動作に任せる
+    event.preventDefault()
+    void addFiles(pasted)
+  }
+
+  const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false
+
+  function onDragOver(event: DragEvent): void {
+    if (!hasFiles(event)) return
+    event.preventDefault()
+    isDragging = true
+  }
+
+  function onDrop(event: DragEvent): void {
+    if (!hasFiles(event)) return
+    // ゾーン外に落としてもブラウザが画像を開いてしまわないよう、ウィンドウ全体で止める
+    event.preventDefault()
+    isDragging = false
+    void addFiles(imageFiles(event.dataTransfer?.files))
+  }
+
+  function onInputChange(): void {
+    if (!fileInput) return
+    const selected = Array.from(fileInput.files ?? [])
+    // 同じファイルをもう一度選んでも change が飛ぶように空に戻す
+    fileInput.value = ''
+    void addFiles(selected)
+  }
+
+  const pathOf = (attachment: TaskAttachment) => API_PATHS.taskAttachment(encodeURIComponent(attachment.taskId), encodeURIComponent(attachment.id))
+  const nameOf = (entry: Entry) => (entry.kind === 'saved' ? entry.attachment.fileName : entry.file.name)
+</script>
+
+<svelte:window onpaste={onPaste} ondragover={onDragOver} ondrop={onDrop} ondragleave={() => (isDragging = false)} />
+
+<div class="field" data-testid="attachment-field">
+  <div class="header">
+    <span class="label">添付画像</span>
+    <span class="count" data-testid="attachment-count">{entries.length} / {MAX_ATTACHMENTS_PER_TASK}</span>
+  </div>
+
+  {#if entries.length > 0}
+    <ul class="thumbs">
+      {#each entries as entry (entry.key)}
+        <li class="thumb" class:is-uploading={entry.kind === 'uploading'} data-testid="attachment-item" data-kind={entry.kind}>
+          <button type="button" class="open" aria-label="拡大: {nameOf(entry)}" onclick={() => (zoomed = entry)}>
+            {#if entry.kind === 'saved'}
+              <BlobImage {api} path={pathOf(entry.attachment)} alt={entry.attachment.fileName} />
+            {:else}
+              <BlobImage file={entry.file} alt={entry.file.name} />
+            {/if}
+          </button>
+          {#if entry.kind === 'uploading'}
+            <span class="uploading" role="status">送信中…</span>
+          {:else}
+            <button type="button" class="remove" aria-label="削除: {nameOf(entry)}" title="削除" onclick={() => remove(entry)}>×</button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <div class="dropzone" class:is-dragging={isDragging} class:is-full={isFull}>
+    <button type="button" class="pick" disabled={isFull} onclick={() => fileInput?.click()}>画像を選択</button>
+    <span class="hint">
+      {isFull ? `上限の ${MAX_ATTACHMENTS_PER_TASK} 枚に達しています` : 'ドラッグ&ドロップ / ⌘V で貼り付け（PNG・JPEG、10MBまで）'}
+    </span>
+    <input
+      bind:this={fileInput}
+      type="file"
+      hidden
+      multiple
+      accept={ATTACHMENT_MIME_TYPES.join(',')}
+      data-testid="attachment-input"
+      onchange={onInputChange}
+    />
+  </div>
+
+  {#if errors.length > 0}
+    <ul class="errors" role="alert">
+      {#each errors as message}
+        <li>{message}</li>
+      {/each}
+    </ul>
+  {/if}
+</div>
+
+{#if zoomed}
+  {#if zoomed.kind === 'saved'}
+    <ImageLightbox {api} path={pathOf(zoomed.attachment)} alt={zoomed.attachment.fileName} onClose={() => (zoomed = undefined)} />
+  {:else}
+    <ImageLightbox file={zoomed.file} alt={zoomed.file.name} onClose={() => (zoomed = undefined)} />
+  {/if}
+{/if}
+
+<style>
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: var(--font-size-sm);
+  }
+
+  .header {
+    display: flex;
+    justify-content: space-between;
+    color: var(--color-text-muted);
+  }
+
+  .thumbs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .thumb {
+    position: relative;
+    aspect-ratio: 1;
+    background: var(--color-preview-bg);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+
+  .thumb.is-uploading .open {
+    opacity: 0.5;
+  }
+
+  .open {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    background: none;
+    border: 0;
+    cursor: zoom-in;
+  }
+
+  .remove {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-pill);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .uploading {
+    position: absolute;
+    inset: auto 0 0 0;
+    padding: var(--space-1);
+    color: var(--color-text);
+    background: var(--color-surface);
+    font-size: var(--font-size-xs);
+    text-align: center;
+  }
+
+  .dropzone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) dashed var(--color-border);
+    border-radius: var(--radius-md);
+  }
+
+  .dropzone.is-dragging {
+    background: var(--color-drop-target);
+    border-color: var(--color-accent);
+  }
+
+  .hint {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-xs);
+  }
+
+  .pick {
+    padding: var(--space-1) var(--space-3);
+    min-height: 2rem;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    cursor: pointer;
+  }
+
+  .pick:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .errors {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--color-danger);
+    background: var(--color-danger-bg);
+    border-radius: var(--radius-sm);
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  .open:focus-visible,
+  .remove:focus-visible,
+  .pick:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+</style>
