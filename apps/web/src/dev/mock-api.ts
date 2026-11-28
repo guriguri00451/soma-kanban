@@ -160,6 +160,16 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
         }
         break
       }
+      case 'worktrees': {
+        if (id === 'cleanup' && method === 'POST') {
+          const removed = state.tasks
+            .filter((t) => t.column === 'done' && t.worktreePath !== undefined && (body.projectId === undefined || t.projectId === body.projectId))
+            .map((t) => ({ taskId: t.id, worktreePath: t.worktreePath! }))
+          for (const entry of removed) delete state.tasks.find((t) => t.id === entry.taskId)!.worktreePath
+          return json(200, { removed, skipped: [] })
+        }
+        break
+      }
       case 'tasks': {
         if (!id && method === 'GET') {
           const projectId = url.searchParams.get('projectId')
