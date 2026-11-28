@@ -79,6 +79,16 @@
     return { ok: false, message }
   }
 
+  async function cleanupWorktrees(): Promise<void> {
+    const projectId = stores.projects.selectedProjectId
+    const scope = projectId === null ? '全プロジェクト' : '選択中のプロジェクト'
+    if (!window.confirm(`${scope}の Done タスクの worktree を削除します（ブランチは残ります）。未コミットの変更がある worktree は削除しません。続けますか？`)) return
+    const result = await stores.tasks.cleanupWorktrees(projectId)
+    if (!result) return
+    const skipped = result.skipped.map((entry) => `・${titleOf(entry.taskId) ?? entry.taskId}: ${entry.reason}`)
+    window.alert([`${result.removed.length} 件の worktree を削除しました。`, ...(skipped.length > 0 ? [`削除しなかったもの ${skipped.length} 件:`, ...skipped] : [])].join('\n'))
+  }
+
   const editingTask = $derived(stores.tasks.items.find((task) => task.id === editingTaskId))
 
   onMount(() => {
@@ -106,6 +116,7 @@
     selectedProjectId={stores.projects.selectedProjectId}
     onSelectProject={(projectId) => stores.projects.select(projectId)}
     onNewTask={() => (isNewTaskOpen = true)}
+    onCleanupWorktrees={cleanupWorktrees}
     onOpenSettings={() => (isSettingsOpen = true)}
   >
     {#snippet actions()}

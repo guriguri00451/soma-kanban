@@ -25,13 +25,60 @@ async function addTask(projectId: string, extra: Record<string, unknown> = {}) {
   return res.body.task as { id: string; title: string; column: string; order: number; manualOverride: boolean; branch?: string; worktreePath?: string }
 }
 
+describe('POST /api/worktrees/cleanup', () => {
+  async function doneTask(projectId: string, title: string) {
+    const task = await addTask(projectId, { title, createWorktree: true })
+    await h.call('POST', API_PATHS.taskMove(task.id), { body: { column: 'done', order: 0 } })
+    return task
+  }
+
+  it('removes only done tasks worktrees, keeps the branch, and clears worktreePath', async () => {
+    const { repo, project } = await addProject()
+    const done = await doneTask(project.id, 'finished')
+    const active = await addTask(project.id, { title: 'active', createWorktree: true })
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(res.body.removed).toEqual([{ taskId: done.id, worktreePath: done.worktreePath }])
+    expect(fs.existsSync(done.worktreePath!)).toBe(false)
+    expect(git(repo, 'branch', '--list', done.branch!)).toContain(done.branch)
+    expect(h.services.store.tasks.get(done.id)?.worktreePath).toBeUndefined()
+    expect(fs.existsSync(active.worktreePath!)).toBe(true)
+  })
+
+  it('skips a worktree with uncommitted changes and reports it', async () => {
+    const { project } = await addProject()
+    const dirty = await doneTask(project.id, 'dirty')
+    fs.writeFileSync(path.join(dirty.worktreePath!, 'new.txt'), 'wip')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(res.body.removed).toEqual([])
+    expect(res.body.skipped).toHaveLength(1)
+    expect(fs.existsSync(dirty.worktreePath!)).toBe(true)
+    expect(h.services.store.tasks.get(dirty.id)?.worktreePath).toBe(dirty.worktreePath)
+  })
+
+  it('limits the cleanup to the given projectId', async () => {
+    const a = await addProject('proj-a')
+    const b = await addProject('proj-b')
+    const taskA = await doneTask(a.project.id, 'a')
+    const taskB = await doneTask(b.project.id, 'b')
+
+    await h.call('POST', API_PATHS.worktreesCleanup, { body: { projectId: a.project.id } })
+
+    expect(fs.existsSync(taskA.worktreePath!)).toBe(false)
+    expect(fs.existsSync(taskB.worktreePath!)).toBe(true)
+  })
+})
+
 describe('authentication', () => {
   const ROUTES: Array<[string, string]> = [
     ['GET', API_PATHS.projects], ['POST', API_PATHS.projects], ['POST', API_PATHS.projectsRescan],
     ['DELETE', API_PATHS.project('x')], ['GET', API_PATHS.projectPlayConfig('x')], ['PUT', API_PATHS.projectPlayConfig('x')],
     ['GET', API_PATHS.scanRoots], ['POST', API_PATHS.scanRoots], ['DELETE', API_PATHS.scanRoot('x')],
     ['GET', API_PATHS.tasks], ['POST', API_PATHS.tasks], ['PATCH', API_PATHS.task('x')], ['DELETE', API_PATHS.task('x')],
-    ['POST', API_PATHS.taskMove('x')], ['GET', API_PATHS.taskSessions('x')],
+    ['POST', API_PATHS.worktreesCleanup], ['POST', API_PATHS.taskMove('x')], ['GET', API_PATHS.taskSessions('x')],
     ['GET', API_PATHS.sessions], ['POST', API_PATHS.sessions], ['POST', API_PATHS.sessionStop('x')], ['GET', API_PATHS.sessionLogs('x')],
     ['GET', API_PATHS.presets], ['POST', API_PATHS.presets], ['PATCH', API_PATHS.preset('x')], ['DELETE', API_PATHS.preset('x')],
     ['GET', API_PATHS.taskPlay('x')], ['POST', API_PATHS.taskPlay('x')], ['GET', API_PATHS.taskPlayOutput('x')], ['POST', API_PATHS.taskPlayStop('x')],

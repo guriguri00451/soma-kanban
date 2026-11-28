@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import {
   API_PATHS,
   COLUMNS,
+  type CleanupWorktreesResponse,
   type CreateTaskResponse,
   type ListTasksResponse,
   type MoveTaskResponse,
@@ -13,7 +14,7 @@ import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
 import {
-  created, enumField, found, gitApiError, idField, noContent, nonNegativeIntField, optionalBooleanField,
+  created, describeGitError, enumField, found, gitApiError, idField, noContent, nonNegativeIntField, optionalBooleanField,
   optionalQueryId, optionalStringField, pathId, readJsonBody, stringField,
 } from './validate.js'
 
@@ -83,5 +84,34 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
       console.warn(`task ${task.id} deleted; worktree and branch left in place: ${task.worktreePath} (${task.branch ?? 'no branch'})`)
     }
     return noContent(c)
+  })
+
+  // 一括削除は戻せないので、Done だけを対象にし、dirty な worktree は git 側の拒否に任せて残す
+  app.post(API_PATHS.worktreesCleanup, async (c) => {
+    const body = await readJsonBody(c)
+    const projectId = optionalStringField(body, 'projectId', { min: 1, max: 200 })
+    const response: CleanupWorktreesResponse = { removed: [], skipped: [] }
+    const targets = store.tasks
+      .list(projectId === undefined ? {} : { projectId })
+      .filter((task) => task.column === 'done' && task.worktreePath !== undefined)
+    for (const task of targets) {
+      const worktreePath = task.worktreePath!
+      const project = store.projects.get(task.projectId)
+      if (!project) {
+        response.skipped.push({ taskId: task.id, worktreePath, reason: 'プロジェクトが見つかりません' })
+        continue
+      }
+      try {
+        await worktrees.remove({ projectPath: project.path, worktreePath })
+      } catch (error) {
+        response.skipped.push({ taskId: task.id, worktreePath, reason: describeGitError(error) })
+        continue
+      }
+      // 削除に成功してから止める。dirty で残す worktree のセッションを巻き添えにしない
+      await stopTaskActivity(services, task.id)
+      store.tasks.update(task.id, { worktreePath: undefined })
+      response.removed.push({ taskId: task.id, worktreePath })
+    }
+    return c.json<CleanupWorktreesResponse>(response)
   })
 }
