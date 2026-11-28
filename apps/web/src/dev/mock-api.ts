@@ -1,5 +1,9 @@
 import {
   type AgentPreset,
+  type AiProjectContext,
+  type AiRole,
+  type TaskChatMessage,
+  type TaskDraft,
   type ApiErrorCode,
   type ClientMessage,
   type Project,
@@ -66,8 +70,41 @@ function moveTask(tasks: Task[], taskId: string, column: TaskColumn, order: numb
   return moved
 }
 
-export function createMockServer(state: MockFixtures = createFixtures()): MockServer {
+const SPLIT_HINT = /分割|分けて|split|タスク/i
+
+/** 最初の 1 回は聞き返し、「分割して」等か 2 回目以降の発言で 2 件の下書きを返す。UI の両方の経路を見るため */
+function mockChatReply(messages: TaskChatMessage[]): { reply: string; drafts: TaskDraft[] } {
+  const userMessages = messages.filter((message) => message.role === 'user')
+  const last = userMessages[userMessages.length - 1]?.content ?? ''
+  if (userMessages.length < 2 && !SPLIT_HINT.test(last)) {
+    return { reply: `「${last.slice(0, 40)}」ですね。対象の画面や期待する動きを教えてください。`, drafts: [] }
+  }
+  return {
+    reply: '2 つのタスクに分けました。作りたいものにチェックを付けてください。',
+    drafts: [
+      { title: 'ログイン画面の UI を作る', description: '入力欄とエラー表示を持つ画面を実装する。' },
+      { title: 'ログイン API を結線する', description: '認証 API を呼び、失敗時は固定文言を出す。' },
+    ],
+  }
+}
+
+export interface MockServerOptions {
+  /** チャット応答の待ち時間。開発時だけ送信中表示を見られるよう長くする */
+  chatDelayMs?: number
+  /** 再生成が 'generating' を返し続ける GET の回数。0 なら即 ready（既存の挙動） */
+  generatingPolls?: number
+}
+
+export function createMockServer(state: MockFixtures = createFixtures(), options: MockServerOptions = {}): MockServer {
   let nextId = 1000
+  const aiContexts = new Map<string, AiProjectContext>()
+  let aiRoles: AiRole[] = [
+    { id: 'engineer', name: 'エンジニア', content: '実装の観点でタスクを分ける。' },
+    { id: 'designer', name: 'デザイナー', content: 'UI・見た目の観点でタスクを分ける。' },
+  ]
+  const generatingLeft = new Map<string, number>()
+  const contextOf = (projectId: string): AiProjectContext =>
+    aiContexts.get(projectId) ?? { overview: '', edited: false, status: 'missing' }
   const newId = (prefix: string) => `${prefix}-${nextId++}`
   const failures: Array<{ match: string; code: ApiErrorCode; message: string }> = []
   const sockets = new Set<MockWebSocket>()
@@ -119,11 +156,54 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
     if (play) return json(200, { play })
 
     const segments = path.split('/').filter(Boolean).slice(1) // 先頭の "api" を除く
-    const [resource, id, action] = segments.map(decodeURIComponent)
+    const [resource, id, action, subAction] = segments.map(decodeURIComponent)
     const body = await readBody(init)
 
     switch (resource) {
       case 'projects': {
+        if (id && action === 'task-chat' && method === 'POST') {
+          const messages = (body.messages ?? []) as TaskChatMessage[]
+          if (options.chatDelayMs) await new Promise((resolve) => setTimeout(resolve, options.chatDelayMs))
+          return json(200, mockChatReply(messages))
+        }
+        if (id && action === 'ai-context') {
+          if (method === 'PUT') {
+            const updated: AiProjectContext = { ...contextOf(id), overview: String(body.overview ?? ''), edited: true, status: 'ready' }
+            aiContexts.set(id, updated)
+            return json(200, updated)
+          }
+          if (method === 'POST' && subAction === 'refresh') {
+            const refreshed: AiProjectContext = {
+              overview: `${state.projects.find((p) => p.id === id)?.name ?? id} の概要（モック生成）`,
+              generatedAt: new Date().toISOString(),
+              edited: false,
+              status: 'ready',
+            }
+            const pollsToWait = options.generatingPolls ?? 0
+            if (pollsToWait > 0) {
+              generatingLeft.set(id, pollsToWait)
+              const generating: AiProjectContext = { ...contextOf(id), status: 'generating' }
+              aiContexts.set(id, generating)
+              return json(200, generating)
+            }
+            aiContexts.set(id, refreshed)
+            return json(200, refreshed)
+          }
+          if (method === 'GET') {
+            const left = generatingLeft.get(id) ?? 0
+            if (left > 1) generatingLeft.set(id, left - 1)
+            else if (left === 1) {
+              generatingLeft.delete(id)
+              aiContexts.set(id, {
+                overview: `${state.projects.find((p) => p.id === id)?.name ?? id} の概要（モック生成）`,
+                generatedAt: new Date().toISOString(),
+                edited: false,
+                status: 'ready',
+              })
+            }
+            return json(200, contextOf(id))
+          }
+        }
         if (id === 'rescan') return json(200, { projects: state.projects })
         if (method === 'GET') return json(200, { projects: state.projects })
         if (method === 'POST') {
@@ -227,6 +307,14 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
         }
         break
       }
+      case 'ai': {
+        if (id === 'roles' && method === 'GET') return json(200, { roles: aiRoles })
+        if (id === 'roles' && method === 'PUT') {
+          aiRoles = (body.roles ?? []) as AiRole[]
+          return json(200, { roles: aiRoles })
+        }
+        break
+      }
       case 'presets': {
         if (method === 'GET') return json(200, { presets: state.presets })
         if (method === 'POST') {
@@ -264,7 +352,7 @@ export function createMockServer(state: MockFixtures = createFixtures()): MockSe
 
 /** `fetch` と `WebSocket` をモックに差し替える（開発時の `?mock` 用） */
 export function installMockApi(): MockServer {
-  const server = createMockServer()
+  const server = createMockServer(createFixtures(), { chatDelayMs: 600 })
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
   return server
