@@ -18,10 +18,12 @@ export interface ApiResult {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any
   headers: Headers
+  /** 画像など本文のバイト列そのまま */
+  bytes: Buffer
 }
 
 export interface RequestOptions {
-  /** オブジェクトは JSON にして送る。文字列はそのまま送る */
+  /** オブジェクトは JSON にして送る。文字列・Buffer はそのまま送る */
   body?: unknown
   token?: string | null
   contentType?: string | null
@@ -32,6 +34,7 @@ export interface Harness {
   root: string
   auth: AuthContext
   services: AppServices
+  app: ReturnType<typeof createApp>
   /** 流れた順の全イベント */
   events: ServerMessage[]
   call(method: string, urlPath: string, options?: RequestOptions): Promise<ApiResult>
@@ -78,7 +81,7 @@ export function createHarness(options: Pick<CreateServicesOptions, 'reviewOption
   services.events.subscribe((message) => events.push(message))
 
   return {
-    root, auth, services, events,
+    root, auth, services, app, events,
     async call(method, urlPath, options = {}) {
       const headers: Record<string, string> = { Host: `127.0.0.1:${PORT}`, ...options.headers }
       const token = options.token === undefined ? TOKEN : options.token
@@ -86,12 +89,15 @@ export function createHarness(options: Pick<CreateServicesOptions, 'reviewOption
       const hasBody = options.body !== undefined && method !== 'GET' && method !== 'HEAD'
       const contentType = options.contentType === undefined ? 'application/json' : options.contentType
       if (hasBody && contentType !== null) headers['Content-Type'] = contentType
-      const body = !hasBody ? undefined : typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
+      const body = !hasBody ? undefined
+        : Buffer.isBuffer(options.body) ? new Uint8Array(options.body)
+        : typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
       const res = await app.request(`${ORIGIN}${urlPath}`, { method, headers, body })
-      const text = await res.text()
+      const bytes = Buffer.from(await res.arrayBuffer())
+      const text = bytes.toString('utf8')
       let parsed: unknown
       try { parsed = text === '' ? undefined : JSON.parse(text) } catch { parsed = text }
-      return { status: res.status, body: parsed, headers: res.headers }
+      return { status: res.status, body: parsed, headers: res.headers, bytes }
     },
     waitForEvent(predicate: (message: ServerMessage) => boolean): Promise<ServerMessage> {
       const past = events.find(predicate)

@@ -41,8 +41,8 @@ export function found<T>(value: T | undefined, what: string): T {
 }
 
 /** パスの ID。長すぎる・NUL を含むものは存在し得ないので、store を引かずに 404 にする */
-export function pathId(c: Context, what: string): string {
-  const id = c.req.param('id')
+export function pathId(c: Context, what: string, param = 'id'): string {
+  const id = c.req.param(param)
   if (typeof id !== 'string' || id.length === 0 || id.length > MAX_ID_LENGTH || id.includes('\0')) {
     throw notFound(what)
   }
