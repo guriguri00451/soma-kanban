@@ -45,6 +45,66 @@
   const open = (kind: PanelKind) => (taskId: string) => (openPanel = { kind, taskId })
   const closePanel = () => (openPanel = null)
 
+  // 作業パネルの幅。null の間は CSS の既定幅を使う
+  const DRAWER_WIDTH_KEY = 'soma-kanban:drawer-width'
+  const DRAWER_MIN_WIDTH = 320
+  // ボード側を潰しすぎないための下限
+  const BOARD_MIN_WIDTH = 240
+  const DRAWER_KEY_STEP = 24
+  let drawerWidth = $state<number | null>(readStoredDrawerWidth())
+  let isResizing = $state(false)
+  let drawerElement = $state<HTMLElement>()
+
+  function readStoredDrawerWidth(): number | null {
+    try {
+      const value = Number(localStorage.getItem(DRAWER_WIDTH_KEY))
+      return Number.isFinite(value) && value > 0 ? value : null
+    } catch {
+      // プライベートモード等で localStorage が使えなくても既定幅で動かす
+      return null
+    }
+  }
+
+  function clampDrawerWidth(width: number): number {
+    const max = Math.max(DRAWER_MIN_WIDTH, window.innerWidth - BOARD_MIN_WIDTH)
+    return Math.min(Math.max(width, DRAWER_MIN_WIDTH), max)
+  }
+
+  function storeDrawerWidth(): void {
+    try {
+      if (drawerWidth !== null) localStorage.setItem(DRAWER_WIDTH_KEY, String(drawerWidth))
+    } catch {
+      // 保存できないだけなので無視してよい（次回起動時に既定幅へ戻る）
+    }
+  }
+
+  function startResize(event: PointerEvent): void {
+    event.preventDefault()
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    isResizing = true
+  }
+
+  function moveResize(event: PointerEvent): void {
+    if (!isResizing) return
+    // パネルは右端に固定なので、ポインタ位置から右端までの距離がそのまま幅になる
+    drawerWidth = clampDrawerWidth(window.innerWidth - event.clientX)
+  }
+
+  function endResize(): void {
+    if (!isResizing) return
+    isResizing = false
+    storeDrawerWidth()
+  }
+
+  function resizeByKey(event: KeyboardEvent): void {
+    const direction = event.key === 'ArrowLeft' ? 1 : event.key === 'ArrowRight' ? -1 : 0
+    if (direction === 0) return
+    event.preventDefault()
+    const current = drawerWidth ?? drawerElement?.getBoundingClientRect().width ?? DRAWER_MIN_WIDTH
+    drawerWidth = clampDrawerWidth(current + direction * DRAWER_KEY_STEP)
+    storeDrawerWidth()
+  }
+
   const errors = $derived<BannerError[]>(
     [
       { source: 'タスク', error: stores.tasks.lastError },
@@ -120,7 +180,29 @@
     <Board {stores} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={(taskId) => (editingTaskId = taskId)} />
 
     {#if openPanel}
-      <aside class="drawer" aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル">
+      <aside
+        class="drawer"
+        class:resizing={isResizing}
+        style:width={drawerWidth === null ? undefined : `${drawerWidth}px`}
+        bind:this={drawerElement}
+        aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル"
+      >
+        <!-- フォーカス可能な separator は ARIA のウィンドウ分割パターンで対話要素扱いだが、svelte の a11y 判定が未対応 -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+        <div
+          class="resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="作業パネルの幅"
+          aria-valuenow={drawerWidth === null ? undefined : Math.round(drawerWidth)}
+          aria-valuemin={DRAWER_MIN_WIDTH}
+          tabindex="0"
+          onpointerdown={startResize}
+          onpointermove={moveResize}
+          onpointerup={endResize}
+          onpointercancel={endResize}
+          onkeydown={resizeByKey}
+        ></div>
         <header class="drawer-head" data-testid="drawer-head">
           <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
           <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
@@ -195,13 +277,42 @@
   }
 
   .drawer {
+    position: relative;
     flex: none;
+    max-width: calc(100vw - var(--drawer-board-min-width));
     width: min(62vw, calc(var(--dialog-width-wide) * 1.5));
     min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--color-surface);
     border-left: var(--border-width) solid var(--color-border);
+  }
+
+  .resize-handle {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(var(--drawer-resize-handle-width) / -2);
+    width: var(--drawer-resize-handle-width);
+    z-index: 1;
+    cursor: col-resize;
+    /* ドラッグ中にスクロールやテキスト選択へ奪われないようにする */
+    touch-action: none;
+  }
+
+  .resize-handle:hover,
+  .resize-handle:focus-visible,
+  .drawer.resizing .resize-handle {
+    background: var(--color-accent);
+    opacity: 0.5;
+  }
+
+  /* ドラッグ中は iframe やターミナルがポインタを奪わないようにする */
+  .drawer.resizing {
+    user-select: none;
+  }
+
+  .drawer.resizing .drawer-body {
+    pointer-events: none;
   }
 
   .drawer-head {

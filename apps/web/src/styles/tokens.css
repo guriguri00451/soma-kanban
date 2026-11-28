@@ -48,6 +48,8 @@
   --dialog-width: 32rem;
   --dialog-width-wide: 46rem;
   --toast-width: 22rem;
+  --drawer-resize-handle-width: 0.5rem;
+  --drawer-board-min-width: 15rem;
 
   --color-preview-bg: #0b0d10;
   --play-fill-height: 60vh;
