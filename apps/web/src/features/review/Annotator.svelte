@@ -12,6 +12,7 @@
     TEXT_FONT_FAMILY,
   } from './palette'
   import { drawStroke, drawStrokes } from './render'
+  import { renderAnnotatedPng } from './export'
   import { describeSendError, MAX_COMMENT_LENGTH, sendAnnotation } from './send'
   import {
     addStroke,
@@ -29,13 +30,19 @@
 
   interface Props {
     target: AnnotationTarget
-    api: Pick<ApiClient, 'createAnnotation'>
+    /** `saver` を渡さない通常の差し戻しでは必須 */
+    api?: Pick<ApiClient, 'createAnnotation'>
+    /**
+     * 差し戻しではなく、合成した PNG を呼び出し側に渡して保存する（添付画像の編集用）。
+     * コメント欄は出さず、`blockedReason` があるあいだは保存を止めて理由を見せる
+     */
+    saver?: { label: string; blockedReason?: string; save: (png: Blob) => Promise<void> }
     onSent?: (annotation: Annotation) => void
     /** 書き込みをやめて、ビューアに戻る */
     onClose: () => void
   }
 
-  let { target, api, onSent, onClose }: Props = $props()
+  let { target, api, saver, onSent, onClose }: Props = $props()
 
   type Tool = Stroke['tool']
   const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
@@ -240,6 +247,12 @@
     sendError = undefined
     sentMessage = undefined
     try {
+      if (saver) {
+        const strokes = $state.snapshot(history.present) as Stroke[]
+        await saver.save(await renderAnnotatedPng(target.source, target.width, target.height, strokes))
+        return
+      }
+      if (!api) throw new Error('差し戻し先の API が渡されていません')
       const annotation = await sendAnnotation({
         api,
         mediaId: target.mediaId,
@@ -365,6 +378,14 @@
     </div>
   </div>
 
+  {#if saver}
+    <div class="form saver">
+      {#if saver.blockedReason}<p class="notice" role="status">{saver.blockedReason}</p>{/if}
+      <button type="button" class="primary" disabled={isSending || !!saver.blockedReason} onclick={() => void send()}>
+        {isSending ? '保存中…' : saver.label}
+      </button>
+    </div>
+  {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="form" onkeydown={onFormKeydown}>
     <label class="comment">
@@ -386,6 +407,7 @@
       <p class="hint">Ctrl/⌘+Enter でも送れます（Enter だけでは送りません）</p>
     </div>
   </div>
+  {/if}
   {#if sendError}<p class="message error" role="alert">{sendError}</p>{/if}
   {#if sentMessage}<p class="message success" role="status">{sentMessage}</p>{/if}
 </section>
@@ -496,6 +518,14 @@
     display: flex;
     gap: var(--space-3);
     align-items: flex-end;
+  }
+  .form.saver {
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .form.saver .notice {
+    margin: 0;
   }
   .comment {
     flex: 1;
