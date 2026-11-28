@@ -25,7 +25,9 @@ export function findFreePort(): Promise<number> {
 
 export async function launchChrome(): Promise<Browser> {
   try {
-    return await chromium.launch({ channel: 'chrome' })
+    // WebGL を無効にして xterm を DOM レンダラーへ戻す。canvas 描画だと画面の文字を DOM から読めず、
+    // ターミナル出力の検証ができない（アプリは WebGL 不可のとき DOM にフォールバックする）
+    return await chromium.launch({ channel: 'chrome', args: ['--disable-3d-apis'] })
   } catch (error) {
     // 黙ってスキップすると「通ったように見える」ので、必ず失敗させる
     throw new Error(
@@ -172,4 +174,52 @@ async function stopProcessGroup(child: ChildProcess): Promise<void> {
 
 export function makeTempDir(prefix: string): string {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+}
+
+export interface ChatInvocation {
+  argv: string[]
+  stdin: string
+}
+
+/**
+ * チャット用のダミー `claude`（basename が claude でないとサーバが非対応として拒否する）。
+ * argv と stdin を JSON Lines で記録し、failFile があれば非ゼロ終了、無ければ drafts 2 件を返す。
+ * プロジェクト概要の生成にも同じコマンドが呼ばれるので、記録からは <user_input> を含むものだけを見る
+ */
+export function writeDummyChatCli(dir: string): { commandPath: string; logPath: string; failFilePath: string } {
+  const binDir = path.join(dir, 'chat-bin')
+  fs.mkdirSync(binDir)
+  const commandPath = path.join(binDir, 'claude')
+  const logPath = path.join(dir, 'chat-invocations.jsonl')
+  const failFilePath = path.join(dir, 'chat-fail')
+  const script = `#!${process.execPath}
+const fs = require('node:fs')
+const stdin = fs.readFileSync(0, 'utf8')
+fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\\n')
+if (fs.existsSync(${JSON.stringify(failFilePath)})) {
+  process.stderr.write('E2E_SECRET_STDERR /private/path\\n')
+  process.exit(3)
+}
+if (!stdin.includes('<user_input>')) {
+  process.stdout.write('E2E overview')
+  process.exit(0)
+}
+const drafts = [
+  { title: 'E2E 下書き A', description: 'A の説明' },
+  { title: 'E2E 下書き B', description: 'B の説明' },
+]
+process.stdout.write('二つに分けて提案します。\\n\\n\`\`\`json\\n' + JSON.stringify({ drafts }) + '\\n\`\`\`\\n')
+`
+  fs.writeFileSync(commandPath, script, { mode: 0o755 })
+  return { commandPath, logPath, failFilePath }
+}
+
+export function readChatInvocations(logPath: string): ChatInvocation[] {
+  if (!fs.existsSync(logPath)) return []
+  return fs
+    .readFileSync(logPath, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as ChatInvocation)
+    .filter((invocation) => invocation.stdin.includes('<user_input>'))
 }
