@@ -11,6 +11,7 @@ import {
   type TaskColumn,
   type UpdateTaskResponse,
 } from '@soma-kanban/shared'
+import { removeAttachmentCopies } from '../../attachments/workdir.js'
 import { taskBranchName, worktreeBaseDir } from '../../git/index.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
@@ -88,6 +89,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
     if (task.worktreePath !== undefined) await removeWorktreeBeforeTaskDelete(task)
     await stopTaskActivity(services, task.id)
     // worktree と同じ流れで、DB 行より先にファイルを消す（先に DB を消すとディレクトリを辿れず孤児になる）
+    await removeAttachmentCopies(task.worktreePath ?? store.projects.get(task.projectId)?.path, store.attachments.list(task.id))
     await attachments.removeAllForTask(task.id)
     store.tasks.delete(task.id)
     return noContent(c)

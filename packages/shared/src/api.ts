@@ -39,6 +39,7 @@ export const API_PATHS = {
   session: (sessionId: string) => `/api/sessions/${sessionId}`,
   sessionStop: (sessionId: string) => `/api/sessions/${sessionId}/stop`,
   sessionLogs: (sessionId: string) => `/api/sessions/${sessionId}/logs`,
+  sessionAttachments: (sessionId: string) => `/api/sessions/${sessionId}/attachments`,
 
   presets: '/api/presets',
   preset: (presetId: string) => `/api/presets/${presetId}`,
@@ -180,6 +181,19 @@ export interface ListSessionsQuery {
   taskId?: string
 }
 export type ListSessionsResponse = { sessions: Session[] }
+
+/** 添付画像をセッションへ渡さなかった理由 */
+export type AttachmentDeliverySkipReason =
+  | 'no_attachments'
+  | 'unsupported_preset'
+  | 'copy_failed'
+  | 'unsafe_path'
+
+/** POST /api/sessions/:id/attachments の結果。渡せなかった場合も 200 で返し、理由を `message`（画面にそのまま出せる文言）に入れる */
+export type AttachmentDelivery =
+  | { status: 'delivered'; count: number }
+  | { status: 'skipped'; reason: AttachmentDeliverySkipReason; message: string }
+export type DeliverSessionAttachmentsResponse = { delivery: AttachmentDelivery }
 
 /** GET /api/sessions/:id/logs?afterSeq=N（afterSeq より後ろを返す） */
 export interface GetSessionLogsQuery {

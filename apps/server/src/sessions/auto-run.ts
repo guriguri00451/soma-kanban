@@ -2,6 +2,7 @@ import type { ServerMessage, Task } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
 import type { SessionManager } from './manager.js'
+import type { AttachmentPromptBuilder } from '../attachments/delivery.js'
 import { flattenForTerminal } from './terminal-text.js'
 
 const MAX_PROMPT_CHARS = 4000
@@ -22,6 +23,8 @@ export interface AutoRunOptions {
   /** 送信後に呼ぶ。WS の入力と同じく StatusEngine.noteUserInput を渡す */
   noteUserInput?: (sessionId: string) => void
   launchTiming?: LaunchTiming
+  /** 渡すと、添付画像のパスを指示の後ろに足して 1 回の入力で送る */
+  attachmentPrompts?: Pick<AttachmentPromptBuilder, 'build'>
 }
 
 /**
@@ -76,9 +79,20 @@ export class TaskAutoRunner {
       this.warn(taskId, error instanceof SessionLaunchError ? FAILURE_MESSAGES[error.failure] : FAILURE_MESSAGES.start_failed)
       return
     }
-    // 末尾の \r はここで付ける 1 つだけ。本文は無害化済みなので追加の Enter や制御入力を含められない
-    sessions.write(sessionId, `${prompt}\r`)
+    const imagePrompt = await this.buildImagePrompt(taskId, presetId)
+    // 末尾の \r はここで付ける 1 つだけ。本文は無害化済み・画像のパスは検査済みなので追加の Enter や制御入力を含められない。
+    // 指示と画像を別々に送ると、2 回目が作業中の入力として積まれてしまうので 1 回にまとめる
+    sessions.write(sessionId, `${[prompt, imagePrompt].filter((part) => part !== '').join(' ')}\r`)
     this.options.noteUserInput?.(sessionId)
+  }
+
+  /** 渡せない場合は指示だけで続行し、理由を通知する（画像が無い・対象外のときは通知しない） */
+  private async buildImagePrompt(taskId: string, presetId: string): Promise<string> {
+    if (!this.options.attachmentPrompts) return ''
+    const result = await this.options.attachmentPrompts.build({ taskId, presetId })
+    if (result.status === 'ready') return result.prompt
+    if (result.reason === 'copy_failed' || result.reason === 'unsafe_path') this.warn(taskId, result.message)
+    return ''
   }
 
   /** 直前のセッションのプリセット。消されていれば先頭のプリセット */

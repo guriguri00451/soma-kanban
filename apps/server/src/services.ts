@@ -1,5 +1,6 @@
 import type { ServerMessage } from '@soma-kanban/shared'
 import type { AuthContext } from './http/security/auth.js'
+import { AttachmentPromptBuilder } from './attachments/delivery.js'
 import { AttachmentStorage } from './attachments/storage.js'
 import { createContextStore, type ContextStore } from './ai/context-store.js'
 import { createRoleStore, type RoleStore } from './ai/roles.js'
@@ -26,6 +27,7 @@ export interface AppServices {
   worktrees: WorktreeService
   media: MediaStorage
   attachments: AttachmentStorage
+  attachmentPrompts: AttachmentPromptBuilder
   feedback: FeedbackService
   autoRun: TaskAutoRunner
   ai: AiServices
@@ -112,10 +114,12 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const worktrees = createWorktreeService()
   const media = new MediaStorage(store)
   const attachments = new AttachmentStorage(store)
+  const attachmentPrompts = new AttachmentPromptBuilder(store, attachments)
   const feedback = new FeedbackService({ store, sessions, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
   const autoRun = new TaskAutoRunner({
     store, sessions, publish: (message) => events.publish(message),
     noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.autoRunLaunchTiming,
+    attachmentPrompts,
   })
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
@@ -175,7 +179,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, ai,
+    store, events, sessions, status, notifier, play, worktrees, media, attachments, attachmentPrompts, feedback, autoRun, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }
