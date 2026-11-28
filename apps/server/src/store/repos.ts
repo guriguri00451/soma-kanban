@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
   Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
-  OrchestrationState, ScanRoot, Session, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
+  OrchestrationState, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
 } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
 
@@ -40,6 +40,9 @@ const toSession = (r: Row): Session => ({
 const toMedia = (r: Row): Media => ({
   id: r.id, taskId: r.task_id, ...(r.session_id !== null && { sessionId: r.session_id }),
   kind: r.kind, source: r.source, path: r.path, createdAt: r.created_at,
+})
+const toAttachment = (r: Row): TaskAttachment => ({
+  id: r.id, taskId: r.task_id, fileName: r.file_name, mime: r.mime, sizeBytes: r.size_bytes, createdAt: r.created_at,
 })
 const toAnnotation = (r: Row): Annotation => ({
   id: r.id, mediaId: r.media_id, ...(r.frame_ms !== null && { frameMs: r.frame_ms }),
@@ -312,6 +315,41 @@ export function createMediaRepo(db: Db) {
   }
 }
 
+export function createAttachmentRepo(db: Db) {
+  return {
+    /** 上限チェックと INSERT を 1 トランザクションにして、同時アップロードで上限を超えないようにする */
+    create(input: { id: string; taskId: string; fileName: string; mime: AttachmentMime; sizeBytes: number }, maxPerTask: number): TaskAttachment {
+      return transaction(db, () => {
+        const { count } = db.prepare('SELECT COUNT(*) AS count FROM task_attachments WHERE task_id = ?').get(input.taskId) as { count: number }
+        if (count >= maxPerTask) throw new AttachmentLimitError(maxPerTask)
+        db.prepare('INSERT INTO task_attachments (id, task_id, file_name, mime, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(input.id, input.taskId, input.fileName, input.mime, input.sizeBytes, now())
+        return this.get(input.id)!
+      })
+    },
+    list(taskId: string): TaskAttachment[] {
+      return (db.prepare('SELECT * FROM task_attachments WHERE task_id = ? ORDER BY created_at, rowid').all(taskId) as Row[]).map(toAttachment)
+    },
+    get(id: string): TaskAttachment | undefined {
+      const row = db.prepare('SELECT * FROM task_attachments WHERE id = ?').get(id) as Row | undefined
+      return row && toAttachment(row)
+    },
+    delete(id: string): boolean {
+      return Number(db.prepare('DELETE FROM task_attachments WHERE id = ?').run(id).changes) > 0
+    },
+    deleteByTask(taskId: string): number {
+      return Number(db.prepare('DELETE FROM task_attachments WHERE task_id = ?').run(taskId).changes)
+    },
+  }
+}
+
+export class AttachmentLimitError extends Error {
+  constructor(maxPerTask: number) {
+    super(`attachments exceed the limit of ${maxPerTask} per task`)
+    this.name = 'AttachmentLimitError'
+  }
+}
+
 export function createAnnotationRepo(db: Db) {
   return {
     create(input: { mediaId: string; frameMs?: number; strokes: Stroke[]; comment: string; renderedPath: string }): Annotation {
@@ -340,3 +378,4 @@ export type LogRepo = ReturnType<typeof createLogRepo>
 export type PlayConfigRepo = ReturnType<typeof createPlayConfigRepo>
 export type MediaRepo = ReturnType<typeof createMediaRepo>
 export type AnnotationRepo = ReturnType<typeof createAnnotationRepo>
+export type AttachmentRepo = ReturnType<typeof createAttachmentRepo>

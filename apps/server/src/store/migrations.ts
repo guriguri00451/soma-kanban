@@ -91,6 +91,20 @@ export const migrations: Migration[] = [
   },
   {
     version: 3,
+    sql: `
+      CREATE TABLE task_attachments (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        file_name TEXT NOT NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/png','image/jpeg')),
+        size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_task_attachments_task ON task_attachments(task_id);
+    `,
+  },
+  {
+    version: 4,
     // 親削除は SET NULL: 子の作業成果（ブランチ・worktree）を巻き込んで消さないため。
     // role / orchestration_state は NULL = 通常のタスク（既存行はそのまま通常タスクになる）
     sql: `

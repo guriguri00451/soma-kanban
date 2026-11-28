@@ -7,6 +7,7 @@ import type { Task } from '@soma-kanban/shared'
 import { openStore, type Store } from './index.js'
 import { openDatabase } from './db.js'
 import { migrations } from './migrations.js'
+import { AttachmentLimitError } from './repos.js'
 
 let home: string
 let store: Store
@@ -325,8 +326,61 @@ describe('persistence and cascade', () => {
   })
 })
 
+describe('attachments', () => {
+  const input = (taskId: string, id = crypto.randomUUID()) => ({ id, taskId, fileName: 'a.png', mime: 'image/png' as const, sizeBytes: 10 })
+
+  it('creates, gets, lists in creation order and deletes an attachment', () => {
+    const task = seedTask(seedProject().id, 't')
+    const first = store.attachments.create(input(task.id), 5)
+    const second = store.attachments.create(input(task.id), 5)
+    expect(store.attachments.get(first.id)).toEqual(first)
+    expect(store.attachments.list(task.id).map((a) => a.id)).toEqual([first.id, second.id])
+    expect(store.attachments.delete(first.id)).toBe(true)
+    expect(store.attachments.delete(first.id)).toBe(false)
+    expect(store.attachments.list(task.id)).toHaveLength(1)
+  })
+
+  it('rejects an attachment beyond the per-task limit and leaves the count unchanged', () => {
+    const task = seedTask(seedProject().id, 't')
+    store.attachments.create(input(task.id), 1)
+    expect(() => store.attachments.create(input(task.id), 1)).toThrow(AttachmentLimitError)
+    expect(store.attachments.list(task.id)).toHaveLength(1)
+  })
+
+  it('counts the limit per task, not globally', () => {
+    const project = seedProject()
+    const a = seedTask(project.id, 'a')
+    const b = seedTask(project.id, 'b')
+    store.attachments.create(input(a.id), 1)
+    expect(() => store.attachments.create(input(b.id), 1)).not.toThrow()
+  })
+
+  it('rejects a mime type outside png/jpeg', () => {
+    const task = seedTask(seedProject().id, 't')
+    expect(() => store.attachments.create({ ...input(task.id), mime: 'image/gif' as never }, 5)).toThrow()
+  })
+
+  it('removes rows when the task is deleted', () => {
+    const task = seedTask(seedProject().id, 't')
+    const attachment = store.attachments.create(input(task.id), 5)
+    store.tasks.delete(task.id)
+    expect(store.attachments.get(attachment.id)).toBeUndefined()
+  })
+})
+
 describe('migrations', () => {
-  it('upgrades a v2 database to v3 keeping existing tasks as ordinary tasks', () => {
+  it('creates the task_attachments table on a fresh database', () => {
+    store.close()
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+    const raw = new DatabaseSync(path.join(home, 'kanban.db'))
+    const columns = (raw.prepare("PRAGMA table_info('task_attachments')").all() as Array<{ name: string }>).map((c) => c.name)
+    const version = (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+    raw.close()
+    expect(columns).toEqual(['id', 'task_id', 'file_name', 'mime', 'size_bytes', 'created_at'])
+    expect(version).toBeGreaterThanOrEqual(3)
+  })
+
+  it('upgrades a v2 database to the latest schema keeping existing tasks as ordinary tasks', () => {
     store.close()
     const upgradeHome = path.join(home, 'upgrade')
     const v2 = openDatabase(upgradeHome, migrations.filter((m) => m.version <= 2))
