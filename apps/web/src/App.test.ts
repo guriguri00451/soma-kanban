@@ -54,11 +54,11 @@ describe('App', () => {
   it('filters the board by project from the project tabs', async () => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
-    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    tabs[1].click()
+    const [allTab, firstProjectTab] = document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    expect(allTab!.getAttribute('aria-selected')).toBe('true')
+    firstProjectTab!.click()
     await tick()
-    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    expect(firstProjectTab!.getAttribute('aria-selected')).toBe('true')
     expect(document.querySelectorAll('article').length).toBeLessThan(10)
   })
 
