@@ -19,8 +19,12 @@ let chatRunner: (input: RunAgentInput) => Promise<string>
 // 概要生成のプロンプトとチャットのプロンプトを区別する。生成は常に成功させる
 const runAgent: RunAgent = (input) => {
   calls.push(input)
-  return input.prompt.includes('プロジェクト概要を日本語') ? Promise.resolve(OVERVIEW_TEXT) : chatRunner(input)
+  return input.prompt.includes(OVERVIEW_PROMPT_MARKER) ? Promise.resolve(OVERVIEW_TEXT) : chatRunner(input)
 }
+
+// 概要生成は追加後に非同期で走り calls に後から混ざるため、「チャットが走っていないこと」の検証では除外する
+const OVERVIEW_PROMPT_MARKER = 'プロジェクト概要を日本語'
+const chatCalls = () => calls.filter((call) => !call.prompt.includes(OVERVIEW_PROMPT_MARKER))
 
 beforeEach(async () => {
   calls = []
@@ -99,7 +103,7 @@ describe('POST task-chat', () => {
   ])('returns 400 for %s', async (_name, override) => {
     const res = await chat({ ...validBody(), ...override })
     expect(res.status).toBe(400)
-    expect(calls).toEqual([])
+    expect(chatCalls()).toEqual([])
   })
 
   it('returns 404 for an unknown project', async () => {
@@ -168,6 +172,6 @@ describe('guards', () => {
 
   it('never ran the agent for rejected requests', async () => {
     await h.call('POST', API_PATHS.projectTaskChat(projectId), { body: validBody(), token: null })
-    expect(calls).toEqual([])
+    expect(chatCalls()).toEqual([])
   })
 })
