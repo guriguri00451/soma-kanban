@@ -45,6 +45,18 @@
   const open = (kind: PanelKind) => (taskId: string) => (openPanel = { kind, taskId })
   const closePanel = () => (openPanel = null)
 
+  const isInReview = $derived(openTask?.column === 'review')
+
+  // order は「同じプロジェクトの列内での挿入位置」なので、末尾 = その列の同プロジェクトの件数
+  async function sendToReview(): Promise<void> {
+    if (!openTask || isInReview) return
+    const { id, projectId } = openTask
+    const order = stores.tasks.items.filter((task) => task.column === 'review' && task.projectId === projectId).length
+    await stores.tasks.move(id, 'review', order)
+    // ストアは動かしたカードの order しか更新しない。残りの並びはサーバが振り直すので取り直す
+    if (stores.tasks.lastError === null) await stores.tasks.load()
+  }
+
   // 作業パネルの幅。null の間は CSS の既定幅を使う
   const DRAWER_WIDTH_KEY = 'soma-kanban:drawer-width'
   const DRAWER_MIN_WIDTH = 320
@@ -215,13 +227,27 @@
           onkeydown={resizeByKey}
         ></div>
         <header class="drawer-head" data-testid="drawer-head">
-          <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
-          <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
+          <div class="drawer-info">
+            <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
+            <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
+            {#if openTask}
+              <p class="drawer-meta">
+                <span class="drawer-column">{openColumnLabel ?? openTask.column}</span>
+                {#if openTask.branch}<code class="drawer-branch">{openTask.branch}</code>{/if}
+              </p>
+            {/if}
+          </div>
           {#if openTask}
-            <p class="drawer-meta">
-              <span class="drawer-column">{openColumnLabel ?? openTask.column}</span>
-              {#if openTask.branch}<code class="drawer-branch">{openTask.branch}</code>{/if}
-            </p>
+            <button
+              type="button"
+              class="drawer-complete"
+              data-testid="complete-button"
+              disabled={isInReview}
+              title={isInReview ? 'すでにレビュー中です' : 'レビュー列へ移します'}
+              onclick={sendToReview}
+            >
+              <span aria-hidden="true">✓</span> 完了
+            </button>
           {/if}
         </header>
         <div class="drawer-body">
@@ -328,13 +354,43 @@
 
   .drawer-head {
     flex: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border-bottom: var(--border-width) solid var(--color-border);
     background: var(--color-surface-sunken);
   }
 
-  .drawer-head > * {
+  .drawer-info {
+    min-width: 0;
+  }
+
+  .drawer-info > * {
     margin: 0;
+  }
+
+  .drawer-complete {
+    flex: none;
+    padding: var(--space-1) var(--space-3);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    color: var(--color-accent-text);
+    background: var(--color-accent);
+    border: var(--border-width) solid var(--color-accent);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .drawer-complete:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  .drawer-complete:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
   }
 
   .drawer-kind {
