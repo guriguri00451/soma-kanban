@@ -39,4 +39,25 @@ describe('buildChatPrompt', () => {
     expect(prompt).toContain('絵を描く')
     expect(prompt.indexOf('最初')).toBeLessThan(prompt.indexOf('返事'))
   })
+
+  it('instructs the parent-with-independent-children shape and its role values', () => {
+    const prompt = buildChatPrompt({ overview: '', roles: [], messages: [] })
+    expect(prompt).toContain('親 1 つ + 互いに独立した子')
+    expect(prompt).toContain('"children"')
+    expect(prompt).toContain('"worker"')
+    expect(prompt).toContain('"investigator"')
+  })
+
+  it('lists the independence criteria and forbids ordered tasks', () => {
+    const prompt = buildChatPrompt({ overview: '', roles: [], messages: [] })
+    expect(prompt).toContain('同じファイルを変更する')
+    expect(prompt).toContain('前提になる')
+    expect(prompt).toContain('同じポート')
+    expect(prompt).toContain('実行順を付けたり')
+  })
+
+  it('no longer tells the model to split freely into several tasks', () => {
+    const prompt = buildChatPrompt({ overview: '', roles: [], messages: [] })
+    expect(prompt).not.toContain('複数のタスクに分割して提案して構いません')
+  })
 })
