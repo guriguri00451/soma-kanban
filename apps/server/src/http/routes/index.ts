@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
+import { registerAiRoutes } from './ai.js'
 import { registerHookRoutes } from './hooks.js'
 import { registerMediaRoutes } from './media.js'
 import { registerPlayRoutes } from './play.js'
@@ -22,6 +23,7 @@ export function registerRoutes(app: Hono<AppEnv>, services: AppServices): void {
   registerSessionRoutes(routes, services)
   registerPresetRoutes(routes, services)
   registerPlayRoutes(routes, services)
+  registerAiRoutes(routes, services)
   registerHookRoutes(routes, services)
   registerMediaRoutes(routes, services)
   app.route('/', routes)

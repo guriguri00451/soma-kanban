@@ -5,6 +5,7 @@ import type { Server as HttpServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
+import { refreshStaleOverviews } from './ai/startup.js'
 import { createApp } from './http/app.js'
 import { createAuthContext } from './http/security/auth.js'
 import { DEV_ORIGINS_ENV, parseDevOrigins } from './http/security/guard.js'
@@ -59,6 +60,10 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   const url = `${baseUrl}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
   // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
   console.log(`soma-kanban server listening. Open: ${url}`)
+  // 概要の生成は数分かかり得る。待つとサーバの起動が遅れるので、結果を待たずに裏で走らせる
+  refreshStaleOverviews({ store, contextStore: services.ai.contextStore, runAgent: services.ai.runAgent }).catch(() => {
+    console.warn('プロジェクト概要の自動生成に失敗しました')
+  })
   if (process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin') {
     execFile('open', [url], (error) => {
       // error.message にはコマンド引数（= 起動コード）が含まれるので出さない

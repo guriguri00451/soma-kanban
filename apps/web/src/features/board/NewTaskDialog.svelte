@@ -1,5 +1,8 @@
 <script lang="ts">
   import type { CreateTaskRequest, Project } from '@soma-kanban/shared'
+  import type { AiStore } from '../../lib/stores/ai.svelte'
+  import ChatPanel from './chat/ChatPanel.svelte'
+  import type { DraftCreator } from './chat/task-chat.svelte'
   import { modal } from './modal'
 
   export type SubmitResult = { ok: true } | { ok: false; message: string }
@@ -9,10 +12,14 @@
     /** 絞り込み中ならそのプロジェクト。無ければ先頭のプロジェクトを選ぶ */
     initialProjectId: string | null
     onSubmit: (request: CreateTaskRequest) => Promise<SubmitResult>
+    /** 渡されたときだけ「AIと相談」を出す。手入力だけでも使える */
+    ai?: AiStore
+    /** チャットの下書きを 1 件作る。onSubmit と違い、成功してもダイアログを閉じない */
+    createDraftTask?: DraftCreator
     onClose: () => void
   }
 
-  let { projects, initialProjectId, onSubmit, onClose }: Props = $props()
+  let { projects, initialProjectId, onSubmit, ai, createDraftTask, onClose }: Props = $props()
 
   // 初期値としてだけ使う（開いた後に絞り込みが変わっても入力中の選択を動かさない）
   // svelte-ignore state_referenced_locally
@@ -64,6 +71,22 @@
 <div class="backdrop" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="new-task-title" use:modal={{ onClose }}>
     <h2 id="new-task-title">新規タスク</h2>
+
+    {#if ai && createDraftTask}
+      <!-- form の外に置く: チャット内の Enter や送信ボタンが手入力の作成にならないようにする -->
+      <details class="chat-toggle">
+        <summary>AIと相談</summary>
+        {#if projectId !== ''}
+          <!-- key: プロジェクトを変えたら会話を持ち越さない（別リポジトリの文脈になるため） -->
+          {#key projectId}
+            <ChatPanel {ai} {projectId} {createWorktree} createTask={createDraftTask} onAllCreated={onClose} />
+          {/key}
+        {:else}
+          <p class="hint">プロジェクトを選ぶと AI に相談できます。</p>
+        {/if}
+      </details>
+      <p class="divider">または手入力で作成</p>
+    {/if}
 
     <form onsubmit={submit}>
       <label>
@@ -128,6 +151,33 @@
   h2 {
     margin: 0 0 var(--space-4);
     font-size: var(--font-size-lg);
+  }
+
+  .chat-toggle {
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
+
+  .chat-toggle summary {
+    margin-bottom: var(--space-2);
+    font-size: var(--font-size-sm);
+    cursor: pointer;
+  }
+
+  .chat-toggle:not([open]) summary {
+    margin-bottom: 0;
+  }
+
+  .hint,
+  .divider {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+  }
+
+  .divider {
+    margin: var(--space-3) 0;
   }
 
   form {

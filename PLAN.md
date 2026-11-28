@@ -202,3 +202,84 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 ## 決定事項（承認時）
 - パッケージマネージャは npm workspaces
 - ワーカーは `npx playwright install chromium` を実行してよい（撮影と E2E に必要）
+
+---
+
+# PLAN: v1.1 AIと話してタスクを立てる
+
+統合用ブランチ: `orch/ai-task-chat`（このブランチ `task/ai-162ed818` から作る）。共通の完成条件は v1 と同じ（`npm run typecheck && npm test && npm run build`）。
+
+## 決定事項（ユーザー確認済み 2026-11-27）
+- 対話はタスク作成ダイアログ内のチャットUI。AIは**複数件の下書き**（分割提案）を返せる。作成は必ずユーザーが選んで確定する（AIは直接タスクを作らない）
+- AI は既存プリセットの CLI を**非対話実行**する（`claude -p` / `codex exec` / `gemini -p`）。API キーは持たない
+- リポジトリは**読み取り専用**で見せる。ただし毎回全部は読ませない: ①プロジェクト概要（起動時に自動生成・手動で再生成・手で編集可）②ロール別テンプレ（エンジニア・デザイナー）を最初に**全部**渡し、どれを使うかは AI が要望から選ぶ（UI で選ばせない）
+- DB スキーマは変えない。概要とロール別テンプレは `SOMA_KANBAN_HOME/ai/` 配下のファイルに置く
+
+## 置いた仮定（承認時に確認）
+- A1: 起動時の自動生成は「キャッシュが無い or HEAD が変わった」プロジェクトのうち、**未完了タスクがあるものだけ**を直列で1つずつ。それ以外はチャットを最初に開いたときに生成する（スキャンで大量にプロジェクトがあっても AI を一斉に呼ばないため）
+- A2: 非対話実行の引数は、コマンド名（basename）が `claude` / `codex` / `gemini` のときだけ組み立てる。それ以外のプリセットは「チャット非対応」と表示する（任意コマンドに会話を流さない）
+- A3: プロンプトは argv ではなく stdin で渡す（長さ制限と `ps` への露出を避ける）
+
+## タスク
+
+### C-001 共有の契約
+- 種類: logic
+- やること: `packages/shared` に型とパスを追加。`TaskDraft {title, description}`、`TaskChatMessage {role:'user'|'assistant', content}`、`POST /api/projects/:id/task-chat`（`{presetId, messages}` → `{reply, drafts}`）、`GET/PUT /api/projects/:id/ai-context`（概要の取得・手動編集）、`POST .../ai-context/refresh`（再生成）、`GET/PUT /api/ai/roles`（ロール別テンプレ一覧・保存）。型ガードのテスト付き
+- 触ってよいファイル: `packages/shared/**`
+- 完成の条件: `npm test -w @soma-kanban/shared` と `npm run typecheck`
+- 依存: なし
+- 状態: pending
+
+### C-002 server: AI 実行器・プロンプト・下書きの解析
+- 種類: logic（**Opus レビュー対象**＝外部プロセス起動・リポジトリ由来の文字列を扱う）
+- やること: `apps/server/src/ai/` に ①`runner.ts`: プリセットから非対話コマンドを組み立てて `execFile`（シェル無し）で実行。cwd=プロジェクト、プロンプトは stdin、タイムアウト・出力上限あり、プリセットの env を使う、読み取り専用の指定（claude は `--permission-mode plan` 等、各 CLI で確認して決める）。A2 の非対応は固定文言のエラー ②`prompt.ts`: 概要＋全ロールテンプレ＋会話履歴＋「JSON の drafts で返す」指示を合成（ユーザー入力・概要は区切りで囲む） ③`drafts.ts`: 返答から drafts を抽出し、title/description の長さ上限（tasks.ts と同じ）で検証。壊れた JSON は reply だけ返す
+- 触ってよいファイル: `apps/server/src/ai/{runner,prompt,drafts}.ts` とそのテスト
+- 完成の条件: `npm test -w @soma-kanban/server -- ai`。ダミー CLI（スクリプト）で実行・タイムアウト・出力超過・不正 JSON・非対応コマンドをテスト
+- 依存: C-001
+- 状態: pending
+
+### C-003 server: プロジェクト概要とロール別テンプレの保存・生成
+- 種類: logic
+- やること: `apps/server/src/ai/context-store.ts`（`SOMA_KANBAN_HOME/ai/projects/<projectId>/overview.md`。先頭に生成時の HEAD と手編集フラグ）、`roles.ts`（`ai/roles/*.md`、初回にエンジニア・デザイナーを seed。ユーザーが消したものは復活させない）、`overview.ts`（C-002 の runner で「構成・技術・規約を要約」させる。手編集済みは自動再生成で上書きしない）、起動時の自動生成（A1。`main.ts` から呼べる関数だけ作る）。ファイル名はIDを検証して path traversal を防ぐ
+- 触ってよいファイル: `apps/server/src/ai/{context-store,roles,overview}.ts` とそのテスト
+- 完成の条件: `npm test -w @soma-kanban/server -- ai`（一時ディレクトリ。seed・手編集の保護・HEAD 変化での再生成・不正な ID の拒否）
+- 依存: C-001、C-002（runner のインターフェースのみ）
+- 状態: pending
+
+### C-004 server: ルートと結線
+- 種類: logic
+- やること: C-001 のエンドポイントを実装し、`services.ts` / `main.ts` に結線。チャットは同一プロジェクトで同時実行しない（排他）。エラーは固定文言（絶対パス・CLI の出力をそのまま返さない）。認証・Host/Origin は既存のガード配下
+- 触ってよいファイル: `apps/server/src/http/routes/ai.ts`、`routes/index.ts`、`services.ts`、`main.ts`
+- 完成の条件: `npm run typecheck && npm test`（ルートの結合テスト＋ダミー CLI）
+- 依存: C-002, C-003
+- 状態: pending
+
+### C-005 web: チャット UI
+- 種類: ui
+- やること: `NewTaskDialog` にチャット欄（メッセージ一覧・入力・送信中表示）。AI の drafts をチェック付きカードで並べ、選んで「作成」すると既存の task 作成 API で一括作成（title/description は編集可）。プリセットが非対応・タイムアウト時は固定文言。チャットを使わず従来の手入力でも作れる。`lib/api` と `lib/stores` に追加、`dev/mock-api.ts` にモックを追加
+- 触ってよいファイル: `apps/web/src/features/board/NewTaskDialog.*`、`apps/web/src/features/board/chat/**`、`apps/web/src/lib/**`、`apps/web/src/dev/mock-api.ts`
+- 完成の条件: `npm test -w @soma-kanban/web`。見た目の条件: `http://localhost:5173/?mock` で新規タスクを開き、375px と 1280px で確認（CSS 変数のみ使用・色の直書き禁止）
+- 依存: C-001
+- 状態: pending
+
+### C-006 web: 設定（概要とロール別テンプレ）
+- 種類: ui
+- やること: 設定ダイアログに「AI」セクション。プロジェクトごとの概要の表示・編集・再生成ボタン（生成中表示）、ロール別テンプレの一覧・編集・追加・削除
+- 触ってよいファイル: `apps/web/src/features/settings/**`、`apps/web/src/dev/mock-api.ts`（C-005 の後に追記のみ）
+- 完成の条件: `npm test -w @soma-kanban/web`。見た目の条件: `/?mock` の設定を 375px と 1280px で
+- 依存: C-001、C-005（mock-api の衝突回避のため C-005 マージ後）
+- 状態: pending
+
+### C-007 E2E
+- 種類: logic
+- やること: 既存の `e2e/` にダミー CLI（`claude` 相当のスクリプト）を使ったシナリオを追加: チャットで要望→drafts 2件→1件だけ選んで作成→ボードに出る
+- 触ってよいファイル: `e2e/**`
+- 完成の条件: `npm run e2e` が3回連続で成功
+- 依存: C-004, C-005
+- 状態: pending
+
+## 進め方
+1. C-001 を先に1体で。マージ後、C-002 と C-005 を並行（触るファイルが重ならない）。C-002 マージ後に C-003 → C-004。C-005 マージ後に C-006。最後に C-007
+2. C-002 は Opus の読み取り専用レビューを必ず挟む（プロンプトインジェクション経由でタスク以外が実行されないか、argv/env/パスの漏れ、タイムアウト後のプロセス残り）
+3. C-005・C-006 は `needs-human-review`（見た目は人間が最終確認）
+4. push・PR・main へのマージは人間が行う

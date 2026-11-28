@@ -1,3 +1,4 @@
+import type { AiProjectContext, AiRole, TaskChatMessage, TaskDraft } from './ai.js'
 import type {
   AgentPreset,
   Annotation,
@@ -37,6 +38,11 @@ export const API_PATHS = {
   taskPlayOutput: (taskId: string) => `/api/tasks/${taskId}/play/output`,
   taskPlayStop: (taskId: string) => `/api/tasks/${taskId}/play/stop`,
   projectPlayConfig: (projectId: string) => `/api/projects/${projectId}/play-config`,
+
+  projectTaskChat: (projectId: string) => `/api/projects/${projectId}/task-chat`,
+  projectAiContext: (projectId: string) => `/api/projects/${projectId}/ai-context`,
+  projectAiContextRefresh: (projectId: string) => `/api/projects/${projectId}/ai-context/refresh`,
+  aiRoles: '/api/ai/roles',
 
   mediaFile: (mediaId: string) => `/api/media/${mediaId}/file`,
   annotations: '/api/annotations',
@@ -203,6 +209,36 @@ export type CreateAnnotationResponse = {
   /** 実行中のセッションが無く、差し戻しのために新しく起動したセッションの ID。UI が「再起動した」と案内するための省略可能な情報 */
   startedSessionId?: string
 }
+
+// ---- AI（タスク作成チャット） ----
+
+/** POST /api/projects/:id/task-chat */
+export interface TaskChatRequest {
+  presetId: string
+  messages: TaskChatMessage[]
+}
+export interface TaskChatResponse {
+  reply: string
+  drafts: TaskDraft[]
+}
+
+/** GET /api/projects/:id/ai-context */
+export type GetAiContextResponse = AiProjectContext
+/** PUT /api/projects/:id/ai-context（手編集。保存すると edited: true になる） */
+export interface UpdateAiContextRequest {
+  overview: string
+}
+export type UpdateAiContextResponse = AiProjectContext
+/** POST /api/projects/:id/ai-context/refresh（再生成。生成は非同期で、status: 'generating' を返す） */
+export type RefreshAiContextResponse = AiProjectContext
+
+/** GET /api/ai/roles */
+export type ListAiRolesResponse = { roles: AiRole[] }
+/** PUT /api/ai/roles（全件置き換え） */
+export interface UpdateAiRolesRequest {
+  roles: AiRole[]
+}
+export type UpdateAiRolesResponse = { roles: AiRole[] }
 
 // ---- hooks ----
 
