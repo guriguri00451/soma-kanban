@@ -5,6 +5,7 @@
   "workspaces": ["apps/*", "packages/*"],
   "engines": { "node": ">=22" },
   "scripts": {
+    "predev": "npm run build -w @soma-kanban/shared",
     "dev": "sh -c 'export SOMA_KANBAN_DEV_ORIGINS=http://localhost:5173,http://127.0.0.1:5173; trap \"kill 0\" EXIT INT TERM; npm run dev -w @soma-kanban/server & npm run dev -w @soma-kanban/web & wait'",
     "build": "npm run build -w @soma-kanban/shared && npm run build -w @soma-kanban/web && npm run build -w @soma-kanban/server",
     "start": "npm run build -w @soma-kanban/shared && npm run build -w @soma-kanban/web && npm run start -w @soma-kanban/server",
