@@ -91,6 +91,8 @@ function mockChatReply(messages: TaskChatMessage[]): { reply: string; drafts: Ta
 export interface MockServerOptions {
   /** チャット応答の待ち時間。開発時だけ送信中表示を見られるよう長くする */
   chatDelayMs?: number
+  /** 再生成が 'generating' を返し続ける GET の回数。0 なら即 ready（既存の挙動） */
+  generatingPolls?: number
 }
 
 export function createMockServer(state: MockFixtures = createFixtures(), options: MockServerOptions = {}): MockServer {
@@ -100,6 +102,7 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
     { id: 'engineer', name: 'エンジニア', content: '実装の観点でタスクを分ける。' },
     { id: 'designer', name: 'デザイナー', content: 'UI・見た目の観点でタスクを分ける。' },
   ]
+  const generatingLeft = new Map<string, number>()
   const contextOf = (projectId: string): AiProjectContext =>
     aiContexts.get(projectId) ?? { overview: '', edited: false, status: 'missing' }
   const newId = (prefix: string) => `${prefix}-${nextId++}`
@@ -176,10 +179,30 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
               edited: false,
               status: 'ready',
             }
+            const pollsToWait = options.generatingPolls ?? 0
+            if (pollsToWait > 0) {
+              generatingLeft.set(id, pollsToWait)
+              const generating: AiProjectContext = { ...contextOf(id), status: 'generating' }
+              aiContexts.set(id, generating)
+              return json(200, generating)
+            }
             aiContexts.set(id, refreshed)
             return json(200, refreshed)
           }
-          if (method === 'GET') return json(200, contextOf(id))
+          if (method === 'GET') {
+            const left = generatingLeft.get(id) ?? 0
+            if (left > 1) generatingLeft.set(id, left - 1)
+            else if (left === 1) {
+              generatingLeft.delete(id)
+              aiContexts.set(id, {
+                overview: `${state.projects.find((p) => p.id === id)?.name ?? id} の概要（モック生成）`,
+                generatedAt: new Date().toISOString(),
+                edited: false,
+                status: 'ready',
+              })
+            }
+            return json(200, contextOf(id))
+          }
         }
         if (id === 'rescan') return json(200, { projects: state.projects })
         if (method === 'GET') return json(200, { projects: state.projects })
