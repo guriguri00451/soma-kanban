@@ -4,6 +4,7 @@
   import type { ApiClient } from '../../../lib/api/client'
   import type { AttachmentsStore } from '../../../lib/stores/attachments.svelte'
   import BlobImage from './BlobImage.svelte'
+  import AttachmentEditor from './AttachmentEditor.svelte'
   import ImageLightbox from './ImageLightbox.svelte'
   import { checkAttachmentFiles } from './validate'
 
@@ -26,6 +27,7 @@
   let errors = $state<string[]>([])
   let isDragging = $state(false)
   let zoomed = $state<Entry | undefined>()
+  let editing = $state<Entry | undefined>()
   let fileInput: HTMLInputElement | undefined = $state()
 
   // File には安定した ID が無いので、行の key はファイルの並び順で払い出した番号にする
@@ -114,6 +116,24 @@
     void addFiles(selected)
   }
 
+  const fullReason = `添付が上限の ${MAX_ATTACHMENTS_PER_TASK} 枚に達しているため追加できません。不要な画像を削除してから保存してください`
+
+  /** 元画像は残し、編集後の PNG を別の添付として足す。上書きはしない */
+  async function saveEdited(entry: Entry, png: Blob): Promise<void> {
+    const original = nameOf(entry)
+    const file = new File([png], `${original.replace(/\.[^.]+$/, '')}-edited.png`, { type: 'image/png' })
+    const { accepted, errors: rejected } = checkAttachmentFiles([file], entries.length)
+    if (accepted.length === 0) throw new Error(rejected.join(' / '))
+    if (!taskId) {
+      files = [...files, file]
+    } else {
+      const result = await store.upload(taskId, file)
+      if (!result.ok) throw new Error(`添付できませんでした: ${result.message}`)
+    }
+    editing = undefined
+    zoomed = undefined
+  }
+
   const pathOf = (attachment: TaskAttachment) => API_PATHS.taskAttachment(encodeURIComponent(attachment.taskId), encodeURIComponent(attachment.id))
   const nameOf = (entry: Entry) => (entry.kind === 'saved' ? entry.attachment.fileName : entry.file.name)
 </script>
@@ -173,10 +193,22 @@
 </div>
 
 {#if zoomed}
-  {#if zoomed.kind === 'saved'}
-    <ImageLightbox {api} path={pathOf(zoomed.attachment)} alt={zoomed.attachment.fileName} onClose={() => (zoomed = undefined)} />
+  {@const current = zoomed}
+  {@const onEdit = current.kind === 'uploading' ? undefined : () => (editing = current)}
+  {#if current.kind === 'saved'}
+    <ImageLightbox {api} path={pathOf(current.attachment)} alt={current.attachment.fileName} {onEdit} onClose={() => (zoomed = undefined)} />
   {:else}
-    <ImageLightbox file={zoomed.file} alt={zoomed.file.name} onClose={() => (zoomed = undefined)} />
+    <ImageLightbox file={current.file} alt={current.file.name} {onEdit} onClose={() => (zoomed = undefined)} />
+  {/if}
+{/if}
+
+{#if editing}
+  {@const current = editing}
+  {@const blockedReason = isFull ? fullReason : undefined}
+  {#if current.kind === 'saved'}
+    <AttachmentEditor {api} path={pathOf(current.attachment)} {blockedReason} onSave={(png) => saveEdited(current, png)} onClose={() => (editing = undefined)} />
+  {:else}
+    <AttachmentEditor file={current.file} {blockedReason} onSave={(png) => saveEdited(current, png)} onClose={() => (editing = undefined)} />
   {/if}
 {/if}
 

@@ -7,10 +7,12 @@
     api?: ApiClient
     path?: string
     file?: Blob
+    /** 渡したときだけ「赤ペンで編集」を出す（送信中など、編集できない画像では渡さない） */
+    onEdit?: () => void
     onClose: () => void
   }
 
-  let { alt, api, path, file, onClose }: Props = $props()
+  let { alt, api, path, file, onEdit, onClose }: Props = $props()
 
   let closeButton: HTMLButtonElement | undefined = $state()
 
@@ -35,7 +37,10 @@
   <div class="frame">
     <BlobImage {alt} {api} {path} {file} />
   </div>
-  <button type="button" class="close" bind:this={closeButton} onclick={onClose}>閉じる</button>
+  <div class="actions">
+    {#if onEdit}<button type="button" class="action" onclick={onEdit}>赤ペンで編集</button>{/if}
+    <button type="button" class="action" bind:this={closeButton} onclick={onClose}>閉じる</button>
+  </div>
 </div>
 
 <style>
@@ -66,9 +71,14 @@
     pointer-events: none;
   }
 
-  .close {
+  .actions {
     position: absolute;
     bottom: var(--space-4);
+    display: flex;
+    gap: var(--space-2);
+  }
+
+  .action {
     padding: var(--space-1) var(--space-4);
     min-height: 2rem;
     color: var(--color-text);
@@ -80,7 +90,7 @@
     cursor: pointer;
   }
 
-  .close:focus-visible {
+  .action:focus-visible {
     outline: var(--focus-ring-width) solid var(--color-focus-ring);
     outline-offset: var(--focus-ring-offset);
   }
