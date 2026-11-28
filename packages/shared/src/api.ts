@@ -22,6 +22,7 @@ export const API_PATHS = {
   tasks: '/api/tasks',
   task: (taskId: string) => `/api/tasks/${taskId}`,
   taskMove: (taskId: string) => `/api/tasks/${taskId}/move`,
+  worktreesCleanup: '/api/worktrees/cleanup',
   taskSessions: (taskId: string) => `/api/tasks/${taskId}/sessions`,
   taskMedia: (taskId: string) => `/api/tasks/${taskId}/media`,
 
@@ -130,6 +131,21 @@ export interface MoveTaskRequest {
 }
 export type MoveTaskResponse = { task: Task }
 /** DELETE /api/tasks/:id → 204 No Content */
+
+/** POST /api/worktrees/cleanup: Done のタスクの worktree を削除する（ブランチは残す） */
+export interface CleanupWorktreesRequest {
+  /** 省略時は全プロジェクト */
+  projectId?: string
+}
+export interface CleanupWorktreeEntry {
+  taskId: string
+  worktreePath: string
+}
+export interface CleanupWorktreesResponse {
+  removed: CleanupWorktreeEntry[]
+  /** 未コミットの変更がある等で削除しなかったもの */
+  skipped: Array<CleanupWorktreeEntry & { reason: string }>
+}
 
 // ---- セッション ----
 

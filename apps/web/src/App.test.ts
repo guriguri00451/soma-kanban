@@ -13,6 +13,7 @@ afterEach(() => {
   if (app) unmount(app)
   app = undefined
   document.body.innerHTML = ''
+  localStorage.clear()
 })
 
 function render(prepare?: (server: ReturnType<typeof createMockServer>) => void) {
@@ -54,7 +55,7 @@ describe('App', () => {
   it('filters the board by project from the project tabs', async () => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
-    const [allTab, firstProjectTab] = document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    const [allTab, firstProjectTab] = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
     expect(allTab!.getAttribute('aria-selected')).toBe('true')
     firstProjectTab!.click()
     await tick()
@@ -134,5 +135,37 @@ describe('App', () => {
     opener!.click()
     await vi.waitFor(() => expect(document.querySelector(`aside section[aria-label="${panelLabel}"]`)).not.toBeNull())
     expect(document.querySelectorAll('aside section.panel').length).toBe(1)
+  })
+
+  async function openTerminalPanel() {
+    await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
+    document.querySelector<HTMLButtonElement>('button[aria-label^="ターミナル"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('aside.drawer')).not.toBeNull())
+    return document.querySelector<HTMLElement>('aside.drawer')!
+  }
+
+  it('widens the work panel with ArrowLeft on the resize handle and remembers the width', async () => {
+    localStorage.setItem('soma-kanban:drawer-width', '500')
+    render()
+    const drawer = await openTerminalPanel()
+    drawer.querySelector('[role="separator"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    flushSync()
+    expect(localStorage.getItem('soma-kanban:drawer-width')).toBe('524')
+  })
+
+  it('does not shrink the work panel below the minimum width', async () => {
+    localStorage.setItem('soma-kanban:drawer-width', '330')
+    render()
+    const drawer = await openTerminalPanel()
+    drawer.querySelector('[role="separator"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    flushSync()
+    expect(drawer.style.width).toBe('320px')
+  })
+
+  it('opens the work panel with the stored width', async () => {
+    localStorage.setItem('soma-kanban:drawer-width', '480')
+    render()
+    const drawer = await openTerminalPanel()
+    expect(drawer.style.width).toBe('480px')
   })
 })

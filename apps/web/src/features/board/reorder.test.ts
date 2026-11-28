@@ -37,4 +37,22 @@ describe('resolveMove', () => {
   it('returns undefined when the dragged card is not in the list', () => {
     expect(resolveMove('todo', [item('b')], dropped('a'))).toBeUndefined()
   })
+
+  it('keeps a review card in review when it is only reordered inside the In Progress zone', () => {
+    const items = [
+      { id: 'p1', projectId: 'p1', column: 'in_progress' as const },
+      { id: 'r1', projectId: 'p1', column: 'review' as const },
+      { id: 'r2', projectId: 'p1', column: 'review' as const },
+    ]
+    expect(resolveMove('in_progress', items, dropped('r2'))).toEqual({ taskId: 'r2', column: 'review', order: 1 })
+  })
+
+  it('moves a card from another column into in_progress counting only in_progress cards before it', () => {
+    const items = [
+      { id: 'r1', projectId: 'p1', column: 'review' as const },
+      { id: 'p1', projectId: 'p1', column: 'in_progress' as const },
+      { id: 'moved', projectId: 'p1', column: 'todo' as const },
+    ]
+    expect(resolveMove('in_progress', items, dropped('moved'))).toEqual({ taskId: 'moved', column: 'in_progress', order: 1 })
+  })
 })

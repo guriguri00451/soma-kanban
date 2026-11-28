@@ -7,6 +7,8 @@ const TRIGGER_DROPPED_INTO_ZONE = 'droppedIntoZone'
 export interface DropItem {
   id: string
   projectId: string
+  /** 画面の列と DB 上の列がずれる（In Progress の列に review が同居する）ため、あれば列の判定に使う */
+  column?: TaskColumn
 }
 
 /** svelte-dnd-action がドラッグ中に挿入する仮の置き場（実在のタスクではない）かどうか */
@@ -39,6 +41,11 @@ export function resolveMove(
   if (index < 0) return undefined
   const moved = items[index]
   if (!moved) return undefined
-  const order = items.slice(0, index).filter((item) => item.projectId === moved.projectId).length
-  return { taskId: moved.id, column, order }
+  // In Progress の列に同居している review のカードは、並べ替えだけで in_progress に戻すと未読マークが消える。
+  // 列を変えないよう、元の列のまま動かす
+  const targetColumn = column === 'in_progress' && moved.column === 'review' ? 'review' : column
+  const order = items
+    .slice(0, index)
+    .filter((item) => item.projectId === moved.projectId && (item.column === undefined || item.column === targetColumn)).length
+  return { taskId: moved.id, column: targetColumn, order }
 }

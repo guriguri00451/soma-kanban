@@ -1,4 +1,4 @@
-import type { CreateTaskRequest, ServerMessage, Task, TaskColumn, UpdateTaskRequest } from '@soma-kanban/shared'
+import type { CleanupWorktreesResponse, CreateTaskRequest, ServerMessage, Task, TaskColumn, UpdateTaskRequest } from '@soma-kanban/shared'
 import type { ApiClient, ApiError } from '../api/client'
 import { toApiError } from './errors'
 import type { ProjectsStore } from './projects.svelte'
@@ -86,6 +86,18 @@ export class TasksStore {
     } catch (error) {
       this.lastError = toApiError(error)
       return false
+    }
+  }
+
+  /** サーバー側で worktreePath が外れるので、結果を受けたらタスクを読み直す */
+  async cleanupWorktrees(projectId: string | null): Promise<CleanupWorktreesResponse | undefined> {
+    try {
+      const result = await this.#api.cleanupWorktrees(projectId === null ? {} : { projectId })
+      await this.load()
+      return result
+    } catch (error) {
+      this.lastError = toApiError(error)
+      return undefined
     }
   }
 
