@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { spawn } from 'node-pty'
 
 export interface PtyExit {
@@ -63,6 +64,29 @@ export function killProcessGroup(pid: number, signal: 'SIGHUP' | 'SIGKILL'): voi
     const code = (error as NodeJS.ErrnoException).code
     if (code !== 'ESRCH' && code !== 'EPERM') throw error
   }
+}
+
+/** ps の lstart は秒精度で、起動直後に session を作るまでの遅れも含むため、余裕を持たせる */
+const ORPHAN_START_TOLERANCE_MS = 5000
+
+/**
+ * 前回のサーバが落ちて残った PTY を回収する。pid は再利用されるので、無関係なプロセスを殺さないよう
+ * 「プロセスグループのリーダー（node-pty の子は必ずそう）」かつ「session の開始時刻と同時期に起動した」ものだけを対象にする。
+ * コマンド名では照合しない: claude は実体がバージョン番号名のバイナリで、argv0 が一致するとは限らないため。
+ * 戻り値は SIGKILL を送ったかどうか。
+ */
+export function reapOrphanedProcessGroup(pid: number, sessionStartedAt: string): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false
+  const result = spawnSync('ps', ['-p', String(pid), '-o', 'pgid=,lstart='], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+  if (result.status !== 0) return false
+  const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(result.stdout)
+  if (!match || Number(match[1]) !== pid) return false
+  const processStartedMs = Date.parse(match[2]!)
+  const sessionStartedMs = Date.parse(sessionStartedAt)
+  if (Number.isNaN(processStartedMs) || Number.isNaN(sessionStartedMs)) return false
+  if (Math.abs(processStartedMs - sessionStartedMs) > ORPHAN_START_TOLERANCE_MS) return false
+  killProcessGroup(pid, 'SIGKILL')
+  return true
 }
 
 export const nodePtyFactory: PtyFactory = (command, args, options) => {

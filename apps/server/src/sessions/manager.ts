@@ -3,7 +3,7 @@ import path from 'node:path'
 import { PTY_SIZE_MAX, PTY_SIZE_MIN, type AgentPreset, type Session } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
-import { nodePtyFactory, type PtyFactory, type PtyProcess } from './pty.js'
+import { nodePtyFactory, reapOrphanedProcessGroup, type PtyFactory, type PtyProcess } from './pty.js'
 import { ensureReviewDirSync } from './review-dir.js'
 import { RingBuffer } from './ring-buffer.js'
 import type { HookTokenIssuer } from './types.js'
@@ -89,6 +89,8 @@ export class SessionManager {
     for (const session of this.store.sessions.list()) {
       if (session.status === 'starting' || session.status === 'running' || session.status === 'waiting') {
         this.revokeHookToken(session.id)
+        // サーバが SIGKILL やクラッシュで落ちると PTY の子が生き残る。DB を orphaned にするだけだとメモリを食い続ける
+        if (session.pid !== undefined) safeCall(() => reapOrphanedProcessGroup(session.pid!, session.startedAt))
       }
     }
     return this.store.sessions.markRunningAsOrphaned()
