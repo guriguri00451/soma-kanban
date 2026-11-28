@@ -14,15 +14,21 @@
     onOpenReview: (taskId: string) => void
     onDelete: (taskId: string) => void
     onEdit?: (taskId: string) => void
+    isActive?: boolean
   }
 
-  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onDelete, onEdit }: Props = $props()
+  let { task, projectName, status, thumbnailSrc, onPlay, onOpenTerminal, onOpenReview, onDelete, onEdit, isActive = false }: Props = $props()
 
   const statusView = $derived(status === 'none' ? undefined : STATUS_VIEWS[status])
+  /** サーバが「セッションが待機に入った / 終了した」で review に移したカード。In Progress の列の中で見分ける */
+  const isUnread = $derived(task.column === 'review')
   const thumbnail = $derived(thumbnailSrc?.(task.id))
 </script>
 
-<article class="card" data-status={status} aria-label={task.title}>
+<article class="card" class:active={isActive} data-status={status} aria-label={task.title} aria-current={isActive ? 'true' : undefined} data-unread={isUnread}>
+  {#if isUnread}
+    <span class="unread" data-testid="unread-mark" role="img" aria-label="未読（レビュー待ち）" title="未読（レビュー待ち）"></span>
+  {/if}
   <div class="thumb" class:has-image={thumbnail !== undefined}>
     {#if thumbnail}
       <img src={thumbnail} alt="{task.title} の最新のスクリーンショット" loading="lazy" draggable="false" />
@@ -108,6 +114,7 @@
 
 <style>
   .card {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -122,12 +129,49 @@
     min-width: 0;
   }
 
+  .unread {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    z-index: 1;
+    width: var(--unread-mark-size);
+    height: var(--unread-mark-size);
+    background: var(--color-unread);
+    border: var(--border-width) solid var(--color-surface);
+    border-radius: var(--radius-pill);
+  }
+
   .card:hover {
     box-shadow: var(--shadow-md);
   }
 
   .card[data-status='failed'] {
     border-color: var(--color-status-failed);
+  }
+
+  .card.active {
+    background: var(--color-accent-bg);
+    border-color: var(--color-accent);
+    /* 光らせる色は accent から派生させる。:root で var() を固定するとテーマ切替で追従しないため、ここで合成する */
+    box-shadow:
+      0 0 0 var(--border-width) var(--color-accent),
+      0 0 16px 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
+    animation: active-glow 2.4s ease-in-out infinite;
+  }
+
+  @keyframes active-glow {
+    50% {
+      box-shadow:
+        0 0 0 var(--border-width) var(--color-accent),
+        0 0 24px 4px color-mix(in srgb, var(--color-accent) 75%, transparent);
+    }
+  }
+
+  /* 動きが苦手な人向け。光は残して脈動だけ止める */
+  @media (prefers-reduced-motion: reduce) {
+    .card.active {
+      animation: none;
+    }
   }
 
   .thumb {

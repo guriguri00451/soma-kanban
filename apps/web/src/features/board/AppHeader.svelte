@@ -8,12 +8,13 @@
     selectedProjectId: string | null
     onSelectProject: (projectId: string | null) => void
     onNewTask: () => void
+    onCleanupWorktrees: () => void
     onOpenSettings: () => void
     /** 通知ベルなど、ヘッダー右側に足す部品 */
     actions?: Snippet
   }
 
-  let { projects, selectedProjectId, onSelectProject, onNewTask, onOpenSettings, actions }: Props = $props()
+  let { projects, selectedProjectId, onSelectProject, onNewTask, onCleanupWorktrees, onOpenSettings, actions }: Props = $props()
 </script>
 
 <header class="bar">
@@ -23,6 +24,7 @@
 
   {@render actions?.()}
   <button type="button" class="primary" onclick={onNewTask}>＋ 新規タスク</button>
+  <button type="button" onclick={onCleanupWorktrees} title="Done のタスクの worktree を削除（ブランチは残る）">🧹 worktree 整理</button>
   <button type="button" onclick={onOpenSettings}>⚙ 設定</button>
 </header>
 

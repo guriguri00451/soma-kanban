@@ -13,6 +13,7 @@ afterEach(() => {
   if (app) unmount(app)
   app = undefined
   document.body.innerHTML = ''
+  localStorage.clear()
 })
 
 function render(prepare?: (server: ReturnType<typeof createMockServer>) => void) {
@@ -54,11 +55,11 @@ describe('App', () => {
   it('filters the board by project from the project tabs', async () => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
-    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
-    tabs[1]!.click()
+    const [allTab, firstProjectTab] = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    expect(allTab!.getAttribute('aria-selected')).toBe('true')
+    firstProjectTab!.click()
     await tick()
-    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
+    expect(firstProjectTab!.getAttribute('aria-selected')).toBe('true')
     expect(document.querySelectorAll('article').length).toBeLessThan(10)
   })
 
@@ -146,7 +147,44 @@ describe('App', () => {
       return button!
     })
     complete.click()
-    await vi.waitFor(() => expect(document.querySelector('[data-column="review"]')?.textContent).toContain('敵の弾幕パターン'))
+    // Review 列は In Progress に統合済み。review のカードは In Progress 列に未読マーク付きで出る
+    await vi.waitFor(() => {
+      const card = [...document.querySelectorAll('[data-column="in_progress"] article')].find((article) => article.textContent?.includes('敵の弾幕パターン'))
+      expect(card).toBeDefined()
+      expect(card!.querySelector('[data-testid="unread-mark"]')).not.toBeNull()
+    })
     await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-testid="complete-button"]')!.disabled).toBe(true))
+  })
+
+  async function openTerminalPanel() {
+    await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
+    document.querySelector<HTMLButtonElement>('button[aria-label^="ターミナル"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('aside.drawer')).not.toBeNull())
+    return document.querySelector<HTMLElement>('aside.drawer')!
+  }
+
+  it('widens the work panel with ArrowLeft on the resize handle and remembers the width', async () => {
+    localStorage.setItem('soma-kanban:drawer-width', '500')
+    render()
+    const drawer = await openTerminalPanel()
+    drawer.querySelector('[role="separator"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    flushSync()
+    expect(localStorage.getItem('soma-kanban:drawer-width')).toBe('524')
+  })
+
+  it('does not shrink the work panel below the minimum width', async () => {
+    localStorage.setItem('soma-kanban:drawer-width', '330')
+    render()
+    const drawer = await openTerminalPanel()
+    drawer.querySelector('[role="separator"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    flushSync()
+    expect(drawer.style.width).toBe('320px')
+  })
+
+  it('opens the work panel with the stored width', async () => {
+    localStorage.setItem('soma-kanban:drawer-width', '480')
+    render()
+    const drawer = await openTerminalPanel()
+    expect(drawer.style.width).toBe('480px')
   })
 })
