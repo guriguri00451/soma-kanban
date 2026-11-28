@@ -76,7 +76,6 @@ describe('attachment upload', () => {
       method: 'POST',
       headers: { Host: `127.0.0.1:${PORT}`, Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/octet-stream' },
       body: stream,
-      // @ts-expect-error Node の fetch は duplex 指定が必要
       duplex: 'half',
     })
     expect(res.status).toBe(413)
