@@ -150,7 +150,10 @@ export class WsConnection {
       throw error
     }
     this.sessionUnsubscribers.set(sessionId, subscription.unsubscribe)
-    if (subscription.replay !== '') this.sendPtyData(sessionId, subscription.replay)
+    if (subscription.replay !== '') {
+      this.sendPtyData(sessionId, subscription.replay)
+      ignoringSessionErrors(() => this.services.sessions.requestRepaint(sessionId))
+    }
   }
 
   private sendPtyData(sessionId: string, data: string): void {

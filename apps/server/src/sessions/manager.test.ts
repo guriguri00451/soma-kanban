@@ -231,7 +231,7 @@ describe('replay and logs', { timeout: 20_000 }, () => {
 
   it('drops the oldest output once the ring buffer limit is exceeded', async () => {
     manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ringBufferBytes: 1024 })
-    const session = startNode(`console.log('HEAD' + 'x'.repeat(5000) + 'TAIL'); ${KEEP_ALIVE}`)
+    const session = startNode(`console.log('HEAD' + 'x'.repeat(5000)); console.log('TAIL'); ${KEEP_ALIVE}`)
     await waitForText(collect(session.id), 'TAIL')
 
     const { replay, unsubscribe } = manager.subscribe(session.id, () => {})
@@ -240,6 +240,23 @@ describe('replay and logs', { timeout: 20_000 }, () => {
     expect(Buffer.byteLength(replay)).toBeLessThanOrEqual(1024)
     expect(replay).toContain('TAIL')
     expect(replay).not.toContain('HEAD')
+  })
+
+  it('asks a running TUI to redraw by nudging the width and restoring it', async () => {
+    const session = startNode(`
+      console.log('READY')
+      process.stdout.on('resize', () => console.log('COLS=' + process.stdout.columns))
+      ${KEEP_ALIVE}
+    `)
+    const output = collect(session.id)
+    await waitForText(output, 'READY')
+    manager.resize(session.id, 100, 30)
+    await waitForText(output, 'COLS=100')
+
+    manager.requestRepaint(session.id)
+
+    await waitForText(output, 'COLS=99')
+    await vi.waitFor(() => { expect(output.text().lastIndexOf('COLS=100')).toBeGreaterThan(output.text().indexOf('COLS=99')) }, WAIT)
   })
 
   it('persists logs in batches and writes the remainder when the process exits', async () => {
