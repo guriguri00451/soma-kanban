@@ -122,6 +122,7 @@ export class OrchestrationService {
     const { store, sessions, noteUserInput } = this.options
     this.requireParent(parentId)
     const child = this.requireOwnChild(parentId, childId)
+    this.assertNotStopped(parentId)
     if (child.orchestrationState === 'merged') throw new OrchestrationError('conflict', 'マージ済みの子には差し戻せません')
     const text = flattenForTerminal(message, MAX_FEEDBACK_CHARS)
     if (text === '') throw new OrchestrationError('bad_request', 'message が空です')

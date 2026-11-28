@@ -10,6 +10,7 @@ import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './
 import { OrchestrationService, SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
+import { createOrchestrationSettingsStore, type OrchestrationSettingsStore } from './store/orchestration-settings.js'
 
 export interface EventBus {
   publish(message: ServerMessage): void
@@ -29,6 +30,7 @@ export interface AppServices {
   feedback: FeedbackService
   autoRun: TaskAutoRunner
   orchestration: OrchestrationService
+  orchestrationSettings: OrchestrationSettingsStore
   ai: AiServices
   /** sessions → play → status → store の順に止める。何度呼んでも同じ Promise を返す */
   shutdown(): Promise<void>
@@ -182,7 +184,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, orchestration, ai,
+    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, orchestration, orchestrationSettings: createOrchestrationSettingsStore(store.home), ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }

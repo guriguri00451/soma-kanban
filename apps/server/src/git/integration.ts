@@ -72,6 +72,13 @@ async function ensureIntegrationWorktree(projectPath: string, projectName: strin
   return worktreePath
 }
 
+// git の出力にはパスが入りうるので、利用者向けには固定文言だけ返す
+const NON_CONFLICT_FAILURE_REASON = '衝突以外の理由でマージに失敗したためスキップしました（hook の失敗や統合用 worktree の未コミット変更など）'
+
+function hasMergeHead(worktreePath: string): Promise<boolean> {
+  return runIntegrationGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], worktreePath).then(() => true, () => false)
+}
+
 async function conflictedFiles(worktreePath: string): Promise<string[]> {
   const out = await runIntegrationGit(['diff', '--name-only', '--diff-filter=U'], worktreePath)
   return out.split('\n').map((line) => line.trim()).filter((line) => line !== '')
@@ -97,8 +104,14 @@ export function createIntegrationService(): IntegrationService {
       } catch (error) {
         if (!(error instanceof GitError)) throw error
         const files = await conflictedFiles(worktreePath)
-        if (files.length === 0) throw error
-        await runIntegrationGit(['merge', '--abort'], worktreePath)
+        const isMergeInProgress = await hasMergeHead(worktreePath)
+        // 衝突でない失敗（pre-merge-commit hook・汚れた worktree など）も、途中状態を残すと次の merge が全て失敗する。
+        // 全体を投げると先にマージ済みの子の結果が失われるので、この子だけ skipped にして続ける
+        if (isMergeInProgress) await runIntegrationGit(['merge', '--abort'], worktreePath)
+        if (files.length === 0) {
+          outcomes.push({ childId: source.childId, result: 'skipped', reason: NON_CONFLICT_FAILURE_REASON })
+          continue
+        }
         outcomes.push({ childId: source.childId, result: 'conflict', reason: `衝突したファイル: ${files.slice(0, 10).join(', ')}` })
       }
     }

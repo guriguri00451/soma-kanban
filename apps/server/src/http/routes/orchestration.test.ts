@@ -189,6 +189,30 @@ describe('merge into the integration branch', () => {
   })
 })
 
+describe('merge failures that are not conflicts', () => {
+  it('keeps earlier merged children, skips only the failing one and leaves no MERGE_HEAD', async () => {
+    const first = await childWithCommit('first', 'one.txt', '1\n')
+    const second = await childWithCommit('second', 'two.txt', '2\n')
+    const third = await childWithCommit('third', 'three.txt', '3\n')
+    // second（two.txt を足す子）のマージコミットだけ hook で失敗させる（衝突ではない失敗）
+    const hookPath = path.join(repo, '.git', 'hooks', 'pre-merge-commit')
+    fs.writeFileSync(hookPath, '#!/bin/sh\n[ -f two.txt ] && exit 1\nexit 0\n', { mode: 0o755 })
+
+    const res = await h.call('POST', API_PATHS.taskOrchestrationMerge(parent.id), { token: parentToken, body: { workName: 'feature-c' } })
+
+    expect(res.status).toBe(200)
+    expect(res.body.outcomes).toEqual([
+      { childId: first.id, result: 'merged' },
+      { childId: second.id, result: 'skipped', reason: expect.not.stringContaining('/') },
+      { childId: third.id, result: 'merged' },
+    ])
+    const integrationWorktree = git(repo, 'worktree', 'list', '--porcelain').split('\n').find((l) => l.includes('orch-feature-c'))!.replace('worktree ', '')
+    expect(fs.existsSync(path.join(git(integrationWorktree, 'rev-parse', '--git-dir'), 'MERGE_HEAD'))).toBe(false)
+    expect(git(integrationWorktree, 'status', '--porcelain')).toBe('')
+    expect(h.services.store.tasks.get(second.id)!.orchestrationState).not.toBe('merged')
+  })
+})
+
 describe('blocked children stop the parent', () => {
   it(`refuses new children and marks the parent blocked once ${BLOCKED_CHILDREN_STOP_THRESHOLD} children are blocked`, async () => {
     for (let i = 0; i < BLOCKED_CHILDREN_STOP_THRESHOLD; i++) {
@@ -220,10 +244,55 @@ describe('feedback', () => {
     expect(res.body.startedSessionId).toBeUndefined()
   })
 
+  it('rejects feedback while the parent is stopped by blocked children', async () => {
+    const children: Task[] = []
+    for (let i = 0; i < BLOCKED_CHILDREN_STOP_THRESHOLD; i++) {
+      const child = (await createChild(parentToken, parent.id, { title: `b${i}` })).body.task as Task
+      h.services.store.tasks.update(child.id, { orchestrationState: 'blocked' })
+      children.push(child)
+    }
+    const res = await h.call('POST', API_PATHS.taskChildFeedback(parent.id, children[0]!.id), { token: parentToken, body: { message: 'x' } })
+    expect(res.status).toBe(409)
+  })
+
   it('rejects feedback to a merged child', async () => {
     const child = (await createChild(parentToken, parent.id)).body.task as Task
     h.services.store.tasks.update(child.id, { orchestrationState: 'merged' })
     const res = await h.call('POST', API_PATHS.taskChildFeedback(parent.id, child.id), { token: parentToken, body: { message: 'x' } })
     expect(res.status).toBe(409)
+  })
+})
+
+describe('orchestration settings', () => {
+  it('returns empty presets by default', async () => {
+    const res = await h.call('GET', API_PATHS.orchestrationSettings)
+    expect(res.body).toEqual({ presets: {} })
+  })
+
+  it('saves valid presets and returns them on the next GET', async () => {
+    const put = await h.call('PUT', API_PATHS.orchestrationSettings, { body: { presets: { worker: presetId, coordinator: presetId } } })
+    expect(put.status).toBe(200)
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: { worker: presetId, coordinator: presetId } })
+  })
+
+  it.each([
+    ['unknown preset id', { worker: 'nope' }],
+    ['unknown slot', { boss: 'x' }],
+    ['non-string id', { worker: 1 }],
+  ])('rejects %s with a fixed 400 and saves nothing', async (_name, presets) => {
+    const res = await h.call('PUT', API_PATHS.orchestrationSettings, { body: { presets } })
+    expect(res.status).toBe(400)
+    expect(res.body.error.message).toBe('presets の枠または preset ID が正しくありません')
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: {} })
+  })
+
+  it('rejects a missing presets object', async () => {
+    expect((await h.call('PUT', API_PATHS.orchestrationSettings, { body: {} })).status).toBe(400)
+  })
+
+  it('does not accept hook tokens or missing tokens', async () => {
+    expect((await h.call('GET', API_PATHS.orchestrationSettings, { token: parentToken })).status).toBe(401)
+    expect((await h.call('PUT', API_PATHS.orchestrationSettings, { token: parentToken, body: { presets: {} } })).status).toBe(401)
+    expect((await h.call('GET', API_PATHS.orchestrationSettings, { token: null })).status).toBe(401)
   })
 })

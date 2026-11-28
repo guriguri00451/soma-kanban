@@ -2,9 +2,10 @@ import type { Context } from 'hono'
 import type { Hono } from 'hono'
 import {
   API_PATHS, CHILD_TASK_ROLES,
-  type CreateChildTaskResponse, type ListChildTasksResponse, type MergeChildrenResponse, type SendChildFeedbackResponse,
+  type CreateChildTaskResponse, type GetOrchestrationSettingsResponse, type UpdateOrchestrationSettingsResponse, type ListChildTasksResponse, type MergeChildrenResponse, type SendChildFeedbackResponse,
 } from '@soma-kanban/shared'
 import { OrchestrationError } from '../../sessions/index.js'
+import { InvalidOrchestrationSettingsError } from '../../store/orchestration-settings.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import {
@@ -56,6 +57,20 @@ export function registerOrchestrationRoutes(app: Hono<AppEnv>, services: AppServ
       throw new ApiRequestError(403, 'forbidden', 'このトークンでは他のタスクの子は操作できません')
     }
   }
+
+  // hook トークンはこのルートを通らない（app.ts の許可リストに無い）。設定は人が変えるもの
+  app.get(API_PATHS.orchestrationSettings, async (c) => c.json<GetOrchestrationSettingsResponse>(await services.orchestrationSettings.get()))
+
+  app.put(API_PATHS.orchestrationSettings, async (c) => {
+    const body = await readJsonBody(c)
+    try {
+      const settings = await services.orchestrationSettings.set(body.presets, (id) => services.store.presets.get(id) !== undefined)
+      return c.json<UpdateOrchestrationSettingsResponse>(settings)
+    } catch (error) {
+      if (error instanceof InvalidOrchestrationSettingsError) throw badRequest(error.message)
+      throw error
+    }
+  })
 
   app.post(API_PATHS.taskChildren(':parentId'), async (c) => {
     const parentId = pathParam(c, 'parentId', '親タスク')
