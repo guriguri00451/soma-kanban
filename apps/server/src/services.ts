@@ -1,5 +1,8 @@
 import type { ServerMessage } from '@soma-kanban/shared'
 import type { AuthContext } from './http/security/auth.js'
+import { createContextStore, type ContextStore } from './ai/context-store.js'
+import { createRoleStore, type RoleStore } from './ai/roles.js'
+import { runAgent as defaultRunAgent, type RunAgent } from './ai/runner.js'
 import { createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
@@ -23,8 +26,15 @@ export interface AppServices {
   media: MediaStorage
   feedback: FeedbackService
   autoRun: TaskAutoRunner
+  ai: AiServices
   /** sessions → play → status → store の順に止める。何度呼んでも同じ Promise を返す */
   shutdown(): Promise<void>
+}
+
+export interface AiServices {
+  runAgent: RunAgent
+  contextStore: ContextStore
+  roleStore: RoleStore
 }
 
 export interface CreateServicesOptions {
@@ -39,6 +49,8 @@ export interface CreateServicesOptions {
   feedbackLaunchTiming?: LaunchTiming
   /** テスト用。In Progress への移動で自動起動したセッションの入力待ち時間 */
   autoRunLaunchTiming?: LaunchTiming
+  /** テストで差し替える。省略時は実 CLI を起動する実行器 */
+  runAgent?: RunAgent
   /** テスト用の ReviewWatcher / CaptureService の調整 */
   reviewOptions?: ReviewLifecycleOptions
 }
@@ -105,6 +117,12 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
 
+  const ai: AiServices = {
+    runAgent: options.runAgent ?? defaultRunAgent,
+    contextStore: createContextStore(store.home),
+    roleStore: createRoleStore(store.home),
+  }
+
   seedDefaultPresets(store)
   sessions.recoverOnStartup()
 
@@ -154,7 +172,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, feedback, autoRun,
+    store, events, sessions, status, notifier, play, worktrees, media, feedback, autoRun, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }
