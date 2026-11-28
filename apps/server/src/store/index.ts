@@ -2,9 +2,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { openDatabase } from './db.js'
 import {
-  createAnnotationRepo, createLogRepo, createMediaRepo, createPlayConfigRepo, createPresetRepo,
+  createAnnotationRepo, createAttachmentRepo, createLogRepo, createMediaRepo, createPlayConfigRepo, createPresetRepo,
   createProjectRepo, createScanRootRepo, createSessionRepo, createTaskRepo,
-  type AnnotationRepo, type LogRepo, type MediaRepo, type PlayConfigRepo, type PresetRepo,
+  type AnnotationRepo, type AttachmentRepo, type LogRepo, type MediaRepo, type PlayConfigRepo, type PresetRepo,
   type ProjectRepo, type ScanRootRepo, type SessionRepo, type TaskRepo,
 } from './repos.js'
 
@@ -22,6 +22,7 @@ export interface Store {
   playConfigs: PlayConfigRepo
   media: MediaRepo
   annotations: AnnotationRepo
+  attachments: AttachmentRepo
 }
 
 export function openStore(options: StoreOptions = {}): Store {
@@ -39,6 +40,7 @@ export function openStore(options: StoreOptions = {}): Store {
     playConfigs: createPlayConfigRepo(db),
     media: createMediaRepo(db),
     annotations: createAnnotationRepo(db),
+    attachments: createAttachmentRepo(db),
   }
 }
 

@@ -1,5 +1,6 @@
 import type { ServerMessage } from '@soma-kanban/shared'
 import type { AuthContext } from './http/security/auth.js'
+import { AttachmentStorage } from './attachments/storage.js'
 import { createContextStore, type ContextStore } from './ai/context-store.js'
 import { createRoleStore, type RoleStore } from './ai/roles.js'
 import { runAgent as defaultRunAgent, type RunAgent } from './ai/runner.js'
@@ -24,6 +25,7 @@ export interface AppServices {
   play: PlayService
   worktrees: WorktreeService
   media: MediaStorage
+  attachments: AttachmentStorage
   feedback: FeedbackService
   autoRun: TaskAutoRunner
   ai: AiServices
@@ -109,6 +111,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const play = new PlayService({ store })
   const worktrees = createWorktreeService()
   const media = new MediaStorage(store)
+  const attachments = new AttachmentStorage(store)
   const feedback = new FeedbackService({ store, sessions, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
   const autoRun = new TaskAutoRunner({
     store, sessions, publish: (message) => events.publish(message),
@@ -172,7 +175,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, feedback, autoRun, ai,
+    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }
