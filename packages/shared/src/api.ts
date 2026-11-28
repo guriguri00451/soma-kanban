@@ -3,6 +3,7 @@ import type {
   AgentPreset,
   Annotation,
   Media,
+  TaskAttachment,
   PlayConfig,
   Project,
   ScanRoot,
@@ -26,6 +27,8 @@ export const API_PATHS = {
   worktreesCleanup: '/api/worktrees/cleanup',
   taskSessions: (taskId: string) => `/api/tasks/${taskId}/sessions`,
   taskMedia: (taskId: string) => `/api/tasks/${taskId}/media`,
+  taskAttachments: (taskId: string) => `/api/tasks/${taskId}/attachments`,
+  taskAttachment: (taskId: string, attachmentId: string) => `/api/tasks/${taskId}/attachments/${attachmentId}`,
 
   sessions: '/api/sessions',
   session: (sessionId: string) => `/api/sessions/${sessionId}`,
@@ -211,6 +214,11 @@ export type GetPlayOutputResponse = { output: string }
 export type GetPlayConfigResponse = { config: PlayConfig }
 export type UpdatePlayConfigRequest = Omit<PlayConfig, 'projectId'>
 export type UpdatePlayConfigResponse = { config: PlayConfig }
+
+// ---- タスク添付画像 ----
+
+export type ListAttachmentsResponse = { attachments: TaskAttachment[] }
+export type UploadAttachmentResponse = { attachment: TaskAttachment }
 
 // ---- Media / 差し戻し ----
 

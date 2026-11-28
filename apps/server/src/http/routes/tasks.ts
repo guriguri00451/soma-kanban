@@ -25,7 +25,7 @@ const MAX_DESCRIPTION_LENGTH = 10_000
 const COLUMN_IDS: readonly TaskColumn[] = COLUMNS.map((column) => column.id)
 
 export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): void {
-  const { store, events, worktrees, autoRun } = services
+  const { store, events, worktrees, autoRun, attachments } = services
 
   app.get(API_PATHS.tasks, (c) => {
     const projectId = optionalQueryId(c, 'projectId')
@@ -87,6 +87,8 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
     // dirty なら作業を失うため、タスクごと削除を拒否する（セッションも止めない）
     if (task.worktreePath !== undefined) await removeWorktreeBeforeTaskDelete(task)
     await stopTaskActivity(services, task.id)
+    // worktree と同じ流れで、DB 行より先にファイルを消す（先に DB を消すとディレクトリを辿れず孤児になる）
+    await attachments.removeAllForTask(task.id)
     store.tasks.delete(task.id)
     return noContent(c)
   })

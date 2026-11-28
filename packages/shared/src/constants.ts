@@ -1,4 +1,4 @@
-import type { TaskColumn } from './models.js'
+import type { AttachmentMime, TaskColumn } from './models.js'
 
 /** 最後の出力からこの時間が経つと `waiting` と判定する（T-007） */
 export const DEFAULT_IDLE_MS = 5000
@@ -20,3 +20,7 @@ export const PTY_SIZE_MAX = 1000
 export const WS_TICKET_PARAM = 'ticket'
 /** 起動 URL のフラグメント `#code=<code>`。フラグメントはサーバに送られない */
 export const LAUNCH_CODE_FRAGMENT_KEY = 'code'
+
+export const MAX_ATTACHMENTS_PER_TASK = 5
+export const ATTACHMENT_MIME_TYPES: readonly AttachmentMime[] = ['image/png', 'image/jpeg']
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024

@@ -89,4 +89,18 @@ export const migrations: Migration[] = [
     // 既存プロジェクトは今まで通り見えるよう、既定は 1（Active）
     sql: `ALTER TABLE projects ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;`,
   },
+  {
+    version: 3,
+    sql: `
+      CREATE TABLE task_attachments (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        file_name TEXT NOT NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/png','image/jpeg')),
+        size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_task_attachments_task ON task_attachments(task_id);
+    `,
+  },
 ]

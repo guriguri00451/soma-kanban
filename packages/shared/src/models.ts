@@ -81,6 +81,19 @@ export interface Media {
   createdAt: string
 }
 
+export type AttachmentMime = 'image/png' | 'image/jpeg'
+
+/** ユーザーがタスクに添えた参考画像。`media`（エージェント成果物）とは別物 */
+export interface TaskAttachment {
+  id: string
+  taskId: string
+  /** 表示用の元ファイル名。保存先のパスには使わない */
+  fileName: string
+  mime: AttachmentMime
+  sizeBytes: number
+  createdAt: string
+}
+
 /** 赤ペンの 1 本の線・図形。座標は元画像のピクセル基準 */
 export interface Stroke {
   tool: 'pen' | 'arrow' | 'rect' | 'text'
