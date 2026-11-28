@@ -54,3 +54,5 @@
 | 2026-11-27 | C-003 概要・ロール | Sonnet | 第1段階 | completed | server 653 / web 383 / shared 108 を自分で再実行 |
 | 2026-11-27 | C-005 チャットUI | Sonnet | 第1段階→人間 | completed | web 383 通過。人間が見た目を確認してOK（2026-11-29）|
 | 備考 | | | | | `worker-start --run` は consumer_fenced で拒否される。`--run` を省略すると run_37c229096d26 に紐づく。報告は両方の Run を確認する |
+| 2026-11-29 | C-002-fix1 | Sonnet | 第1段階 | completed | runner に隔離フラグ・codex/gemini 非対応・孫の kill・相対パス拒否。実機で hooks が動かないことを確認（claude 2.1.332）。Opus 再レビューは省略（指摘が具体的で実測確認済み） |
+| 2026-11-29 | C-004 ルート | Sonnet | 第1段階 | 要修正 | 統合ブランチで `ai.test` の1件が毎回落ちる（概要生成の呼び出しが calls に混ざる）→ C-004-fix2。orch/v1 の新しい変更（Project.isActive 等）が統合ブランチに入った（C-003 のワーカーが orch/v1 を土台にしていたため）。C-005 のテストの isActive 欠落は C-006 で直す |
