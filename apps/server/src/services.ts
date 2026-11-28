@@ -118,8 +118,9 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const media = new MediaStorage(store)
   const attachments = new AttachmentStorage(store)
   const feedback = new FeedbackService({ store, sessions, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
+  const orchestrationSettings = createOrchestrationSettingsStore(store.home)
   const autoRun = new TaskAutoRunner({
-    store, sessions, publish: (message) => events.publish(message),
+    store, sessions, orchestrationSettings, publish: (message) => events.publish(message),
     noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.autoRunLaunchTiming,
   })
   const orchestration = new OrchestrationService({
@@ -184,7 +185,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, orchestration, orchestrationSettings: createOrchestrationSettingsStore(store.home), ai,
+    store, events, sessions, status, notifier, play, worktrees, media, attachments, feedback, autoRun, orchestration, orchestrationSettings, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }

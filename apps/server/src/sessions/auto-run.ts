@@ -1,5 +1,6 @@
-import type { ServerMessage, Task } from '@soma-kanban/shared'
+import type { OrchestrationSettings, ServerMessage, Task } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
+import { buildCoordinatorPrompt } from './coordinator-prompt.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
 import type { SessionManager } from './manager.js'
 import { flattenForTerminal } from './terminal-text.js'
@@ -22,6 +23,8 @@ export interface AutoRunOptions {
   /** 送信後に呼ぶ。WS の入力と同じく StatusEngine.noteUserInput を渡す */
   noteUserInput?: (sessionId: string) => void
   launchTiming?: LaunchTiming
+  /** 親（role=coordinator）の起動プリセットと、子に使わせるプリセットの案内に使う。無ければ枠は未設定として扱う */
+  orchestrationSettings?: { get(): Promise<OrchestrationSettings> }
 }
 
 /**
@@ -62,12 +65,16 @@ export class TaskAutoRunner {
     // 既に動いているエージェントがあれば、二重に起動して指示を重ねない
     if (history.some((session) => LIVE_STATUSES.includes(session.status))) return
 
-    const presetId = this.pickPresetId(history.at(-1)?.presetId)
+    const isCoordinator = task.role === 'coordinator'
+    const presets = isCoordinator ? (await this.options.orchestrationSettings?.get())?.presets ?? {} : {}
+    const presetId = this.pickPresetId(isCoordinator ? presets.coordinator : undefined, history.at(-1)?.presetId)
     if (!presetId) {
       this.warn(taskId, 'エージェントのプリセットが無いため、自動実行できません')
       return
     }
-    const prompt = flattenForTerminal(`${task.title} ${task.description}`, MAX_PROMPT_CHARS)
+    const prompt = isCoordinator
+      ? buildCoordinatorPrompt({ task, presets })
+      : flattenForTerminal(`${task.title} ${task.description}`, MAX_PROMPT_CHARS)
 
     let sessionId: string
     try {
@@ -81,9 +88,10 @@ export class TaskAutoRunner {
     this.options.noteUserInput?.(sessionId)
   }
 
-  /** 直前のセッションのプリセット。消されていれば先頭のプリセット */
-  private pickPresetId(previousPresetId: string | undefined): string | undefined {
+  /** 設定済みの枠、無ければ直前のセッションのプリセット。どちらも消されていれば先頭のプリセット */
+  private pickPresetId(configuredPresetId: string | undefined, previousPresetId: string | undefined): string | undefined {
     const { presets } = this.options.store
+    if (configuredPresetId && presets.get(configuredPresetId)) return configuredPresetId
     if (previousPresetId && presets.get(previousPresetId)) return previousPresetId
     return presets.list()[0]?.id
   }

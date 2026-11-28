@@ -100,3 +100,53 @@ describe('auto run on move to In Progress', () => {
     expect(h.services.store.tasks.get(taskId)?.column).toBe('in_progress')
   })
 })
+
+describe('coordinator prompt injection', () => {
+  // 長い 1 行は cooked モードの行バッファ上限（1024 バイト）で切れるので、raw モードで Enter(\r) まで貯めて出力する
+  const RAW_ECHO_SCRIPT = [
+    "let buf = ''; console.log('ready'); process.stdin.setRawMode(true)",
+    "process.stdin.on('data', (d) => { buf += d; if (buf.endsWith('\\r')) { console.log('GOT:' + JSON.stringify(buf)); buf = '' } })",
+  ].join('; ')
+
+  async function addRawPreset(): Promise<string> {
+    return (await h.call('POST', API_PATHS.presets, { body: nodePreset(RAW_ECHO_SCRIPT) })).body.preset.id
+  }
+  const createTask = (role?: 'coordinator') =>
+    h.services.store.tasks.create({ projectId: h.services.store.tasks.get(taskId)!.projectId, title: '全体を直す', description: '', ...(role && { role }) }).id
+
+  it('injects the coordinator prompt with the task id when a coordinator task starts', async () => {
+    await addRawPreset()
+    const coordinatorId = createTask('coordinator')
+
+    await h.call('POST', API_PATHS.taskMove(coordinatorId), { body: { column: 'in_progress', order: 0 } })
+    await h.waitForEvent((m) => m.type === 'session:status')
+
+    const output = await waitForPrompt(h.services.store.sessions.list({ taskId: coordinatorId })[0]!.id)
+    expect(output).toContain(`/api/tasks/${coordinatorId}/children`)
+    expect(output).toContain('【今回の依頼】全体を直す')
+  })
+
+  it('starts a coordinator with the preset configured for the coordinator slot', async () => {
+    await addRawPreset()
+    const coordinatorPresetId = await addRawPreset()
+    await h.call('PUT', API_PATHS.orchestrationSettings, { body: { presets: { coordinator: coordinatorPresetId } } })
+    const coordinatorId = createTask('coordinator')
+
+    await h.call('POST', API_PATHS.taskMove(coordinatorId), { body: { column: 'in_progress', order: 0 } })
+    await h.waitForEvent((m) => m.type === 'session:status')
+
+    expect(h.services.store.sessions.list({ taskId: coordinatorId })[0]?.presetId).toBe(coordinatorPresetId)
+  })
+
+  it('keeps sending only title and description for a task without the coordinator role', async () => {
+    await addRawPreset()
+    const plainId = createTask()
+
+    await h.call('POST', API_PATHS.taskMove(plainId), { body: { column: 'in_progress', order: 0 } })
+    await h.waitForEvent((m) => m.type === 'session:status')
+
+    const output = await waitForPrompt(h.services.store.sessions.list({ taskId: plainId })[0]!.id)
+    expect(output).toContain('GOT:"全体を直す\\r"')
+    expect(output).not.toContain('coordinator')
+  })
+})
