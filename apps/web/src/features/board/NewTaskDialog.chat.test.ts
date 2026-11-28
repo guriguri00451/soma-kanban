@@ -7,7 +7,7 @@ import { AiStore } from '../../lib/stores/ai.svelte'
 import { MESSAGE_CHAT_FAILED, MESSAGE_DRAFTS_PARTIAL } from './chat/task-chat.svelte'
 import NewTaskDialog, { type SubmitResult } from './NewTaskDialog.svelte'
 
-const projects: Project[] = [{ id: 'p1', name: 'alpha', path: '/a', source: 'scan' }]
+const projects: Project[] = [{ id: 'p1', name: 'alpha', path: '/a', source: 'scan', isActive: true }]
 
 let component: ReturnType<typeof mount> | undefined
 afterEach(() => {
