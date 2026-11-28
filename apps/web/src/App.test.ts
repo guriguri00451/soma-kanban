@@ -55,10 +55,10 @@ describe('App', () => {
     render()
     await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
     const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    tabs[1].click()
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+    tabs[1]!.click()
     await tick()
-    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
     expect(document.querySelectorAll('article').length).toBeLessThan(10)
   })
 
@@ -134,5 +134,19 @@ describe('App', () => {
     opener!.click()
     await vi.waitFor(() => expect(document.querySelector(`aside section[aria-label="${panelLabel}"]`)).not.toBeNull())
     expect(document.querySelectorAll('aside section.panel').length).toBe(1)
+  })
+
+  it('moves the open task to the review column from the complete button', async () => {
+    render()
+    await vi.waitFor(() => expect(document.querySelectorAll('article').length).toBe(10))
+    document.querySelector<HTMLButtonElement>('[data-column="todo"] button[aria-label^="レビュー"]')!.click()
+    const complete = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>('[data-testid="complete-button"]')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    complete.click()
+    await vi.waitFor(() => expect(document.querySelector('[data-column="review"]')?.textContent).toContain('敵の弾幕パターン'))
+    await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-testid="complete-button"]')!.disabled).toBe(true))
   })
 })
