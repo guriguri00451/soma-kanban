@@ -57,3 +57,4 @@
 | 2026-11-29 | C-002-fix1 | Sonnet | 第1段階 | completed | runner に隔離フラグ・codex/gemini 非対応・孫の kill・相対パス拒否。実機で hooks が動かないことを確認（claude 2.1.332）。Opus 再レビューは省略（指摘が具体的で実測確認済み） |
 | 2026-11-29 | C-004 ルート | Sonnet | 第1段階 | 要修正 | 統合ブランチで `ai.test` の1件が毎回落ちる（概要生成の呼び出しが calls に混ざる）→ C-004-fix2。orch/v1 の新しい変更（Project.isActive 等）が統合ブランチに入った（C-003 のワーカーが orch/v1 を土台にしていたため）。C-005 のテストの isActive 欠落は C-006 で直す |
 | 2026-11-29 | C-006 設定のAI | Sonnet | 第1段階 | needs-human-review | web 406 / typecheck 0 エラーを自分で再実行しマージ。isActive の型エラーも解消。見た目は人間が確認（設定→AI、375px/1280px）。スクショ: `/private/tmp/claude-501/-Users-soma-orca-workspaces-soma-kanaban-c-006-settings-4/dabfb1eb-71c1-42df-a819-8a59e858d45a/scratchpad/ai-375.png` ほか |
+| 2026-11-29 | 統合の再確認 | 指示役 | 第1段階 | 通過 | `orch/ai-task-chat`（f08ab44）で typecheck 0 エラー・build・test（server704 / web406 / shared108）を自分で再実行。C-007（E2E）を起動 |
