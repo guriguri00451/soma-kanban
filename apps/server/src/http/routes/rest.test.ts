@@ -72,6 +72,35 @@ describe('POST /api/worktrees/cleanup', () => {
   })
 })
 
+describe('POST /api/worktrees/cleanup orphans', () => {
+  it('removes a worktree no task refers to, and keeps referenced ones', async () => {
+    const { repo, project } = await addProject()
+    const kept = await addTask(project.id, { title: 'kept', createWorktree: true })
+    const orphan = await addTask(project.id, { title: 'orphan', createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(res.body.orphans.removed).toHaveLength(1)
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(false)
+    expect(fs.existsSync(kept.worktreePath!)).toBe(true)
+    expect(git(repo, 'branch', '--list', orphan.branch!)).toContain(orphan.branch)
+  })
+
+  it('skips a dirty orphan worktree and reports it', async () => {
+    const { project } = await addProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    fs.writeFileSync(path.join(orphan.worktreePath!, 'new.txt'), 'wip')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(res.body.orphans.removed).toEqual([])
+    expect(res.body.orphans.skipped).toHaveLength(1)
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+  })
+})
+
 describe('authentication', () => {
   const ROUTES: Array<[string, string]> = [
     ['GET', API_PATHS.projects], ['POST', API_PATHS.projects], ['POST', API_PATHS.projectsRescan],
@@ -321,16 +350,30 @@ describe('tasks', () => {
     expect((await h.call('POST', API_PATHS.taskMove('nope'), { body: { column: 'todo', order: 0 } })).status).toBe(404)
   })
 
-  it('deletes a task with 204 but leaves its worktree and branch in place', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('deletes a task with 204 and removes its worktree but keeps the branch', async () => {
     const { repo, project } = await addProject()
     const task = await addTask(project.id, { createWorktree: true })
     expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(204)
     expect(h.services.store.tasks.get(task.id)).toBeUndefined()
-    expect(fs.existsSync(task.worktreePath!)).toBe(true)
+    expect(fs.existsSync(task.worktreePath!)).toBe(false)
     expect(git(repo, 'branch', '--list', task.branch!)).toContain(task.branch)
-    expect(warn).toHaveBeenCalledTimes(1)
     expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(404)
+  })
+
+  it('refuses to delete a task whose worktree has uncommitted changes', async () => {
+    const { project } = await addProject()
+    const task = await addTask(project.id, { createWorktree: true })
+    fs.writeFileSync(path.join(task.worktreePath!, 'new.txt'), 'wip')
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(422)
+    expect(h.services.store.tasks.get(task.id)).toBeDefined()
+    expect(fs.existsSync(task.worktreePath!)).toBe(true)
+  })
+
+  it('deletes a task whose worktree directory was already removed', async () => {
+    const { project } = await addProject()
+    const task = await addTask(project.id, { createWorktree: true })
+    fs.rmSync(task.worktreePath!, { recursive: true })
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(204)
   })
 })
 

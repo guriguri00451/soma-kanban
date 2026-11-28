@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import type { Hono } from 'hono'
 import {
   API_PATHS,
@@ -9,7 +11,7 @@ import {
   type TaskColumn,
   type UpdateTaskResponse,
 } from '@soma-kanban/shared'
-import { taskBranchName } from '../../git/index.js'
+import { taskBranchName, worktreeBaseDir } from '../../git/index.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
@@ -81,19 +83,36 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
 
   app.delete(API_PATHS.task(':id'), async (c) => {
     const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
+    // タスクを消すと worktree の場所を辿れなくなるので、先に worktree を消す。
+    // dirty なら作業を失うため、タスクごと削除を拒否する（セッションも止めない）
+    if (task.worktreePath !== undefined) await removeWorktreeBeforeTaskDelete(task)
     await stopTaskActivity(services, task.id)
     store.tasks.delete(task.id)
-    if (task.worktreePath !== undefined) {
-      console.warn(`task ${task.id} deleted; worktree and branch left in place: ${task.worktreePath} (${task.branch ?? 'no branch'})`)
-    }
     return noContent(c)
   })
+
+  async function removeWorktreeBeforeTaskDelete(task: { id: string; projectId: string; worktreePath?: string; branch?: string }): Promise<void> {
+    const worktreePath = task.worktreePath!
+    const project = store.projects.get(task.projectId)
+    const isAlreadyGone = await fs.lstat(worktreePath).then(() => false, () => true)
+    if (!project || isAlreadyGone) return
+    try {
+      await worktrees.remove({ projectPath: project.path, worktreePath })
+    } catch (error) {
+      // 管理外のパスは触れないので、削除を止めずに残す（RangeError は assertInsideBaseDir の拒否）
+      if (error instanceof RangeError) {
+        console.warn(`task ${task.id} deleted; worktree outside managed dir left in place: ${worktreePath} (${task.branch ?? 'no branch'})`)
+        return
+      }
+      throw gitApiError('worktree を削除できないためタスクを削除しませんでした', error)
+    }
+  }
 
   // 一括削除は戻せないので、Done だけを対象にし、dirty な worktree は git 側の拒否に任せて残す
   app.post(API_PATHS.worktreesCleanup, async (c) => {
     const body = await readJsonBody(c)
     const projectId = optionalStringField(body, 'projectId', { min: 1, max: 200 })
-    const response: CleanupWorktreesResponse = { removed: [], skipped: [] }
+    const response: CleanupWorktreesResponse = { removed: [], skipped: [], orphans: { removed: [], skipped: [] } }
     const targets = store.tasks
       .list(projectId === undefined ? {} : { projectId })
       .filter((task) => task.column === 'done' && task.worktreePath !== undefined)
@@ -115,6 +134,32 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
       store.tasks.update(task.id, { worktreePath: undefined })
       response.removed.push({ taskId: task.id, worktreePath })
     }
+    await cleanupOrphanWorktrees(projectId, response)
     return c.json<CleanupWorktreesResponse>(response)
   })
+
+  // タスクが先に消えて参照を失った worktree を、保存先ディレクトリ配下から探して消す。ブランチは残す
+  async function cleanupOrphanWorktrees(projectId: string | undefined, response: CleanupWorktreesResponse): Promise<void> {
+    const referenced = new Set<string>()
+    for (const task of store.tasks.list()) {
+      if (task.worktreePath !== undefined) referenced.add(await realPathOrSelf(task.worktreePath))
+    }
+    const projects = store.projects.list().filter((project) => projectId === undefined || project.id === projectId)
+    for (const project of projects) {
+      const baseDir = await realPathOrSelf(worktreeBaseDir(project.path, project.name))
+      const registered = await worktrees.list(project.path).catch(() => [])
+      for (const entry of registered) {
+        const entryPath = await realPathOrSelf(entry.path)
+        if (!entryPath.startsWith(baseDir + path.sep) || referenced.has(entryPath)) continue
+        try {
+          await worktrees.remove({ projectPath: project.path, worktreePath: entry.path })
+          response.orphans.removed.push(entry.path)
+        } catch (error) {
+          response.orphans.skipped.push({ worktreePath: entry.path, reason: describeGitError(error) })
+        }
+      }
+    }
+  }
 }
+
+const realPathOrSelf = (target: string): Promise<string> => fs.realpath(target).catch(() => path.resolve(target))

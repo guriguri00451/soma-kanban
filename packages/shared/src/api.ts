@@ -145,6 +145,11 @@ export interface CleanupWorktreesResponse {
   removed: CleanupWorktreeEntry[]
   /** 未コミットの変更がある等で削除しなかったもの */
   skipped: Array<CleanupWorktreeEntry & { reason: string }>
+  /** どのタスクからも参照されていない worktree（タスクを先に削除した等）の掃除結果 */
+  orphans: {
+    removed: string[]
+    skipped: Array<{ worktreePath: string; reason: string }>
+  }
 }
 
 // ---- セッション ----

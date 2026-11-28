@@ -157,11 +157,16 @@
   async function cleanupWorktrees(): Promise<void> {
     const projectId = stores.projects.selectedProjectId
     const scope = projectId === null ? '全プロジェクト' : '選択中のプロジェクト'
-    if (!window.confirm(`${scope}の Done タスクの worktree を削除します（ブランチは残ります）。未コミットの変更がある worktree は削除しません。続けますか？`)) return
+    if (!window.confirm(`${scope}の Done タスクと、タスクに紐づかない worktree を削除します（ブランチは残ります）。未コミットの変更がある worktree は削除しません。続けますか？`)) return
     const result = await stores.tasks.cleanupWorktrees(projectId)
     if (!result) return
     const skipped = result.skipped.map((entry) => `・${titleOf(entry.taskId) ?? entry.taskId}: ${entry.reason}`)
-    window.alert([`${result.removed.length} 件の worktree を削除しました。`, ...(skipped.length > 0 ? [`削除しなかったもの ${skipped.length} 件:`, ...skipped] : [])].join('\n'))
+    const orphanSkipped = result.orphans.skipped.map((entry) => `・${entry.worktreePath}: ${entry.reason}`)
+    const orphanLines = result.orphans.removed.length + orphanSkipped.length === 0 ? [] : [
+      `タスクに紐づかない worktree を ${result.orphans.removed.length} 件削除しました。`,
+      ...(orphanSkipped.length > 0 ? [`削除しなかったもの ${orphanSkipped.length} 件:`, ...orphanSkipped] : []),
+    ]
+    window.alert([`${result.removed.length} 件の worktree を削除しました。`, ...(skipped.length > 0 ? [`削除しなかったもの ${skipped.length} 件:`, ...skipped] : []), ...orphanLines].join('\n'))
   }
 
   const editingTask = $derived(stores.tasks.items.find((task) => task.id === editingTaskId))
