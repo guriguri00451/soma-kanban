@@ -92,6 +92,17 @@ export interface MergeChildrenResponse {
   outcomes: MergeChildOutcome[]
 }
 
+/** GET /api/tasks/:id/plan（親の計画欄。人が編集した内容もここから読む） */
+export interface GetTaskPlanResponse {
+  /** 計画欄が無ければ null */
+  plan: string | null
+}
+/** PUT /api/tasks/:id/plan（概要の計画欄だけを差し替える。依頼文は変えない） */
+export interface UpdateTaskPlanRequest {
+  plan: string
+}
+export type UpdateTaskPlanResponse = { task: Task; plan: string }
+
 /** GET・PUT /api/orchestration/settings */
 export interface OrchestrationSettings {
   presets: OrchestrationPresetSettings

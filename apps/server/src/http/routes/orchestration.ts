@@ -3,8 +3,9 @@ import type { Hono } from 'hono'
 import {
   API_PATHS, CHILD_TASK_ROLES,
   type CreateChildTaskResponse, type GetOrchestrationSettingsResponse, type UpdateOrchestrationSettingsResponse, type ListChildTasksResponse, type MergeChildrenResponse, type SendChildFeedbackResponse,
+  type GetTaskPlanResponse, type UpdateTaskPlanResponse,
 } from '@soma-kanban/shared'
-import { OrchestrationError } from '../../sessions/index.js'
+import { MAX_DESCRIPTION_CHARS, OrchestrationError } from '../../sessions/index.js'
 import { InvalidOrchestrationSettingsError } from '../../store/orchestration-settings.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
@@ -14,7 +15,6 @@ import {
 } from './validate.js'
 
 const MAX_TITLE_LENGTH = 200
-const MAX_DESCRIPTION_LENGTH = 10_000
 const MAX_MESSAGE_LENGTH = 10_000
 const MAX_MERGE_TARGETS = 50
 
@@ -77,7 +77,7 @@ export function registerOrchestrationRoutes(app: Hono<AppEnv>, services: AppServ
     authorizeParent(c, parentId)
     const body = await readJsonBody(c)
     const title = stringField(body, 'title', { min: 1, max: MAX_TITLE_LENGTH, trim: true })
-    const description = optionalStringField(body, 'description', { max: MAX_DESCRIPTION_LENGTH, allowNul: true })
+    const description = optionalStringField(body, 'description', { max: MAX_DESCRIPTION_CHARS, allowNul: true })
     const role = enumField(body, 'role', CHILD_TASK_ROLES)
     const createWorktree = optionalBooleanField(body, 'createWorktree')
     // 契約（CreateChildTaskRequest）にはまだ無い任意項目。役割ごとのプリセットを親が選ぶために受け取る
@@ -99,6 +99,21 @@ export function registerOrchestrationRoutes(app: Hono<AppEnv>, services: AppServ
     const body = await readJsonBody(c)
     const message = stringField(body, 'message', { min: 1, max: MAX_MESSAGE_LENGTH, trim: true })
     return c.json<SendChildFeedbackResponse>(await translate(() => orchestration.sendFeedback(parentId, childId, message)))
+  })
+
+  app.get(API_PATHS.taskPlan(':parentId'), async (c) => {
+    const parentId = pathParam(c, 'parentId', '親タスク')
+    authorizeParent(c, parentId)
+    return c.json<GetTaskPlanResponse>(await translate(() => orchestration.readPlan(parentId)))
+  })
+
+  app.put(API_PATHS.taskPlan(':parentId'), async (c) => {
+    const parentId = pathParam(c, 'parentId', '親タスク')
+    authorizeParent(c, parentId)
+    const body = await readJsonBody(c)
+    // 依頼文の長さで残りが変わるので、最終的な上限は書き込み後の概要全体でサービスが見る
+    const plan = stringField(body, 'plan', { max: MAX_DESCRIPTION_CHARS })
+    return c.json<UpdateTaskPlanResponse>(await translate(() => orchestration.writePlan(parentId, plan)))
   })
 
   app.post(API_PATHS.taskOrchestrationMerge(':parentId'), async (c) => {

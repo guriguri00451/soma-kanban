@@ -173,6 +173,12 @@
     window.alert([`${result.removed.length} 件の worktree を削除しました。`, ...(skipped.length > 0 ? [`削除しなかったもの ${skipped.length} 件:`, ...skipped] : []), ...orphanLines].join('\n'))
   }
 
+  // 親の AI が概要に計画を書いても画面のストアには届かないので、開く前に取り直す。古い概要のまま保存すると計画が消えるため
+  async function openEditor(taskId: string): Promise<void> {
+    await stores.tasks.load()
+    editingTaskId = taskId
+  }
+
   const editingTask = $derived(stores.tasks.items.find((task) => task.id === editingTaskId))
 
 
@@ -216,7 +222,7 @@
   </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
   <div class="main">
-    <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={(taskId) => (editingTaskId = taskId)} activeTaskId={openPanel?.taskId} />
+    <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={openEditor} activeTaskId={openPanel?.taskId} />
 
     {#if openPanel}
       <aside
