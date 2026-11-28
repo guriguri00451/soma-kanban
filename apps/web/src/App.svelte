@@ -203,7 +203,6 @@
     projects={stores.projects.activeItems}
     selectedProjectId={stores.projects.selectedProjectId}
     onSelectProject={(projectId) => stores.projects.select(projectId)}
-    onNewTask={() => (isNewTaskOpen = true)}
     onCleanupWorktrees={cleanupWorktrees}
     onOpenSettings={() => (isSettingsOpen = true)}
   >
@@ -279,6 +278,8 @@
     {/if}
   </div>
 
+  <button type="button" class="new-task-fab" onclick={() => (isNewTaskOpen = true)}>＋ 新規タスク</button>
+
   {#if isNewTaskOpen}
     <NewTaskDialog
       projects={stores.projects.activeItems}
@@ -315,6 +316,33 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+  }
+
+  /* ボードの上に常に出しておく。作業パネルを開いても左下に残るよう viewport に固定 */
+  .new-task-fab {
+    position: fixed;
+    left: var(--space-6);
+    bottom: var(--space-6);
+    min-height: 3.5rem;
+    padding: var(--space-3) var(--space-5);
+    color: var(--color-accent-text);
+    background: var(--color-accent);
+    border: var(--border-width) solid var(--color-accent);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-md);
+    font: inherit;
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    cursor: pointer;
+  }
+
+  .new-task-fab:hover {
+    filter: brightness(1.1);
+  }
+
+  .new-task-fab:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .main {
