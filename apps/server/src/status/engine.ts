@@ -5,6 +5,7 @@ import {
 import type { Store } from '../store/index.js'
 import { lastMeaningfulLine } from './ansi.js'
 import type { Notifier } from './notifier.js'
+import { ProgressThrottle, runningProgressLine, waitingProgressLine } from './progress.js'
 
 export interface SessionSource {
   onOutput(listener: (sessionId: string, data: string) => void): () => void
@@ -21,6 +22,7 @@ export interface StatusEngineOptions {
 }
 
 export interface TaskMovedEvent { taskId: string; column: TaskColumn; order: number }
+export interface TaskProgressEvent { taskId: string; line: string }
 
 const TAIL_LIMIT = 4096
 const NOTICE_DEDUPE_MS = 3000
@@ -47,6 +49,10 @@ export class StatusEngine {
   private readonly lastAggregate = new Map<string, AggregateSessionStatus>()
   private readonly lastNoticeAt = new Map<string, number>()
   private readonly movedListeners = new Set<(e: TaskMovedEvent) => void>()
+  private readonly progressListeners = new Set<(e: TaskProgressEvent) => void>()
+  private readonly progress = new ProgressThrottle((taskId, line) => {
+    for (const listener of [...this.progressListeners]) listener({ taskId, line })
+  })
   private unsubscribers: Array<() => void> = []
 
   constructor(options: StatusEngineOptions) {
@@ -70,6 +76,12 @@ export class StatusEngine {
     this.unsubscribers = []
     for (const state of this.states.values()) clearTimeout(state.timer)
     this.states.clear()
+    this.progress.dispose()
+  }
+
+  onTaskProgress(listener: (e: TaskProgressEvent) => void): () => void {
+    this.progressListeners.add(listener)
+    return () => void this.progressListeners.delete(listener)
   }
 
   onTaskMoved(listener: (e: TaskMovedEvent) => void): () => void {
@@ -116,11 +128,22 @@ export class StatusEngine {
     const status = this.currentStatus(sessionId)
     if (!status || !LIVE_STATUSES.includes(status)) return
     const state = this.stateFor(sessionId)
-    if (state.isHookDriven) return
+    // hook 駆動でも進捗の一行は出力から作るので、tail は常に溜める
     state.tail = (state.tail + data).slice(-TAIL_LIMIT)
+    this.reportProgress(sessionId, status)
+    if (state.isHookDriven) return
     if (status === 'waiting') this.setStatus(sessionId, 'running')
     clearTimeout(state.timer)
     state.timer = setTimeout(() => this.handleIdle(sessionId), this.idleMs)
+  }
+
+  private reportProgress(sessionId: string, status: Session['status']): void {
+    const taskId = this.store.sessions.get(sessionId)?.taskId
+    const tail = this.states.get(sessionId)?.tail
+    if (!taskId || tail === undefined) return
+    const line = status === 'waiting' ? waitingProgressLine(tail) : runningProgressLine(tail)
+    // 制御文字だけの出力で、直前の意味のある一行を空で上書きしない
+    if (line !== '') this.progress.push(taskId, line)
   }
 
   private handleIdle(sessionId: string): void {
@@ -141,6 +164,7 @@ export class StatusEngine {
     if (session.status === 'waiting' && previous !== 'waiting') {
       this.notifyOnce(session, 'waiting')
     }
+    if (session.status === 'waiting' && previous !== 'waiting') this.reportProgress(session.id, 'waiting')
     this.handleAggregate(session)
   }
 
@@ -154,6 +178,8 @@ export class StatusEngine {
     const aggregate = aggregateSessionStatus(this.store.sessions.list({ taskId: trigger.taskId }))
     const previous = this.lastAggregate.get(trigger.taskId) ?? 'none'
     this.lastAggregate.set(trigger.taskId, aggregate)
+    // セッションが無い・終わったタスクに古い一行を残さない
+    if (aggregate === 'exited' || aggregate === 'failed' || aggregate === 'none') this.progress.clear(trigger.taskId)
     if (aggregate === previous) return
 
     if (aggregate === 'exited') this.notifyOnce(trigger, 'done')
