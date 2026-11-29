@@ -5,6 +5,7 @@ import { AttachmentStorage } from './attachments/storage.js'
 import { createContextStore, type ContextStore } from './ai/context-store.js'
 import { createRoleStore, type RoleStore } from './ai/roles.js'
 import { runAgent as defaultRunAgent, type RunAgent } from './ai/runner.js'
+import { createFinishService, type FinishService } from './git/finish.js'
 import { createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
@@ -26,6 +27,7 @@ export interface AppServices {
   notifier: ReturnType<typeof createNotifier>
   play: PlayService
   worktrees: WorktreeService
+  finish: FinishService
   media: MediaStorage
   attachments: AttachmentStorage
   attachmentPrompts: AttachmentPromptBuilder
@@ -117,6 +119,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const status = new StatusEngine({ store, sessions, notifier })
   const play = new PlayService({ store })
   const worktrees = createWorktreeService()
+  const finish = createFinishService()
   const media = new MediaStorage(store)
   const attachments = new AttachmentStorage(store)
   const attachmentPrompts = new AttachmentPromptBuilder(store, attachments)
@@ -190,7 +193,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, orchestrationSettings, ai,
+    store, events, sessions, status, notifier, play, worktrees, finish, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, orchestrationSettings, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }
