@@ -146,6 +146,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const unsubscribers = [
     sessions.onStatus((session) => events.publish({ type: 'session:status', session })),
     status.onTaskMoved((moved) => events.publish({ type: 'task:moved', ...moved })),
+    status.onTaskProgress((progress) => events.publish({ type: 'task:progress', ...progress })),
     play.onState((state) => events.publish({ type: 'play:state', play: state })),
     notifier.onNotice((notice) => events.publish({ type: 'notify', ...notice })),
     feedback.onTaskMoved((moved) => events.publish({ type: 'task:moved', ...moved })),
