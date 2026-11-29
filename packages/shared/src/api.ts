@@ -6,6 +6,7 @@ import type {
   TaskAttachment,
   PlayConfig,
   Project,
+  ProjectGithubSettings,
   ScanRoot,
   Session,
   SessionLog,
@@ -48,6 +49,8 @@ export const API_PATHS = {
   taskPlayOutput: (taskId: string) => `/api/tasks/${taskId}/play/output`,
   taskPlayStop: (taskId: string) => `/api/tasks/${taskId}/play/stop`,
   projectPlayConfig: (projectId: string) => `/api/projects/${projectId}/play-config`,
+  projectGithubSettings: (projectId: string) => `/api/projects/${projectId}/github`,
+  taskGithubRetry: (taskId: string) => `/api/tasks/${taskId}/github/retry`,
 
   projectTaskChat: (projectId: string) => `/api/projects/${projectId}/task-chat`,
   projectAiContext: (projectId: string) => `/api/projects/${projectId}/ai-context`,
@@ -85,6 +88,7 @@ export const API_ERROR_CODES = [
   'conflict',
   'session_not_running',
   'git_error',
+  'github_error',
   'play_failed',
   'internal_error',
 ] as const
@@ -128,6 +132,10 @@ export type ListTasksResponse = { tasks: Task[] }
 
 export interface CreateTaskRequest {
   projectId: string
+  /**
+   * Issue 連携が ON のプロジェクトでは、GitHub の Issue URL だけを入れるとその Issue から作る
+   * （題名・本文を取り込み、紐づける）。OFF のときは URL も普通の題名として扱う
+   */
   title: string
   description?: string
   createWorktree: boolean
@@ -233,6 +241,20 @@ export type GetPlayOutputResponse = { output: string }
 export type GetPlayConfigResponse = { config: PlayConfig }
 export type UpdatePlayConfigRequest = Omit<PlayConfig, 'projectId'>
 export type UpdatePlayConfigResponse = { config: PlayConfig }
+
+// ---- GitHub 連携 ----
+
+/** GET /api/projects/:id/github（未設定のプロジェクトは全項目 OFF を返す） */
+export type GetGithubSettingsResponse = { settings: ProjectGithubSettings }
+/** PUT /api/projects/:id/github（全項目の置き換え） */
+export type UpdateGithubSettingsRequest = ProjectGithubSettings
+export type UpdateGithubSettingsResponse = { settings: ProjectGithubSettings }
+
+/**
+ * POST /api/tasks/:id/github/retry: 記録されている失敗（githubError）の操作をやり直す。
+ * 再実行の結果も失敗なら 200 のまま、新しい githubError を載せたタスクを返す
+ */
+export type RetryTaskGithubResponse = { task: Task }
 
 // ---- タスク添付画像 ----
 

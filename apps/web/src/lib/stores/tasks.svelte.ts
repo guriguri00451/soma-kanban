@@ -101,9 +101,25 @@ export class TasksStore {
     }
   }
 
+  /** GitHub 操作の失敗をやり直す。結果も失敗なら、新しいエラー付きのタスクが返る */
+  async retryGithub(taskId: string): Promise<Task | undefined> {
+    try {
+      const task = await this.#api.retryTaskGithub(taskId)
+      this.#upsert(task)
+      this.lastError = null
+      return task
+    } catch (error) {
+      this.lastError = toApiError(error)
+      return undefined
+    }
+  }
+
   handleMessage(message: ServerMessage): void {
     if (message.type === 'task:moved') {
       this.#patch(message.taskId, { column: message.column, order: message.order })
+    } else if (message.type === 'task:updated') {
+      // 並び順・列はサーバの最新値が入っているので丸ごと置き換える（PR 作成の結果など、非同期の更新を反映する）
+      this.#upsert(message.task)
     }
   }
 

@@ -1,5 +1,5 @@
 import { PTY_SIZE_MAX, PTY_SIZE_MIN } from './constants.js'
-import type { Media, Session, TaskColumn } from './models.js'
+import type { Media, Session, Task, TaskColumn } from './models.js'
 import type { PlayState } from './api.js'
 
 export const WS_PATH = '/ws'
@@ -11,6 +11,7 @@ export type ServerMessage =
   | { type: 'session:status'; session: Session }
   | { type: 'task:moved'; taskId: string; column: TaskColumn; order: number }
   | { type: 'media:added'; media: Media }
+  | { type: 'task:updated'; task: Task }
   | { type: 'play:state'; play: PlayState }
   | { type: 'notify'; title: string; body: string; level: NotifyLevel; taskId?: string }
 
@@ -94,6 +95,8 @@ export function isServerMessage(value: unknown): value is ServerMessage {
       )
     case 'media:added':
       return isMedia(value.media)
+    case 'task:updated':
+      return isRecord(value.task) && isString(value.task.id) && isString(value.task.projectId)
     case 'play:state':
       return isPlayState(value.play)
     case 'notify':

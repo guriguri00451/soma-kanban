@@ -171,6 +171,7 @@
                   {onOpenReview}
                   onDelete={handleDelete}
                   {onEdit}
+                  onRetryGithub={(taskId) => void stores.tasks.retryGithub(taskId)}
                   isActive={task.id === activeTaskId}
                   parentTitle={task.parentId === undefined ? undefined : taskTitles.get(task.parentId)}
                   childrenSummary={isParentTask(task) ? summarizeChildren(childrenOf.get(task.id) ?? []) : undefined}

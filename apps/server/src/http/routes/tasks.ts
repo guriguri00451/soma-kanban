@@ -11,11 +11,13 @@ import {
   type TaskColumn,
   type UpdateTaskResponse,
 } from '@soma-kanban/shared'
+import { GithubTaskError } from '../../github/index.js'
 import { removeAttachmentCopies } from '../../attachments/workdir.js'
 import { taskBranchName, worktreeBaseDir } from '../../git/index.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
+import { toGithubApiError } from './github.js'
 import {
   created, describeGitError, enumField, found, gitApiError, idField, noContent, nonNegativeIntField, optionalBooleanField,
   optionalQueryId, optionalStringField, pathId, readJsonBody, stringField,
@@ -26,7 +28,7 @@ const MAX_DESCRIPTION_LENGTH = 10_000
 const COLUMN_IDS: readonly TaskColumn[] = COLUMNS.map((column) => column.id)
 
 export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): void {
-  const { store, events, worktrees, autoRun, attachments } = services
+  const { store, events, worktrees, autoRun, attachments, github } = services
 
   app.get(API_PATHS.tasks, (c) => {
     const projectId = optionalQueryId(c, 'projectId')
@@ -36,13 +38,28 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
   app.post(API_PATHS.tasks, async (c) => {
     const body = await readJsonBody(c)
     const projectId = idField(body, 'projectId')
-    const title = stringField(body, 'title', { min: 1, max: MAX_TITLE_LENGTH, trim: true })
-    const description = optionalStringField(body, 'description', { max: MAX_DESCRIPTION_LENGTH, allowNul: true }) ?? ''
+    const rawTitle = stringField(body, 'title', { min: 1, max: MAX_TITLE_LENGTH, trim: true })
+    const rawDescription = optionalStringField(body, 'description', { max: MAX_DESCRIPTION_LENGTH, allowNul: true }) ?? ''
     const createWorktree = optionalBooleanField(body, 'createWorktree') ?? false
     const project = found(store.projects.get(projectId), 'プロジェクト')
 
-    const task = store.tasks.create({ projectId, title, description })
-    if (!createWorktree) return created(c, { task } satisfies CreateTaskResponse)
+    // Issue 連携が ON で題名が Issue の URL のときだけ gh を呼ぶ。OFF なら URL も普通の題名のまま
+    const imported = await github.importIssue(project, rawTitle).catch((error: unknown) => {
+      throw error instanceof GithubTaskError ? toGithubApiError(error) : error
+    })
+    const title = imported?.title ?? rawTitle
+    const description = imported
+      ? [imported.description, rawDescription].filter((text) => text.trim() !== '').join('\n\n').slice(0, MAX_DESCRIPTION_LENGTH)
+      : rawDescription
+
+    const createdTask = store.tasks.create({ projectId, title, description })
+    const task = imported ? found(store.tasks.setIssue(createdTask.id, { number: imported.number, url: imported.url }), 'タスク') : createdTask
+    const respond = async () => {
+      // Issue の作成失敗はタスクの作成を止めない（カードにエラーとして残る）
+      const withIssue = await github.onTaskCreated(task.id)
+      return created(c, { task: found(withIssue, 'タスク') } satisfies CreateTaskResponse)
+    }
+    if (!createWorktree) return respond()
 
     // ブランチ名に task.id が要るため、先に作って失敗したら取り消す（失敗時にタスクを残さない）
     try {
@@ -51,12 +68,12 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
         projectName: project.name,
         branch: taskBranchName(title, task.id),
       })
-      const updated = store.tasks.update(task.id, { branch: worktree.branch, worktreePath: worktree.worktreePath })
-      return created(c, { task: found(updated, 'タスク') } satisfies CreateTaskResponse)
+      store.tasks.update(task.id, { branch: worktree.branch, worktreePath: worktree.worktreePath })
     } catch (error) {
       store.tasks.delete(task.id)
       throw gitApiError('worktree の作成に失敗しました', error)
     }
+    return respond()
   })
 
   app.patch(API_PATHS.task(':id'), async (c) => {
@@ -79,6 +96,8 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
     events.publish({ type: 'task:moved', taskId: task.id, column: task.column, order: task.order })
     // 起動の入力待ちに数秒かかるので、移動のレスポンスは待たせない。失敗は notify で画面に出る
     void autoRun.maybeStart(task, previousColumn)
+    // push と PR 作成は数秒〜かかるので待たせない。結果は task:updated とカードのエラー表示で伝わる
+    if (task.column === 'done' && previousColumn !== 'done') void github.onTaskDone(task.id)
     return c.json<MoveTaskResponse>({ task })
   })
 

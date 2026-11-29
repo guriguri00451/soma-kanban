@@ -42,6 +42,7 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   conflict: 409,
   session_not_running: 409,
   git_error: 500,
+  github_error: 422,
   play_failed: 500,
   internal_error: 500,
 }
@@ -111,6 +112,7 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
     { id: 'engineer', name: 'エンジニア', content: '実装の観点でタスクを分ける。' },
     { id: 'designer', name: 'デザイナー', content: 'UI・見た目の観点でタスクを分ける。' },
   ]
+  const githubSettings = new Map<string, { isIssueEnabled: boolean; isPrEnabled: boolean; baseBranch?: string; labels: string[] }>()
   const generatingLeft = new Map<string, number>()
   const contextOf = (projectId: string): AiProjectContext =>
     aiContexts.get(projectId) ?? { overview: '', edited: false, status: 'missing' }
@@ -251,6 +253,14 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
             return json(200, contextOf(id))
           }
         }
+        if (id && action === 'github') {
+          if (method === 'PUT') {
+            const settings = { isIssueEnabled: body.isIssueEnabled === true, isPrEnabled: body.isPrEnabled === true, ...(body.baseBranch ? { baseBranch: String(body.baseBranch) } : {}), labels: (body.labels ?? []) as string[] }
+            githubSettings.set(id, settings)
+            return json(200, { settings })
+          }
+          return json(200, { settings: githubSettings.get(id) ?? { isIssueEnabled: false, isPrEnabled: false, labels: [] } })
+        }
         if (id === 'rescan') return json(200, { projects: state.projects })
         if (method === 'GET') return json(200, { projects: state.projects })
         if (method === 'POST') {
@@ -299,6 +309,15 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
       }
       case 'tasks': {
         if (id && action === 'attachments') return handleAttachments(method, id, subAction, url, init)
+        if (id && action === 'github' && subAction === 'retry' && method === 'POST') {
+          const target = state.tasks.find((t) => t.id === id)
+          if (!target) return errorResponse('not_found', 'タスクが見つかりません')
+          if (!target.githubError) return errorResponse('conflict', 'やり直す GitHub 操作はありません')
+          if (target.githubError.operation === 'pr') target.prUrl = 'https://github.com/example/repo/pull/1'
+          else Object.assign(target, { issueNumber: 1, issueUrl: 'https://github.com/example/repo/issues/1' })
+          delete target.githubError
+          return json(200, { task: target })
+        }
         if (!id && method === 'GET') {
           const projectId = url.searchParams.get('projectId')
           return json(200, { tasks: state.tasks.filter((t) => projectId === null || t.projectId === projectId) })

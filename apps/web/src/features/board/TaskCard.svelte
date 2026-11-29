@@ -19,6 +19,8 @@
     onOpenReview: (taskId: string) => void
     onDelete: (taskId: string) => void
     onEdit?: (taskId: string) => void
+    /** GitHub 操作（Issue / PR）の失敗をやり直す。渡されたときだけ再実行ボタンを出す */
+    onRetryGithub?: (taskId: string) => void
     isActive?: boolean
     /** 子から見た親のタイトル。親が別プロジェクトの絞り込みで見えないときは渡さない */
     parentTitle?: string
@@ -41,6 +43,7 @@
     onOpenReview,
     onDelete,
     onEdit,
+    onRetryGithub,
     isActive = false,
     parentTitle,
     childrenSummary,
@@ -58,6 +61,11 @@
   /** サーバが「セッションが待機に入った / 終了した」で review に移したカード。In Progress の列の中で見分ける */
   const isUnread = $derived(task.column === 'review')
   const thumbnail = $derived(thumbnailSrc?.(task.id))
+  // サーバから来た URL でも、リンクにするのは github.com の https だけ（javascript: などを href に入れない）
+  const githubLink = (url: string | undefined) => (url !== undefined && url.startsWith('https://github.com/') ? url : undefined)
+  const issueHref = $derived(githubLink(task.issueUrl))
+  const prHref = $derived(githubLink(task.prUrl))
+  const githubError = $derived(task.githubError)
 </script>
 
 <article class="card" class:active={isActive} data-status={status} aria-label={task.title} aria-current={isActive ? 'true' : undefined} data-unread={isUnread} data-blocked={isBlocked} data-parent={isParent} data-child={task.parentId !== undefined}>
@@ -146,6 +154,26 @@
     {#if api && isChildrenOpen}
       <ChildTaskList {api} parentId={task.id} version={childrenVersion} {onOpenTerminal} />
     {/if}
+  {/if}
+
+  {#if issueHref || prHref}
+    <div class="gh-links">
+      {#if issueHref}
+        <a class="gh-link" data-testid="issue-link" href={issueHref} target="_blank" rel="noopener noreferrer" title="Issue を開く">Issue #{task.issueNumber}</a>
+      {/if}
+      {#if prHref}
+        <a class="gh-link" data-testid="pr-link" href={prHref} target="_blank" rel="noopener noreferrer" title="PR を開く">PR</a>
+      {/if}
+    </div>
+  {/if}
+
+  {#if githubError}
+    <div class="gh-error" role="alert" data-testid="github-error">
+      <span class="gh-error-text">{githubError.operation === 'issue' ? 'Issue 作成に失敗' : 'PR 作成に失敗'}: {githubError.message}</span>
+      {#if onRetryGithub}
+        <button type="button" class="retry" onclick={() => onRetryGithub(task.id)}>再実行</button>
+      {/if}
+    </div>
   {/if}
 
   {#if task.branch}
@@ -475,6 +503,60 @@
   .toggle:focus-visible {
     outline: var(--focus-ring-width) solid var(--color-focus-ring);
     outline-offset: var(--focus-ring-offset);
+  }
+
+  .gh-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .gh-link {
+    padding: 0 var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-pill);
+    font-size: var(--font-size-xs);
+    line-height: 1.6;
+    color: var(--color-accent);
+    text-decoration: none;
+  }
+
+  .gh-link:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .gh-link:focus-visible,
+  .retry:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  .gh-error {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    color: var(--color-status-failed);
+    background: var(--color-status-failed-bg);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-xs);
+  }
+
+  .gh-error-text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .retry {
+    flex: none;
+    padding: 0 var(--space-2);
+    color: inherit;
+    background: transparent;
+    border: var(--border-width) solid currentcolor;
+    border-radius: var(--radius-sm);
+    font: inherit;
+    cursor: pointer;
   }
 
   .branch {

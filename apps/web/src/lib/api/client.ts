@@ -23,7 +23,11 @@ import {
   type CreateTaskResponse,
   type GetAiContextResponse,
   type GetOrchestrationSettingsResponse,
+  type GetGithubSettingsResponse,
   type GetPlayConfigResponse,
+  type ProjectGithubSettings,
+  type RetryTaskGithubResponse,
+  type UpdateGithubSettingsResponse,
   type GetPlayOutputResponse,
   type GetPlayStateResponse,
   type GetSessionLogsResponse,
@@ -120,6 +124,9 @@ export interface ApiClient {
   getPlayOutput(taskId: string): Promise<string>
   getPlayConfig(projectId: string): Promise<PlayConfig>
   updatePlayConfig(projectId: string, request: UpdatePlayConfigRequest): Promise<PlayConfig>
+  getGithubSettings(projectId: string): Promise<ProjectGithubSettings>
+  updateGithubSettings(projectId: string, settings: ProjectGithubSettings): Promise<ProjectGithubSettings>
+  retryTaskGithub(taskId: string): Promise<Task>
 
   listMedia(taskId: string): Promise<Media[]>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
@@ -283,6 +290,12 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     getPlayOutput: async (taskId) => (await request<GetPlayOutputResponse>('GET', API_PATHS.taskPlayOutput(encodeId(taskId)))).output,
     getPlayConfig: async (projectId) =>
       (await request<GetPlayConfigResponse>('GET', API_PATHS.projectPlayConfig(encodeId(projectId)))).config,
+    getGithubSettings: async (projectId) =>
+      (await request<GetGithubSettingsResponse>('GET', API_PATHS.projectGithubSettings(encodeId(projectId)))).settings,
+    updateGithubSettings: async (projectId, settings) =>
+      (await request<UpdateGithubSettingsResponse>('PUT', API_PATHS.projectGithubSettings(encodeId(projectId)), settings)).settings,
+    retryTaskGithub: async (taskId) =>
+      (await request<RetryTaskGithubResponse>('POST', API_PATHS.taskGithubRetry(encodeId(taskId)))).task,
     updatePlayConfig: async (projectId, req) =>
       (await request<UpdatePlayConfigResponse>('PUT', API_PATHS.projectPlayConfig(encodeId(projectId)), req)).config,
 

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type {
   Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
-  OrchestrationState, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
+  OrchestrationState, ProjectGithubSettings, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskGithubError, TaskRole,
 } from '@soma-kanban/shared'
+import { DEFAULT_GITHUB_SETTINGS } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
 
 type Row = Record<string, any>
@@ -28,6 +29,12 @@ const toTask = (r: Row): Task => ({
   ...(r.parent_id !== null && { parentId: r.parent_id }),
   ...(r.role !== null && { role: r.role }),
   ...(r.orchestration_state !== null && { orchestrationState: r.orchestration_state }),
+  ...(r.issue_number !== null && { issueNumber: r.issue_number }),
+  ...(r.issue_url !== null && { issueUrl: r.issue_url }),
+  ...(r.pr_url !== null && { prUrl: r.pr_url }),
+  ...(r.github_error_operation !== null && {
+    githubError: { operation: r.github_error_operation, message: r.github_error_message ?? '' },
+  }),
   createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const toSession = (r: Row): Session => ({
@@ -171,6 +178,29 @@ export function createTaskRepo(db: Db) {
         .run(next.title, next.description, nul(next.branch), nul(next.worktreePath), nul(state), now(), id)
       return this.get(id)
     },
+    /** 作成した Issue（または取り込んだ Issue）との紐づけ。成功したので前回の Issue エラーは消す */
+    setIssue(id: string, issue: { number: number; url: string }): Task | undefined {
+      db.prepare(`UPDATE tasks SET issue_number = ?, issue_url = ?,
+          github_error_operation = CASE WHEN github_error_operation = 'issue' THEN NULL ELSE github_error_operation END,
+          github_error_message = CASE WHEN github_error_operation = 'issue' THEN NULL ELSE github_error_message END,
+          updated_at = ? WHERE id = ?`)
+        .run(issue.number, issue.url, now(), id)
+      return this.get(id)
+    },
+    setPr(id: string, url: string): Task | undefined {
+      db.prepare(`UPDATE tasks SET pr_url = ?,
+          github_error_operation = CASE WHEN github_error_operation = 'pr' THEN NULL ELSE github_error_operation END,
+          github_error_message = CASE WHEN github_error_operation = 'pr' THEN NULL ELSE github_error_message END,
+          updated_at = ? WHERE id = ?`)
+        .run(url, now(), id)
+      return this.get(id)
+    },
+    /** null で消す。操作ごとに 1 件だけ持つので、後から起きた失敗が前の失敗を上書きする */
+    setGithubError(id: string, error: TaskGithubError | null): Task | undefined {
+      db.prepare('UPDATE tasks SET github_error_operation = ?, github_error_message = ?, updated_at = ? WHERE id = ?')
+        .run(nul(error?.operation), nul(error?.message), now(), id)
+      return this.get(id)
+    },
     delete(id: string): boolean {
       return transaction(db, () => {
         const task = this.get(id)
@@ -297,6 +327,30 @@ export function createPlayConfigRepo(db: Db) {
   }
 }
 
+export function createGithubSettingsRepo(db: Db) {
+  return {
+    /** 行が無いプロジェクトは全項目 OFF */
+    get(projectId: string): ProjectGithubSettings {
+      const r = db.prepare('SELECT * FROM project_github_settings WHERE project_id = ?').get(projectId) as Row | undefined
+      if (!r) return { ...DEFAULT_GITHUB_SETTINGS, labels: [] }
+      return {
+        isIssueEnabled: r.is_issue_enabled === 1,
+        isPrEnabled: r.is_pr_enabled === 1,
+        ...(r.base_branch !== null && { baseBranch: r.base_branch }),
+        labels: JSON.parse(r.labels),
+      }
+    },
+    upsert(projectId: string, input: ProjectGithubSettings): ProjectGithubSettings {
+      db.prepare(`INSERT INTO project_github_settings (project_id, is_issue_enabled, is_pr_enabled, base_branch, labels)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(project_id) DO UPDATE SET is_issue_enabled = excluded.is_issue_enabled,
+          is_pr_enabled = excluded.is_pr_enabled, base_branch = excluded.base_branch, labels = excluded.labels`)
+        .run(projectId, input.isIssueEnabled ? 1 : 0, input.isPrEnabled ? 1 : 0, nul(input.baseBranch), JSON.stringify(input.labels))
+      return this.get(projectId)
+    },
+  }
+}
+
 export function createMediaRepo(db: Db) {
   return {
     create(input: { taskId: string; sessionId?: string; kind: MediaKind; source: MediaSource; path: string }): Media {
@@ -352,6 +406,11 @@ export class AttachmentLimitError extends Error {
 
 export function createAnnotationRepo(db: Db) {
   return {
+    /** タスクのメディアに付いた書き込み（赤ペン）を作成順に返す */
+    listByTask(taskId: string): Annotation[] {
+      return (db.prepare(`SELECT a.* FROM annotations a JOIN media m ON m.id = a.media_id
+        WHERE m.task_id = ? ORDER BY a.rowid`).all(taskId) as Row[]).map(toAnnotation)
+    },
     create(input: { mediaId: string; frameMs?: number; strokes: Stroke[]; comment: string; renderedPath: string }): Annotation {
       const id = randomUUID()
       db.prepare('INSERT INTO annotations (id, media_id, frame_ms, strokes, comment, rendered_path) VALUES (?, ?, ?, ?, ?, ?)')
@@ -376,6 +435,7 @@ export type TaskRepo = ReturnType<typeof createTaskRepo>
 export type SessionRepo = ReturnType<typeof createSessionRepo>
 export type LogRepo = ReturnType<typeof createLogRepo>
 export type PlayConfigRepo = ReturnType<typeof createPlayConfigRepo>
+export type GithubSettingsRepo = ReturnType<typeof createGithubSettingsRepo>
 export type MediaRepo = ReturnType<typeof createMediaRepo>
 export type AnnotationRepo = ReturnType<typeof createAnnotationRepo>
 export type AttachmentRepo = ReturnType<typeof createAttachmentRepo>

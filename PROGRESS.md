@@ -78,3 +78,16 @@
 | 2026-11-29 | orch 4/5 coordinator プロンプト同梱 | Sonnet | 第1段階 | completed | 添付機能と auto-run.ts が衝突→ワーカーが解消。**既知の穴**: 子を blocked にする API と、UI の子を Review 列へ動かす手段が無く、プロンプトでは親の記録・報告で扱わせている。`a358ee2` |
 | 2026-11-29 | orch 5/5 ボード親子表示・設定UI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 添付UIと衝突→ワーカーが解消。web457。`ade76f1`。確認: `?mock&orch=family|empty|loading|error`、375px/1280px |
 | 備考 | | | | | `ai/runner.test.ts`「kills the whole process group on timeout」が単独でも5回に1回ほど落ちる（C-002 由来・今回の変更とは無関係の不安定さ）。要調査 |
+
+## GitHub Issue / PR 連携（プロジェクト単位の設定）
+| 日時 | タスク | 担当 | 結果 | メモ |
+|---|---|---|---|---|
+| 2026-11-29 | GitHub 連携 | Sonnet | **needs-human-review** | typecheck / test（server885 / web471 / shared160）/ build 通過。gh・git はモック（`createServices({ githubRunners })`）。実 GitHub の確認は人間 |
+
+**メディアの載せ方（決定と理由）**: `gh` に画像アップロードが無いため、作業ブランチにも base にも触れず、専用ブランチ `soma-kanban-media/<taskId 先頭8桁>` へ 1 コミットだけ置き（git の plumbing と一時 index で作業ツリーを触らない）、PR 本文はコミット固定の `blob/<sha>/...?raw=true` で参照する。PR の差分と base を汚さず、マージ後にブランチごと消せる。このブランチだけ強制上書き（再実行で置き直すため）。private リポジトリでは閲覧者が GitHub にログインしていれば表示される想定で **未確認**。載せる対象は赤ペン画像→スクリーンショット等の順で最大8件・合計40MB。
+
+**ネットワーク制限**: 新ルートは `/api/projects/:id/github` と `/api/tasks/:id/github/retry` で、既存の認証・Host/Origin 検証の枠内。外部通信は設定 ON のプロジェクトだけ（設定 OFF では gh / git を一切呼ばないテストあり）。Issue URL は `https://github.com/` のみ受け付け、別リポジトリの Issue は拒否。値つきフラグは `--flag=value` で渡す。
+
+**決めたこと**: Issue は API/画面から作ったタスクだけに作る（orchestration の子には作らない）。PR は親（`parentId` なし）だけ。ブランチの無いタスクは PR 不可でカードにエラー表示。Done 移動は待たせず非同期で実行し、結果は WS `task:updated` で反映。orca の Issue URL 機能はコードを参照できなかったため説明どおりに実装（挙動差があれば調整）。
+
+**人間の確認**: 確認用リポジトリで ①Issue/PR が作られる ②PR 本文に画像が出る（private 含む）③`Closes #n` で Issue が閉じる。設定画面（GitHub 連携）とカードの Issue/PR リンク・エラー・再実行の見た目。

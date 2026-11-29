@@ -71,9 +71,40 @@ export interface Task {
   parentId?: string
   role?: TaskRole
   orchestrationState?: OrchestrationState
+  /** 連携先 GitHub の Issue / PR。連携が OFF のプロジェクトでは付かない */
+  issueNumber?: number
+  issueUrl?: string
+  prUrl?: string
+  /** 直近の GitHub 操作の失敗。成功すると消える。Done への遷移や作成そのものは止めない */
+  githubError?: TaskGithubError
   createdAt: string
   updatedAt: string
 }
+
+export const GITHUB_OPERATIONS = ['issue', 'pr'] as const
+export type GithubOperation = (typeof GITHUB_OPERATIONS)[number]
+
+export interface TaskGithubError {
+  operation: GithubOperation
+  /** 画面にそのまま出せる文言（パスは伏せ済み） */
+  message: string
+}
+
+/** プロジェクト単位の GitHub 連携設定。既定は全項目 OFF（外部通信しない） */
+export interface ProjectGithubSettings {
+  isIssueEnabled: boolean
+  isPrEnabled: boolean
+  /** 未指定なら PR 作成時にリポジトリの既定ブランチを使う */
+  baseBranch?: string
+  /** Issue / PR に付けるラベル。存在しなければ作る */
+  labels: string[]
+}
+
+export const DEFAULT_GITHUB_SETTINGS: Readonly<ProjectGithubSettings> = Object.freeze({
+  isIssueEnabled: false,
+  isPrEnabled: false,
+  labels: [],
+})
 
 interface SessionBase {
   id: string

@@ -71,7 +71,7 @@ export function initRepo(dir: string, options: { commit?: boolean; files?: Recor
   return dir
 }
 
-export function createHarness(options: Pick<CreateServicesOptions, 'reviewOptions' | 'captureLauncher' | 'feedbackLaunchTiming' | 'autoRunLaunchTiming' | 'orchestrationLaunchTiming' | 'runAgent'> = {}): Harness {
+export function createHarness(options: Pick<CreateServicesOptions, 'reviewOptions' | 'captureLauncher' | 'feedbackLaunchTiming' | 'autoRunLaunchTiming' | 'orchestrationLaunchTiming' | 'runAgent' | 'githubRunners'> = {}): Harness {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'soma-routes-')))
   const store = openStore({ home: path.join(root, 'home') })
   const auth = createAuthContext({ token: TOKEN, port: PORT })

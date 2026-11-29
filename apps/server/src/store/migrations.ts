@@ -115,4 +115,23 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_tasks_parent ON tasks(parent_id);
     `,
   },
+  {
+    version: 5,
+    // 設定行が無いプロジェクトは全項目 OFF として扱う（既存プロジェクトの挙動を変えない）。
+    // labels は JSON 配列の文字列。タスク側の列は連携が ON のときだけ埋まる
+    sql: `
+      CREATE TABLE project_github_settings (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        is_issue_enabled INTEGER NOT NULL DEFAULT 0,
+        is_pr_enabled INTEGER NOT NULL DEFAULT 0,
+        base_branch TEXT,
+        labels TEXT NOT NULL DEFAULT '[]'
+      );
+      ALTER TABLE tasks ADD COLUMN issue_number INTEGER;
+      ALTER TABLE tasks ADD COLUMN issue_url TEXT;
+      ALTER TABLE tasks ADD COLUMN pr_url TEXT;
+      ALTER TABLE tasks ADD COLUMN github_error_operation TEXT CHECK (github_error_operation IN ('issue','pr'));
+      ALTER TABLE tasks ADD COLUMN github_error_message TEXT;
+    `,
+  },
 ]
