@@ -26,7 +26,8 @@ function toApiError(error: unknown): unknown {
     case 'head_mismatch':
       return conflict(FINISH_HEAD_MISMATCH_MESSAGE)
     case 'busy':
-      return conflict(FINISH_ERROR_MESSAGES.busy)
+    case 'already_done':
+      return conflict(error.message)
     case 'invalid_branch':
       return badRequest(FINISH_ERROR_MESSAGES.invalid_branch)
     case 'cannot_create_pr':
@@ -54,6 +55,8 @@ export function registerFinishRoutes(app: Hono<AppEnv>, services: AppServices): 
     const body = await readJsonBody(c)
     const expectedHead = stringField(body, 'expectedHead', { min: 1, max: MAX_SHA_LENGTH })
     if (!COMMIT_SHA_PATTERN.test(expectedHead)) throw badRequest('expectedHead はコミットのハッシュにしてください')
+    // 成功済みの再送や、PR 作成後に gh がタイムアウトした再試行で「既に存在」の 422 にならないよう、外向きの操作の前に止める
+    if (task.column === 'done') throw conflict(FINISH_ERROR_MESSAGES.already_done)
     const { branch, worktreePath } = requireWorkBranch(task)
     let prUrl: string
     try {
