@@ -1,5 +1,5 @@
 import type {
-  ChildTaskStatus, CreateChildTaskRequest, ListChildTasksResponse, MergeChildOutcome, MergeChildrenResponse,
+  ChildTaskStatus, OrchestrationSettings, TaskRole, CreateChildTaskRequest, ListChildTasksResponse, MergeChildOutcome, MergeChildrenResponse,
   OrchestrationState, SendChildFeedbackResponse, Task,
 } from '@soma-kanban/shared'
 import { isValidWorkName } from '@soma-kanban/shared'
@@ -43,6 +43,8 @@ export interface OrchestrationOptions {
   /** 差し戻し・指示の送信後に呼ぶ（WS の入力と同じく StatusEngine.noteUserInput） */
   noteUserInput?: (sessionId: string) => void
   launchTiming?: LaunchTiming
+  /** 役割ごとのモデル指定の取得元。無ければ指定なし（プリセットのまま） */
+  orchestrationSettings?: { get(): Promise<OrchestrationSettings> }
 }
 
 export class OrchestrationService {
@@ -101,7 +103,7 @@ export class OrchestrationService {
         }
       }
       if (input.presetId === undefined) return current
-      return await this.launchChild(current, input.presetId)
+      return await this.launchChild(current, input.presetId, input.role)
     } finally {
       release?.()
     }
@@ -136,7 +138,7 @@ export class OrchestrationService {
       }
       const release = this.reserveSlot(parentId, child.id)
       try {
-        sessionId = await this.startReady(child.id, presetId)
+        sessionId = await this.startReady(child.id, presetId, child.role)
       } finally {
         release()
       }
@@ -249,11 +251,11 @@ export class OrchestrationService {
     return parent
   }
 
-  private async launchChild(child: Task, presetId: string): Promise<Task> {
+  private async launchChild(child: Task, presetId: string, role: TaskRole): Promise<Task> {
     const { store, sessions, noteUserInput } = this.options
     let sessionId: string
     try {
-      sessionId = await this.startReady(child.id, presetId)
+      sessionId = await this.startReady(child.id, presetId, role)
     } catch (error) {
       store.tasks.update(child.id, { orchestrationState: 'failed' })
       throw error
@@ -264,9 +266,14 @@ export class OrchestrationService {
     return store.tasks.update(child.id, { orchestrationState: 'running' }) ?? child
   }
 
-  private async startReady(taskId: string, presetId: string): Promise<string> {
+  private async startReady(taskId: string, presetId: string, role: TaskRole | undefined): Promise<string> {
+    // 設定が読めなくてもモデル指定なしで起動できるので、起動自体は止めない
+    const settings = await this.options.orchestrationSettings?.get().catch(() => undefined)
+    // 枠に設定されたプリセットを実際に選んだときだけ当てる。親が別のプリセットを選んだ場合に、枠のモデルで上書きしない（auto-run と同じ規則）
+    const slot = role === 'worker' || role === 'investigator' ? role : undefined
+    const model = slot !== undefined && settings?.presets[slot] === presetId ? settings.models?.[slot] : undefined
     try {
-      return (await startSessionAndWaitUntilReady(this.options.sessions, { taskId, presetId }, this.options.launchTiming)).id
+      return (await startSessionAndWaitUntilReady(this.options.sessions, { taskId, presetId, ...(model && { model }) }, this.options.launchTiming)).id
     } catch (error) {
       if (error instanceof SessionLaunchError) throw new OrchestrationError('session_not_running', LAUNCH_FAILURES[error.failure])
       throw new OrchestrationError('session_not_running', LAUNCH_FAILURES.start_failed)

@@ -52,3 +52,13 @@ describe('buildCoordinatorPrompt', () => {
     expect(prompt).toContain('main へのマージと push は絶対にしない')
   })
 })
+
+describe('buildCoordinatorPrompt models', () => {
+  it('mentions the fixed model next to the preset', () => {
+    expect(build({ models: { worker: 'sonnet' } })).toContain('worker=preset-w（モデル sonnet 固定')
+  })
+
+  it('does not mention a model when none is given', () => {
+    expect(build()).not.toContain('モデル ')
+  })
+})

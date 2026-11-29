@@ -31,7 +31,7 @@ type LaunchSessions = Pick<SessionManager, 'start' | 'stop' | 'subscribe'>
  */
 export async function startSessionAndWaitUntilReady(
   sessions: LaunchSessions,
-  input: { taskId: string; presetId: string },
+  input: { taskId: string; presetId: string; model?: string },
   timing: LaunchTiming = {},
 ): Promise<Session> {
   let session: Session

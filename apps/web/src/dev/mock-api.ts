@@ -383,7 +383,10 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
       case 'orchestration': {
         if (id === 'settings' && method === 'GET') return json(200, orchestrationSettings)
         if (id === 'settings' && method === 'PUT') {
-          orchestrationSettings = { presets: (body.presets ?? {}) as OrchestrationSettings['presets'] }
+          orchestrationSettings = {
+            presets: (body.presets ?? {}) as OrchestrationSettings['presets'],
+            ...(body.models !== undefined && { models: body.models as OrchestrationSettings['models'] }),
+          }
           return json(200, orchestrationSettings)
         }
         break

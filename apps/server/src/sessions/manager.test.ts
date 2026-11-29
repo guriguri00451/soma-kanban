@@ -724,3 +724,55 @@ describe('command resolution', () => {
     expect(manager.start({ taskId, presetId: preset.id }).exitCode).toBe(127)
   })
 })
+
+describe('model override', { timeout: 20_000 }, () => {
+  function capture() {
+    const calls: Array<{ command: string; args: string[] }> = []
+    const factory: PtyFactory = (command, args) => {
+      calls.push({ command, args })
+      let exitListener: Parameters<PtyProcess['onExit']>[0] = () => {}
+      return {
+        pid: 1, onData: () => {}, onExit: (listener) => { exitListener = listener },
+        write: () => {}, resize: () => {}, kill: () => exitListener({ exitCode: 0, signal: 1 }),
+      }
+    }
+    return { calls, factory }
+  }
+  const userArgs = (args: string[]) => args.slice(2)
+
+  it('appends --model for a claude preset without one', async () => {
+    const { calls, factory } = capture()
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ptyFactory: factory })
+    manager.start({ taskId, presetId: makePreset({ command: 'claude', args: ['--verbose'] }).id, model: 'opus' })
+    expect(userArgs(calls[0]!.args)).toEqual(['--verbose', '--model', 'opus'])
+    await manager.shutdown()
+  })
+
+  it.each([
+    ['separate form', ['--model', 'old', '--verbose']],
+    ['equals form', ['--model=old', '--verbose']],
+  ])('replaces an existing --model (%s)', async (_name, args) => {
+    const { calls, factory } = capture()
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ptyFactory: factory })
+    manager.start({ taskId, presetId: makePreset({ command: 'claude', args }).id, model: 'sonnet' })
+    expect(userArgs(calls[0]!.args)).toEqual(['--verbose', '--model', 'sonnet'])
+    await manager.shutdown()
+  })
+
+  it('does not add --model for a non-claude preset', async () => {
+    const { calls, factory } = capture()
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ptyFactory: factory })
+    manager.start({ taskId, presetId: makePreset({ command: 'codex', args: ['--flag'] }).id, model: 'opus' })
+    expect(calls[0]!.args).toEqual(['--flag'])
+    await manager.shutdown()
+  })
+
+  it.each(['opus; rm -rf /', '--x', 'a b', '', 'a'.repeat(65), '$(id)'])('rejects the invalid model %j with a fixed message and starts nothing', async (model) => {
+    const { calls, factory } = capture()
+    manager = new SessionManager({ store, serverUrl: SERVER_URL, hookTokens, ptyFactory: factory })
+    const presetId = makePreset({ command: 'claude' }).id
+    expect(() => manager.start({ taskId, presetId, model })).toThrow('model name is invalid')
+    expect(calls).toEqual([])
+    await manager.shutdown()
+  })
+})

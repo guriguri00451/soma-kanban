@@ -1,4 +1,7 @@
-import type { OrchestrationSettings, ServerMessage, Task } from '@soma-kanban/shared'
+import {
+  ORCHESTRATION_PRESET_SLOTS, supportsModelOverride,
+  type OrchestrationModelSettings, type OrchestrationSettings, type ServerMessage, type Task,
+} from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
 import { buildCoordinatorPrompt } from './coordinator-prompt.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
@@ -69,21 +72,24 @@ export class TaskAutoRunner {
     if (history.some((session) => LIVE_STATUSES.includes(session.status))) return
 
     const isCoordinator = task.role === 'coordinator'
-    const presets = isCoordinator ? (await this.options.orchestrationSettings?.get())?.presets ?? {} : {}
+    const settings = isCoordinator ? await this.options.orchestrationSettings?.get() : undefined
+    const presets = settings?.presets ?? {}
     const presetId = this.pickPresetId(isCoordinator ? presets.coordinator : undefined, history.at(-1)?.presetId)
     if (!presetId) {
       this.warn(taskId, 'エージェントのプリセットが無いため、自動実行できません')
       return
     }
+    // 設定したプリセットを実際に使うときだけモデルを足す。履歴や先頭プリセットへのフォールバック時は指定を当てない
+    const model = isCoordinator && presetId === presets.coordinator ? settings?.models?.coordinator : undefined
     let sessionId: string
     try {
-      sessionId = (await startSessionAndWaitUntilReady(sessions, { taskId, presetId }, this.options.launchTiming)).id
+      sessionId = (await startSessionAndWaitUntilReady(sessions, { taskId, presetId, ...(model && { model }) }, this.options.launchTiming)).id
     } catch (error) {
       this.warn(taskId, error instanceof SessionLaunchError ? FAILURE_MESSAGES[error.failure] : FAILURE_MESSAGES.start_failed)
       return
     }
     // coordinator には添付を足さない（ルール本文が長く、パスを足すと上限で削れうるため）
-    const text = isCoordinator ? buildCoordinatorPrompt({ task, presets }) : await this.buildTaskPrompt(task, presetId)
+    const text = isCoordinator ? buildCoordinatorPrompt({ task, presets, models: this.modelsForPrompt(settings) }) : await this.buildTaskPrompt(task, presetId)
     // 末尾の \r はここで付ける 1 つだけ。本文は無害化済み・画像のパスは検査済みなので追加の Enter や制御入力を含められない。
     // 指示と画像を別々に送ると、2 回目が作業中の入力として積まれてしまうので 1 回にまとめる
     sessions.write(sessionId, `${text}\r`)
@@ -108,6 +114,18 @@ export class TaskAutoRunner {
   }
 
   /** 設定済みの枠、無ければ直前のセッションのプリセット。どちらも消されていれば先頭のプリセット */
+  /** プロンプトに載せるのは、起動時に実際に反映される分（claude プリセット）だけ */
+  private modelsForPrompt(settings: OrchestrationSettings | undefined): OrchestrationModelSettings {
+    const shown: OrchestrationModelSettings = {}
+    for (const slot of ORCHESTRATION_PRESET_SLOTS) {
+      const presetId = settings?.presets[slot]
+      const model = settings?.models?.[slot]
+      const preset = presetId === undefined ? undefined : this.options.store.presets.get(presetId)
+      if (model !== undefined && preset !== undefined && supportsModelOverride(preset.command)) shown[slot] = model
+    }
+    return shown
+  }
+
   private pickPresetId(configuredPresetId: string | undefined, previousPresetId: string | undefined): string | undefined {
     const { presets } = this.options.store
     if (configuredPresetId && presets.get(configuredPresetId)) return configuredPresetId
