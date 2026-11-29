@@ -19,6 +19,13 @@ describe('ProgressStore', () => {
     expect(store.lineFor('t1')).toBe('')
   })
 
+  it('keeps sessionId and permission with the line', () => {
+    const store = new ProgressStore()
+    store.handleMessage({ type: 'task:progress', taskId: 't1', line: 'Do you want to proceed?', sessionId: 's1', permission: true })
+
+    expect(store.entryFor('t1')).toEqual({ line: 'Do you want to proceed?', sessionId: 's1', permission: true })
+  })
+
   it('returns an empty string for an unknown task', () => {
     expect(new ProgressStore().lineFor('nope')).toBe('')
   })
@@ -27,6 +34,6 @@ describe('ProgressStore', () => {
     const store = new ProgressStore()
     store.handleMessage({ type: 'notify', title: 'x', body: 'y', level: 'info' })
 
-    expect(store.lines).toEqual({})
+    expect(store.entries).toEqual({})
   })
 })

@@ -12,6 +12,7 @@ const validServer: unknown[] = [
   { type: 'task:moved', taskId: 't1', column: 'review', order: 0 },
   { type: 'task:progress', taskId: 't1', line: 'editing a.ts' },
   { type: 'task:progress', taskId: 't1', line: '' },
+  { type: 'task:progress', taskId: 't1', line: 'Do you want to proceed?', sessionId: 's1', permission: true },
   { type: 'task:progress', taskId: 't1', line: 'x'.repeat(TASK_PROGRESS_MAX_LENGTH) },
   { type: 'media:added', media },
   { type: 'play:state', play: { taskId: 't1', status: 'ready', url: 'http://localhost:5000', port: 5000 } },
@@ -65,6 +66,11 @@ describe('isServerMessage', () => {
     expect(isServerMessage({ type: 'task:progress', taskId: 't1' })).toBe(false)
     expect(isServerMessage({ type: 'task:progress', line: 'x' })).toBe(false)
     expect(isServerMessage({ type: 'task:progress', taskId: 't1', line: 1 })).toBe(false)
+  })
+
+  it('returns false for a task:progress with a non-string sessionId or non-boolean permission', () => {
+    expect(isServerMessage({ type: 'task:progress', taskId: 't1', line: 'x', sessionId: 1 })).toBe(false)
+    expect(isServerMessage({ type: 'task:progress', taskId: 't1', line: 'x', permission: 'true' })).toBe(false)
   })
 
   it('returns false for an unknown notify level', () => {

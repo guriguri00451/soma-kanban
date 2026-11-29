@@ -28,6 +28,8 @@
   let presets = $state<AgentPreset[]>([])
   let isDetailOpen = $state(false)
   let sentAction = $state<ApprovalAction | undefined>()
+  // 送信済みのセッション。status が変わる（許可待ちでなくなる）まで再送を止める。連打で承認→拒否が続けて飛ぶのを防ぐ
+  let lockedSessionId = $state<string | undefined>()
 
   onMount(() => {
     // 取れなければプリセット不明として扱い、承認ボタンは出ない（詳細から操作できる）
@@ -42,6 +44,7 @@
   // 詳細で見せるのは、動いているものがあればその最新、無ければ最後のセッション
   const detailSession = $derived(liveSessions.at(-1) ?? sessions.at(-1))
   const progressLine = $derived(taskId === null ? '' : stores.progress.lineFor(taskId))
+  const progressEntry = $derived(taskId === null ? undefined : stores.progress.entryFor(taskId))
   const statusView = $derived(aggregate === 'none' ? undefined : STATUS_VIEWS[aggregate])
 
   // どのセッションの許可待ちか特定できるときだけ承認の対象にする。
@@ -51,7 +54,7 @@
   )
   const approvalKeys = $derived(
     approvalSession
-      ? resolveApprovalKeys(presets.find((preset) => preset.id === approvalSession.presetId), progressLine)
+      ? resolveApprovalKeys(presets.find((preset) => preset.id === approvalSession.presetId), progressEntry, approvalSession.id)
       : null,
   )
 
@@ -62,13 +65,20 @@
     sentAction = undefined
   })
 
+  const isApprovalLocked = $derived(approvalSession !== undefined && lockedSessionId === approvalSession.id)
+
+  $effect(() => {
+    if (!approvalSession) lockedSessionId = undefined
+  })
+
   function respond(action: ApprovalAction): void {
     // クリックの瞬間に許可待ちでなくなっていたら送らない（別の入力欄へ 1 文字入れてしまうのを防ぐ）
-    if (!approvalSession || !approvalKeys) return
+    if (!approvalSession || !approvalKeys || isApprovalLocked) return
     const current = stores.sessions.items.find((session) => session.id === approvalSession.id)
     if (current?.status !== 'waiting') return
     ws.send({ type: 'pty:input', sessionId: approvalSession.id, data: approvalInput(approvalKeys, action) })
     sentAction = action
+    lockedSessionId = approvalSession.id
   }
 
   const presetNameOf = (session: Session): string => presets.find((preset) => preset.id === session.presetId)?.name ?? session.presetId
@@ -96,8 +106,8 @@
       <div class="approval" data-testid="run-approval">
         {#if approvalKeys}
           <div class="actions">
-            <button type="button" class="approve" data-testid="approve-button" onclick={() => respond('approve')}>承認</button>
-            <button type="button" class="deny" data-testid="deny-button" onclick={() => respond('deny')}>拒否</button>
+            <button type="button" class="approve" data-testid="approve-button" disabled={isApprovalLocked} onclick={() => respond('approve')}>承認</button>
+            <button type="button" class="deny" data-testid="deny-button" disabled={isApprovalLocked} onclick={() => respond('deny')}>拒否</button>
           </div>
           {#if sentAction}
             <p class="hint" data-testid="approval-sent">{sentAction === 'approve' ? '承認を送りました' : '拒否を送りました'}</p>
@@ -240,10 +250,16 @@
     font-weight: var(--font-weight-medium);
   }
 
-  .approve:hover,
-  .deny:hover,
+  .approve:hover:not(:disabled),
+  .deny:hover:not(:disabled),
   .detail-toggle:hover {
     filter: brightness(1.08);
+  }
+
+  .approve:disabled,
+  .deny:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .approve:focus-visible,

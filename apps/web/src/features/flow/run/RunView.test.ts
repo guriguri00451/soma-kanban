@@ -6,6 +6,7 @@ import { createTestStores, loadAll } from '../../../dev/test-harness'
 import { FakeTerminal } from '../../terminal/fake-xterm'
 import { createFakeWs, FakeResizeObserver, stubElementSize } from '../../terminal/test-support'
 import RunView from './RunView.svelte'
+import { createRunViewProps } from './test-props.svelte'
 
 vi.mock('@xterm/xterm', async () => {
   const { FakeTerminal } = await import('../../terminal/fake-xterm')
@@ -40,11 +41,15 @@ const session = (id: string, taskId: string, partial: Partial<Session> = {}): Se
   ({ id, taskId, presetId: 'preset-claude', status: 'waiting', startedAt: BASE_TIME, ...partial }) as Session
 
 /** 他のタスクのセッションが混ざらないよう、対象タスクのセッションだけを持つ状態で描画する */
-async function render(options: { sessions: Session[]; line?: string; presets?: AgentPreset[] }) {
+async function render(options: { sessions: Session[]; line?: string; presets?: AgentPreset[]; sessionId?: string | null; permission?: boolean }) {
   const fixtures = createFixtures()
   const harness = createTestStores({ ...fixtures, sessions: options.sessions, presets: options.presets ?? fixtures.presets })
   await loadAll(harness.stores)
-  if (options.line !== undefined) harness.stores.progress.handleMessage({ type: 'task:progress', taskId: 't-5', line: options.line })
+  if (options.line !== undefined) {
+    // 既定は「許可ダイアログの一行で、最初のセッションのもの」。条件を外すテストだけ上書きする
+    const sessionId = options.sessionId === null ? undefined : (options.sessionId ?? options.sessions[0]?.id)
+    harness.stores.progress.handleMessage({ type: 'task:progress', taskId: 't-5', line: options.line, sessionId, permission: options.permission ?? true })
+  }
   const ws = createFakeWs()
   component = mount(RunView, { target: document.body, props: { taskId: 't-5', stores: harness.stores, ws, api: harness.api } })
   await tick()
@@ -144,6 +149,71 @@ describe('RunView', () => {
     await render({ sessions: [session('s1', 't-5', { presetId: 'preset-deleted' })], line: QUESTION })
 
     expect(byTestId('approve-button')).toBeNull()
+  })
+
+  it('offers only "open details" when the line has no permission mark', async () => {
+    await render({ sessions: [session('s1', 't-5')], line: QUESTION, permission: false })
+
+    expect(byTestId('approve-button')).toBeNull()
+    expect(byTestId('approval-unavailable')).not.toBeNull()
+  })
+
+  it('offers only "open details" when the line comes from another session', async () => {
+    await render({ sessions: [session('s1', 't-5')], line: QUESTION, sessionId: 's-other' })
+
+    expect(byTestId('approve-button')).toBeNull()
+  })
+
+  it('offers only "open details" when the line has no sessionId', async () => {
+    await render({ sessions: [session('s1', 't-5')], line: QUESTION, sessionId: null })
+
+    expect(byTestId('approve-button')).toBeNull()
+  })
+
+  it('does not send when the session is no longer waiting at click time', async () => {
+    const { stores, ws } = await render({ sessions: [session('s1', 't-5')], line: QUESTION })
+    const button = byTestId('approve-button')!
+    // 再描画より前にクリックが届く状況を作る: store だけ先に running にして、ボタンはまだ DOM に残す
+    stores.sessions.handleMessage({ type: 'session:status', session: session('s1', 't-5', { status: 'running' }) })
+    button.click()
+    await tick()
+
+    expect(ws.sent).toEqual([])
+  })
+
+  it('sends only once on a double click and disables both buttons', async () => {
+    const { ws } = await render({ sessions: [session('s1', 't-5')], line: QUESTION })
+    const approve = byTestId('approve-button')!
+    approve.click()
+    approve.click()
+    await tick()
+    byTestId('deny-button')!.click()
+    await tick()
+
+    expect(ws.sent).toEqual([{ type: 'pty:input', sessionId: 's1', data: '1' }])
+    expect((approve as HTMLButtonElement).disabled).toBe(true)
+    expect((byTestId('deny-button') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('does not send to another task session after the taskId changes', async () => {
+    const fixtures = createFixtures()
+    const harness = createTestStores({ ...fixtures, sessions: [session('s1', 't-5'), session('s9', 't-9')] })
+    await loadAll(harness.stores)
+    harness.stores.progress.handleMessage({ type: 'task:progress', taskId: 't-5', line: QUESTION, sessionId: 's1', permission: true })
+    const ws = createFakeWs()
+    const props = createRunViewProps({ taskId: 't-5' as string | null, stores: harness.stores, ws, api: harness.api })
+    component = mount(RunView, { target: document.body, props })
+    await tick()
+    await vi.waitFor(() => harness.api.listPresets())
+    await tick()
+    flushSync()
+    const staleApprove = byTestId('approve-button')
+    props.taskId = 't-9'
+    await tick()
+    staleApprove?.click()
+    await tick()
+
+    expect(ws.sent).toEqual([])
   })
 
   it('opens the terminal for the session from the details button', async () => {

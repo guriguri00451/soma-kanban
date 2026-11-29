@@ -1,4 +1,5 @@
 import type { AgentPreset } from '@soma-kanban/shared'
+import type { ProgressEntry } from '../../../lib/stores/progress.svelte'
 
 export type ApprovalAction = 'approve' | 'deny'
 
@@ -22,6 +23,11 @@ interface ApprovalRule {
 const ESC = '\x1b'
 
 /**
+ * キーの根拠: 対象は Claude Code 2.1.332（evidence 参照。許可ダイアログで `1` が Enter なしで「1. Yes」を確定し、
+ * Esc が拒否になる挙動）。バージョンを上げたら、実機の許可ダイアログで同じ 2 キーを確認し直してから evidence を更新する。
+ * 一行の判定は文言だけに頼らない。server の `permission`（質問行 + 番号付き選択肢を確認した印）と
+ * `sessionId`（送信先と同じセッションの一行か）も要る。迷ったらボタンを出さない。
+ *
  * 末尾の `\r` は、ダイアログの「いま選ばれている項目」を確定してしまう（既定項目が Yes とは限らない）。
  * なので項目を直接指す 1 文字だけを送る。確証が持てないプリセットは keys を null にして、ボタンを出さない。
  */
@@ -51,12 +57,20 @@ export const APPROVAL_RULES: readonly ApprovalRule[] = [
 
 const executableOf = (command: string): string => command.split(/[\\/]/).pop()?.replace(/\.(exe|cmd)$/i, '') ?? ''
 
-/** 承認ボタンを出してよいときだけキーを返す。プリセット不明・未確認のプリセット・許可ダイアログと確認できない一行は null */
-export function resolveApprovalKeys(preset: Pick<AgentPreset, 'command'> | undefined, progressLine: string): ApprovalKeys | null {
-  if (!preset) return null
+/**
+ * 承認ボタンを出してよいときだけキーを返す。
+ * プリセット不明・未確認のプリセット・許可ダイアログと確認できない一行・送信先と違うセッションの一行は null
+ */
+export function resolveApprovalKeys(
+  preset: Pick<AgentPreset, 'command'> | undefined,
+  progress: ProgressEntry | undefined,
+  targetSessionId: string,
+): ApprovalKeys | null {
+  if (!preset || !progress) return null
+  if (progress.permission !== true || progress.sessionId !== targetSessionId) return null
   const rule = APPROVAL_RULES.find((entry) => entry.executable === executableOf(preset.command))
   if (!rule?.keys || !rule.questionPattern) return null
-  return rule.questionPattern.test(progressLine.trim()) ? rule.keys : null
+  return rule.questionPattern.test(progress.line.trim()) ? rule.keys : null
 }
 
 /** 送る内容は必ず 1 文字。テーブルの書き間違い（`1\r` など）をここで止める */
