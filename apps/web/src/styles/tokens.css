@@ -339,3 +339,27 @@ body {
   --review-gallery-width: 15rem;
   --review-thumb-height: 5.5rem;
 }
+
+/* バトル UI（SFC RPG 画面）。ドット絵の色は絵の都合で決めるので、テーマに依存しない固定値にする */
+:root {
+  --sprite-pixel-size: 4px;
+  --sprite-ink: #1a1030;
+  --sprite-skin: #f8d0a8;
+  --sprite-white: #f6f6ff;
+  --sprite-gray: #aab2c8;
+  --sprite-red: #e0485c;
+  --sprite-pink: #f890b8;
+  --sprite-yellow: #f8d058;
+  --sprite-green: #48c878;
+  --sprite-blue: #4a78e8;
+  --sprite-purple: #9060d8;
+  --sprite-brown: #8a5a38;
+
+  --battle-field-height: 22rem;
+  --battle-enemy-slot-width: 9rem;
+  --battle-hp-bar-height: 0.5rem;
+  --battle-command-width: 18rem;
+  --battle-message-lines: 2;
+  --battle-atb-duration: 2.4s;
+  --battle-blink-duration: 1s;
+}

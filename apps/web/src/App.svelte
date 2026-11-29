@@ -16,6 +16,9 @@
   import { createApiClient, type ApiClient } from './lib/api/client'
   import { createWsClient, type WsClient } from './lib/api/ws'
   import { createStores, type Stores } from './lib/stores'
+  import BattleScreen from './features/battle/BattleScreen.svelte'
+  import { loadViewMode, saveViewMode, type ViewMode } from './features/battle/view-mode'
+  import { applyThemeMode, loadThemeMode } from './features/settings/theme-mode'
 
   // テストでモックを差し込めるように prop で受ける。本番は main.ts が認証つきのものを渡す
   interface Props {
@@ -31,6 +34,21 @@
   const stores = givenStores ?? createStores({ api, ws })
 
   type PanelKind = 'terminal' | 'play' | 'review'
+
+  let viewMode = $state<ViewMode>(loadViewMode())
+  const isBattle = $derived(viewMode === 'battle')
+
+  function setViewMode(mode: ViewMode): void {
+    viewMode = mode
+    saveViewMode(mode)
+  }
+
+  // バトル中だけ sfc テーマを被せる。保存済みの設定は触らないので、カンバンへ戻れば元のテーマに戻る。
+  // 設定ダイアログでテーマを変えた直後も被せ直したいので、開閉も依存に入れる
+  $effect(() => {
+    void isSettingsOpen
+    applyThemeMode(isBattle ? 'sfc' : loadThemeMode())
+  })
 
   let isNewTaskOpen = $state(false)
   let editingTaskId = $state<string | null>(null)
@@ -208,13 +226,15 @@
   })
 </script>
 
-<div class="app">
+<div class="app" class:battle={isBattle}>
   <AppHeader
     projects={stores.projects.activeItems}
     selectedProjectId={stores.projects.selectedProjectId}
     onSelectProject={(projectId) => stores.projects.select(projectId)}
     onCleanupWorktrees={cleanupWorktrees}
     onOpenSettings={() => (isSettingsOpen = true)}
+    {viewMode}
+    onToggleViewMode={() => setViewMode(isBattle ? 'kanban' : 'battle')}
   >
     {#snippet actions()}
       <NotificationCenter notifications={stores.notifications} taskTitleOf={titleOf} onOpenTask={open('terminal')} />
@@ -222,7 +242,19 @@
   </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
   <div class="main">
-    <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={openEditor} activeTaskId={openPanel?.taskId} />
+    {#if isBattle}
+      <BattleScreen
+        {stores}
+        onFight={open('terminal')}
+        onInspect={openEditor}
+        onReview={open('review')}
+        onPlay={open('play')}
+        onSummon={() => (isNewTaskOpen = true)}
+        onFlee={() => setViewMode('kanban')}
+      />
+    {:else}
+      <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={openEditor} activeTaskId={openPanel?.taskId} />
+    {/if}
 
     {#if openPanel}
       <aside
@@ -288,7 +320,10 @@
     {/if}
   </div>
 
-  <button type="button" class="new-task-fab" onclick={() => (isNewTaskOpen = true)}>＋ 新規タスク</button>
+  <!-- バトル中は「しょうかん」コマンドが同じ役目なので出さない -->
+  {#if !isBattle}
+    <button type="button" class="new-task-fab" onclick={() => (isNewTaskOpen = true)}>＋ 新規タスク</button>
+  {/if}
 
   {#if isNewTaskOpen}
     <NewTaskDialog
@@ -355,6 +390,14 @@
   .new-task-fab:focus-visible {
     outline: var(--focus-ring-width) solid var(--color-focus-ring);
     outline-offset: var(--focus-ring-offset);
+  }
+
+  /* バトル中は、流用しているパネルやダイアログを RPG のウィンドウ枠で包む */
+  .app.battle .drawer,
+  .app.battle :global(.dialog) {
+    background: var(--window-bg);
+    border-color: transparent;
+    box-shadow: var(--window-frame);
   }
 
   .main {
