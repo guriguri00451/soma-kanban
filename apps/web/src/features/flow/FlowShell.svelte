@@ -1,6 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import type { ApiClient } from '../../lib/api/client'
+  import type { WsClient } from '../../lib/api/ws'
+  import type { Stores } from '../../lib/stores'
   import { FLOW_STAGES, FLOW_STAGE_LABELS, type FlowNavState, type FlowStage } from './flow-nav'
+  import RunView from './run/RunView.svelte'
 
   interface Props {
     nav: FlowNavState
@@ -14,9 +18,13 @@
     review?: Snippet<[taskId: string | null]>
     done?: Snippet<[taskId: string | null]>
     board: Snippet
+    /** 3つそろえて渡すと、`run` が無いときに Run の進捗ビューを出す */
+    stores?: Stores
+    ws?: WsClient
+    api?: ApiClient
   }
 
-  let { nav, taskTitle, onSelectStage, onToggleBoard, compose, run, review, done, board }: Props = $props()
+  let { nav, taskTitle, onSelectStage, onToggleBoard, compose, run, review, done, board, stores, ws, api }: Props = $props()
 
   const stageIndex = $derived(FLOW_STAGES.indexOf(nav.stage))
 </script>
@@ -52,7 +60,7 @@
     {:else if nav.stage === 'compose'}
       {#if compose}{@render compose()}{:else}{@render placeholder('Compose', 'チャットとタスク案がここに入ります')}{/if}
     {:else if nav.stage === 'run'}
-      {#if run}{@render run(nav.taskId)}{:else}{@render placeholder('Run', '進捗ビューがここに入ります')}{/if}
+      {#if run}{@render run(nav.taskId)}{:else if stores && ws && api}<RunView taskId={nav.taskId} {stores} {ws} {api} />{:else}{@render placeholder('Run', '進捗ビューがここに入ります')}{/if}
     {:else if nav.stage === 'review'}
       {#if review}{@render review(nav.taskId)}{:else}{@render placeholder('Review', 'レビュー画面がここに入ります')}{/if}
     {:else if done}

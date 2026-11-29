@@ -5,7 +5,7 @@ import {
 import type { Store } from '../store/index.js'
 import { lastMeaningfulLine } from './ansi.js'
 import type { Notifier } from './notifier.js'
-import { ProgressThrottle, runningProgressLine, waitingProgressLine } from './progress.js'
+import { isPermissionDialog, ProgressThrottle, runningProgressLine, waitingProgressLine, type ProgressUpdate } from './progress.js'
 
 export interface SessionSource {
   onOutput(listener: (sessionId: string, data: string) => void): () => void
@@ -22,7 +22,7 @@ export interface StatusEngineOptions {
 }
 
 export interface TaskMovedEvent { taskId: string; column: TaskColumn; order: number }
-export interface TaskProgressEvent { taskId: string; line: string }
+export interface TaskProgressEvent extends ProgressUpdate { taskId: string }
 
 const TAIL_LIMIT = 4096
 const NOTICE_DEDUPE_MS = 3000
@@ -50,8 +50,8 @@ export class StatusEngine {
   private readonly lastNoticeAt = new Map<string, number>()
   private readonly movedListeners = new Set<(e: TaskMovedEvent) => void>()
   private readonly progressListeners = new Set<(e: TaskProgressEvent) => void>()
-  private readonly progress = new ProgressThrottle((taskId, line) => {
-    for (const listener of [...this.progressListeners]) listener({ taskId, line })
+  private readonly progress = new ProgressThrottle((taskId, update) => {
+    for (const listener of [...this.progressListeners]) listener({ taskId, ...update })
   })
   private unsubscribers: Array<() => void> = []
 
@@ -143,7 +143,11 @@ export class StatusEngine {
     if (!taskId || tail === undefined) return
     const line = status === 'waiting' ? waitingProgressLine(tail) : runningProgressLine(tail)
     // 制御文字だけの出力で、直前の意味のある一行を空で上書きしない
-    if (line !== '') this.progress.push(taskId, line)
+    if (line === '') return
+    // タスクの一行は最後に出力したセッションのもの。出どころを付けて、別セッションへの承認を web が弾けるようにする
+    const update: ProgressUpdate = { line, sessionId }
+    if (status === 'waiting' && isPermissionDialog(tail)) update.permission = true
+    this.progress.push(taskId, update)
   }
 
   private handleIdle(sessionId: string): void {

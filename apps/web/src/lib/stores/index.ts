@@ -6,6 +6,7 @@ import { AttachmentsStore } from './attachments.svelte'
 import { MediaStore } from './media.svelte'
 import { NotificationsStore } from './notifications.svelte'
 import { PlayStore } from './play.svelte'
+import { ProgressStore } from './progress.svelte'
 import { ProjectsStore } from './projects.svelte'
 import { SessionsStore } from './sessions.svelte'
 import { TasksStore } from './tasks.svelte'
@@ -19,6 +20,7 @@ export interface Stores {
   sessions: SessionsStore
   media: MediaStore
   play: PlayStore
+  progress: ProgressStore
   notifications: NotificationsStore
   ai: AiStore
   attachments: AttachmentsStore
@@ -33,13 +35,14 @@ export function createStores({ api, ws }: { api: ApiClient; ws: WsClient }): Sto
   const sessions = new SessionsStore(api)
   const media = new MediaStore(api)
   const play = new PlayStore(api)
+  const progress = new ProgressStore()
   const notifications = new NotificationsStore()
   const ai = new AiStore(api)
   const attachments = new AttachmentsStore(api)
 
   const unsubscribe = ws.on((message) => {
     // ストア 1 つの例外で他のストアへの配信を止めない
-    for (const store of [tasks, sessions, media, play, notifications]) {
+    for (const store of [tasks, sessions, media, play, progress, notifications]) {
       try {
         store.handleMessage(message)
       } catch (error) {
@@ -48,7 +51,7 @@ export function createStores({ api, ws }: { api: ApiClient; ws: WsClient }): Sto
     }
   })
 
-  return { projects, tasks, sessions, media, play, notifications, ai, attachments, dispose: unsubscribe }
+  return { projects, tasks, sessions, media, play, progress, notifications, ai, attachments, dispose: unsubscribe }
 }
 
 export interface App {
