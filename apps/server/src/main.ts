@@ -9,6 +9,7 @@ import { refreshStaleOverviews } from './ai/startup.js'
 import { createApp } from './http/app.js'
 import { createAuthContext } from './http/security/auth.js'
 import { DEV_ORIGINS_ENV, parseDevOrigins } from './http/security/guard.js'
+import { importLoginShellPath } from './login-shell-path.js'
 import { createServices } from './services.js'
 import { openStore } from './store/index.js'
 import { attachWebSocket } from './ws/index.js'
@@ -18,6 +19,8 @@ const DEFAULT_PORT = 4317
 const SHUTDOWN_TIMEOUT_MS = 15_000
 // 外部から到達できないよう loopback のみで待ち受ける（アーキテクチャ上の必須要件）
 const HOST = '127.0.0.1'
+
+importLoginShellPath()
 
 const port = Number(process.env.PORT ?? DEFAULT_PORT)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
