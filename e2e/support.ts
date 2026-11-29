@@ -117,7 +117,7 @@ export interface RunningServer {
   stop: () => Promise<void>
 }
 
-export async function startServer(options: { home: string; port: number }): Promise<RunningServer> {
+export async function startServer(options: { home: string; port: number; env?: Record<string, string> }): Promise<RunningServer> {
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'apps/server/dist/main.js')], {
     cwd: REPO_ROOT,
     env: {
@@ -126,6 +126,7 @@ export async function startServer(options: { home: string; port: number }): Prom
       SOMA_KANBAN_HOME: options.home,
       SOMA_KANBAN_NO_OPEN: '1',
       PORT: String(options.port),
+      ...options.env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     // 子孫（PTY の子）ごと確実に止めるため、独立したプロセスグループにする
