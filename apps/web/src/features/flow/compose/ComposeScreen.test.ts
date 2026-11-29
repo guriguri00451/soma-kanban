@@ -23,9 +23,9 @@ async function render(createTask: (r: CreateTaskRequest) => Promise<boolean> = a
   const stores = createStores({ api, ws })
   await Promise.all([stores.projects.load(), stores.tasks.load()])
   const onRun = vi.fn()
-  component = mount(ComposeScreen, { target: document.body, props: { stores, createTask, onRun } })
+  component = mount(ComposeScreen, { target: document.body, props: { stores, listPresets: () => api.listPresets(), createTask, onRun } })
   flushSync()
-  return { stores, onRun, createTask }
+  return { stores, api, onRun, createTask }
 }
 
 const runButton = () => document.querySelector<HTMLButtonElement>('[data-testid="run-button"]')!
@@ -49,7 +49,28 @@ describe('ComposeScreen', () => {
     radios()[0]!.click()
     flushSync()
     runButton().click()
-    expect(onRun).toHaveBeenCalledWith(radios()[0]!.value)
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalledWith(radios()[0]!.value))
+  })
+
+  it('shows a fixed error and does not navigate when no preset exists', async () => {
+    const { onRun, api } = await render()
+    vi.spyOn(api, 'listPresets').mockResolvedValue([])
+    radios()[0]!.click()
+    flushSync()
+    runButton().click()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="run-error"]')).not.toBeNull())
+    expect(onRun).not.toHaveBeenCalled()
+  })
+
+  it('starts only one session on a double click', async () => {
+    const { stores, onRun } = await render()
+    const start = vi.spyOn(stores.sessions, 'start')
+    radios()[0]!.click()
+    flushSync()
+    runButton().click()
+    runButton().click()
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalledTimes(1))
+    expect(start).toHaveBeenCalledTimes(1)
   })
 
   it('creates a task from the manual form with the entered title', async () => {

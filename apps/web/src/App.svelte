@@ -307,7 +307,7 @@
     onToggleBoard={() => (flowNav = toggleBoard(flowNav))}
   >
     {#snippet compose()}
-      <ComposeScreen {stores} createTask={createDraftTask} onRun={(taskId) => (flowNav = openTaskInStage('run', taskId))} />
+      <ComposeScreen {stores} listPresets={() => api.listPresets()} createTask={createDraftTask} onRun={(taskId) => (flowNav = openTaskInStage('run', taskId))} />
     {/snippet}
     {#snippet run(taskId: string | null)}
       {#if taskId === null}
