@@ -10,10 +10,15 @@
   import { startNotifyEffects } from './features/notify/notify-effects'
   import { getNotifySettings } from './features/notify/settings.svelte'
   import FlowShell from './features/flow/FlowShell.svelte'
+  import { ComposeScreen } from './features/flow/compose'
+  import { DoneScreen } from './features/flow/done'
+  import ReviewScreen from './features/flow/review/ReviewScreen.svelte'
+  import RunView from './features/flow/run/RunView.svelte'
   import {
     formatFlowHash,
     goToStage,
     navigateFromNotification,
+    openTaskInStage,
     parseFlowHash,
     toggleBoard,
     type FlowNavState,
@@ -41,6 +46,23 @@
   // api / ws / stores は起動時に 1 回だけ使う（途中で差し替えない）
   // svelte-ignore state_referenced_locally
   const stores = givenStores ?? createStores({ api, ws })
+
+  // ?mock&finish=ok|no-gh|mismatch|already-done|slow で Done 画面の各シナリオを確認する（dev のみ）。
+  // main.ts は触らず、fetch の差し替えが済むまで Done を描かないことで、初回のプレビュー取得が素通りしないようにする
+  const FINISH_SCENARIOS = ['ok', 'no-gh', 'mismatch', 'already-done', 'slow'] as const
+  const finishScenario = (() => {
+    if (!import.meta.env.DEV) return undefined
+    const params = new URLSearchParams(location.search)
+    const value = params.get('finish')
+    return params.has('mock') ? FINISH_SCENARIOS.find((scenario) => scenario === value) : undefined
+  })()
+  let isFinishMockReady = $state(finishScenario === undefined)
+  if (finishScenario !== undefined) {
+    void import('./dev/mock-api').then(({ installFinishMock }) => {
+      installFinishMock(finishScenario)
+      isFinishMockReady = true
+    })
+  }
 
   type PanelKind = 'terminal' | 'play' | 'review'
 
@@ -256,6 +278,13 @@
 
 <svelte:window onhashchange={syncFlowNavFromHash} />
 
+{#snippet emptyGuide(stageName: string)}
+  <section class="empty-guide" data-testid="empty-guide" aria-label="{stageName} 画面">
+    <p>タスクが選ばれていません。Compose でタスクを選ぶか、ボードから開いてください。</p>
+    <button type="button" onclick={() => (flowNav = goToStage(flowNav, 'compose'))}>Compose へ</button>
+  </section>
+{/snippet}
+
 <div class="app" class:battle={isBattle}>
   <AppHeader
     projects={stores.projects.activeItems}
@@ -277,6 +306,40 @@
     onSelectStage={(stage) => (flowNav = goToStage(flowNav, stage))}
     onToggleBoard={() => (flowNav = toggleBoard(flowNav))}
   >
+    {#snippet compose()}
+      <ComposeScreen {stores} createTask={createDraftTask} onRun={(taskId) => (flowNav = openTaskInStage('run', taskId))} />
+    {/snippet}
+    {#snippet run(taskId: string | null)}
+      {#if taskId === null}
+        {@render emptyGuide('Run')}
+      {:else}
+        <RunView {taskId} {stores} {ws} {api} />
+      {/if}
+    {/snippet}
+    {#snippet review(taskId: string | null)}
+      {#if taskId === null}
+        {@render emptyGuide('Review')}
+      {:else}
+        {#key taskId}
+          <ReviewScreen
+            {taskId}
+            {stores}
+            {api}
+            onApprove={() => (flowNav = openTaskInStage('done', taskId))}
+            onReject={() => (flowNav = openTaskInStage('run', taskId))}
+          />
+        {/key}
+      {/if}
+    {/snippet}
+    {#snippet done(taskId: string | null)}
+      {#if taskId === null}
+        {@render emptyGuide('Done')}
+      {:else if isFinishMockReady}
+        {#key taskId}
+          <DoneScreen {taskId} {api} />
+        {/key}
+      {/if}
+    {/snippet}
     {#snippet board()}
     <div class="main">
       {#if isBattle}
@@ -437,6 +500,29 @@
     background: var(--window-bg);
     border-color: transparent;
     box-shadow: var(--window-frame);
+  }
+
+  .empty-guide {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-6);
+    color: var(--color-text-muted);
+  }
+
+  .empty-guide p {
+    margin: 0;
+  }
+
+  .empty-guide button {
+    padding: var(--space-2) var(--space-4);
+    font: inherit;
+    color: var(--color-accent-text);
+    background: var(--color-accent);
+    border: var(--border-width) solid var(--color-accent);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
   }
 
   .main {
