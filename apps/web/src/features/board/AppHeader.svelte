@@ -58,7 +58,7 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
-    background: var(--color-surface);
+    background: var(--window-bg);
     border-bottom: var(--border-width) solid var(--color-border);
   }
 

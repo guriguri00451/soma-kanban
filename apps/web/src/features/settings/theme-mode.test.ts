@@ -26,6 +26,11 @@ describe('theme-mode', () => {
     expect(loadThemeMode()).toBe('system')
   })
 
+  it('loadThemeMode restores the sfc skin when it was saved', () => {
+    stubStorage({ [THEME_MODE_STORAGE_KEY]: 'sfc' })
+    expect(loadThemeMode()).toBe('sfc')
+  })
+
   it('loadThemeMode returns system when localStorage throws', () => {
     vi.stubGlobal('localStorage', {
       getItem: () => {
