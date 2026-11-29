@@ -41,8 +41,8 @@ describe('App flow wiring', () => {
     first.click()
     flushSync()
     byTestId('run-button')!.click()
+    await vi.waitFor(() => expect(location.hash).toBe(`#/run/${encodeURIComponent(first.value)}`))
     flushSync()
-    expect(location.hash).toBe(`#/run/${encodeURIComponent(first.value)}`)
     expect(byTestId('step-run')!.getAttribute('aria-current')).toBe('step')
   })
 

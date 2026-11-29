@@ -3,17 +3,21 @@
   import ChatPanel from '../../board/chat/ChatPanel.svelte'
   import type { DraftCreator } from '../../board/chat/task-chat.svelte'
   import type { Stores } from '../../../lib/stores'
+  import type { AgentPreset } from '@soma-kanban/shared'
+  import { loadDefaultPresetId } from '../../terminal/default-preset'
   import { selectProposals } from './compose-tasks'
+  import { runTask } from './run-task'
 
   interface Props {
-    stores: Pick<Stores, 'projects' | 'tasks' | 'ai'>
+    stores: Pick<Stores, 'projects' | 'tasks' | 'ai' | 'sessions'>
+    listPresets: () => Promise<AgentPreset[]>
     /** 1 件作って成否を返す。失敗の表示はこの画面が固定文言で行う（バナーには残さない） */
     createTask: DraftCreator
     /** 選んだタスクを Run へ送る。画面遷移は呼び出し側（flow-nav）が持つ */
     onRun: (taskId: string) => void
   }
 
-  let { stores, createTask, onRun }: Props = $props()
+  let { stores, listPresets, createTask, onRun }: Props = $props()
 
   const MESSAGE_MANUAL_FAILED = 'タスクを作成できませんでした。内容を確認してもう一度試してください。'
 
@@ -25,6 +29,8 @@
   let isManualOpen = $state(false)
   let isManualSubmitting = $state(false)
   let manualError = $state<string | null>(null)
+  let isRunStarting = $state(false)
+  let runError = $state<string | null>(null)
 
   // 絞り込み中のプロジェクトを初期値にし、消えたり非アクティブになったら先頭へ落とす
   const projectId = $derived.by(() => {
@@ -38,6 +44,20 @@
   const proposals = $derived(selectProposals(stores.tasks.items, projectId === '' ? null : projectId))
   // 選択中のタスクが消えた（実行された・削除された）ら選択を外す
   const selectedTask = $derived(proposals.find((task) => task.id === selectedTaskId))
+
+  async function run(taskId: string): Promise<void> {
+    // await の前に立てる。二重クリックで 2 つ起動しないようにするため
+    if (isRunStarting) return
+    isRunStarting = true
+    runError = null
+    try {
+      const result = await runTask(taskId, { sessions: stores.sessions, listPresets, loadDefaultPresetId })
+      if (result.ok) onRun(taskId)
+      else runError = result.message
+    } finally {
+      isRunStarting = false
+    }
+  }
 
   async function submitManual(event: Event): Promise<void> {
     event.preventDefault()
@@ -141,8 +161,9 @@
     {/if}
 
     <div class="run">
-      <button type="button" class="primary" disabled={!selectedTask} onclick={() => selectedTask && onRun(selectedTask.id)} data-testid="run-button">
-        実行
+      {#if runError}<p class="error" role="alert" data-testid="run-error">{runError}</p>{/if}
+      <button type="button" class="primary" disabled={!selectedTask || isRunStarting} onclick={() => selectedTask && void run(selectedTask.id)} data-testid="run-button">
+        {isRunStarting ? '起動中…' : '実行'}
       </button>
     </div>
   </div>
@@ -292,12 +313,17 @@
 
   .run {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
+    gap: var(--space-2);
     margin-top: auto;
   }
 
   .error {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: var(--space-2) var(--space-3);
     color: var(--color-danger);
     background: var(--color-danger-bg);
