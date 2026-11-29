@@ -16,6 +16,10 @@ const POLL_TIMEOUT_MS = 8000
 const GH_STUB = `#!/bin/sh
 echo "$@" >> "$STUB_GH_LOG"
 if [ "$1" = "auth" ]; then
+  if [ -n "$STUB_GH_AUTH_HOLD_DIR" ]; then
+    touch "$STUB_GH_AUTH_HOLD_DIR/started"
+    while [ ! -f "$STUB_GH_AUTH_HOLD_DIR/release" ]; do sleep 0.02; done
+  fi
   [ "$STUB_GH_AUTH" = "fail" ] && exit 1
   exit 0
 fi
@@ -37,7 +41,7 @@ let stubDir: string
 let ghLog: string
 let task: Task
 let originalPath: string | undefined
-const touchedEnv = ['STUB_GH_LOG', 'STUB_GH_AUTH', 'STUB_GH_PR_FAIL', 'STUB_GH_HOLD_DIR'] as const
+const touchedEnv = ['STUB_GH_LOG', 'STUB_GH_AUTH', 'STUB_GH_PR_FAIL', 'STUB_GH_HOLD_DIR', 'STUB_GH_AUTH_HOLD_DIR'] as const
 
 const ghCalls = (): string[] => (fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8').split('\n').filter((line) => line !== '') : [])
 const remoteHas = (branch: string): boolean => {
@@ -48,6 +52,8 @@ const remoteHas = (branch: string): boolean => {
     return false
   }
 }
+const remoteRefs = (): string =>
+  execFileSync('git', ['--git-dir', remote, 'for-each-ref', '--format=%(refname) %(objectname)'], { encoding: 'utf8' })
 const worktreeOf = (): string => task.worktreePath!
 const headOf = (): string => git(worktreeOf(), 'rev-parse', 'HEAD')
 const commitInWorktree = (name: string): void => {
@@ -132,6 +138,19 @@ describe('finish preview', () => {
   })
 })
 
+describe('finish preview with a different checkout', () => {
+  it('reports the Task.branch tip and blocks PR creation when another branch is checked out', async () => {
+    const taskHead = headOf()
+    git(worktreeOf(), 'checkout', '-q', '-b', 'task/other')
+    commitInWorktree('other.txt')
+
+    const res = await preview()
+
+    expect(res.body).toMatchObject({ headSha: taskHead, commitCount: 1, canCreatePr: false, blockedReason: expect.stringContaining('別のブランチ') })
+    expect(res.body.diffStat).not.toContain('other.txt')
+  })
+})
+
 describe('finish', () => {
   it('pushes the task branch, creates the PR, returns its URL and moves the task to done', async () => {
     const head = headOf()
@@ -141,7 +160,7 @@ describe('finish', () => {
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ prUrl: PR_URL })
     expect(git(remote, 'rev-parse', `refs/heads/${task.branch}`)).toBe(head)
-    expect(ghCalls().at(-1)).toContain(`pr create --base main --head ${task.branch}`)
+    expect(ghCalls().at(-1)).toContain(`pr create --base main --head ${task.branch} --title=`)
     expect(taskNow().column).toBe('done')
   })
 
@@ -158,16 +177,20 @@ describe('finish', () => {
     expect(taskNow().column).not.toBe('done')
   })
 
-  it.each(['main', 'master', 'develop', 'orch/flow', 'release/1.0', '-evil', '--upload-pack=x', 'a..b', ''])(
+  it.each([
+    'main', 'master', 'develop', 'orch/flow', 'release/1.0', '-evil', '--upload-pack=x', 'a..b', '',
+    'feature/not-a-task', 'tasks/x', 'task-x', 'task/',
+  ])(
     'rejects the branch %j before running push or gh',
     async (branch) => {
       h.services.store.tasks.update(task.id, { branch })
+      const refsBefore = remoteRefs()
 
       const res = await finish(headOf())
 
       expect(res.status).toBe(400)
       expect(res.body.error.message).toBe(FINISH_ERROR_MESSAGES.invalid_branch)
-      expect(remoteHas('main')).toBe(true)
+      expect(remoteRefs()).toBe(refsBefore)
       expect(ghCalls()).toEqual([])
     },
   )
@@ -181,6 +204,73 @@ describe('finish', () => {
     expect(res.status).toBe(400)
     expect(remoteHas('task/claimed')).toBe(false)
     expect(remoteHas('task/other')).toBe(false)
+  })
+
+  it('does not push anything when the branch is rejected, checked by a ref name that does not exist on the remote', async () => {
+    h.services.store.tasks.update(task.id, { branch: 'feature/never-pushed' })
+
+    await finish(headOf())
+
+    expect(remoteHas('feature/never-pushed')).toBe(false)
+  })
+
+  it('refuses the base branch itself even when it has the task/ prefix', async () => {
+    git(path.join(h.root, 'proj'), 'branch', 'task/base-like')
+    git(path.join(h.root, 'proj'), 'push', '-q', 'origin', 'task/base-like')
+    git(path.join(h.root, 'proj'), 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/task/base-like')
+    git(worktreeOf(), 'checkout', '-q', '-B', 'task/base-like')
+    h.services.store.tasks.update(task.id, { branch: 'task/base-like' })
+    const refsBefore = remoteRefs()
+
+    const res = await finish(headOf())
+
+    expect(res.status).toBe(400)
+    expect(remoteRefs()).toBe(refsBefore)
+    expect(ghCalls().filter((call) => call.startsWith('pr'))).toEqual([])
+  })
+
+  it('does not push commits added after the HEAD check', async () => {
+    const holdDir = path.join(h.root, 'auth-hold')
+    fs.mkdirSync(holdDir)
+    process.env.STUB_GH_AUTH_HOLD_DIR = holdDir
+    const confirmedHead = headOf()
+
+    const pending = finish(confirmedHead)
+    await waitFor(() => fs.existsSync(path.join(holdDir, 'started')))
+    commitInWorktree('late.txt')
+    fs.writeFileSync(path.join(holdDir, 'release'), '')
+    const res = await pending
+
+    expect(res.status).toBe(200)
+    expect(git(remote, 'rev-parse', `refs/heads/${task.branch}`)).toBe(confirmedHead)
+    expect(headOf()).not.toBe(confirmedHead)
+  })
+
+  it('rejects a repeated finish after success without running push or gh again', async () => {
+    const head = headOf()
+    await finish(head)
+    const ghCallCount = ghCalls().length
+    const refsBefore = remoteRefs()
+
+    const res = await finish(head)
+
+    expect(res.status).toBe(409)
+    expect(res.body.error.message).toBe(FINISH_ERROR_MESSAGES.already_done)
+    expect(ghCalls()).toHaveLength(ghCallCount)
+    expect(remoteRefs()).toBe(refsBefore)
+  })
+
+  it('releases the lock after a push failure so a retry can succeed', async () => {
+    const proj = path.join(h.root, 'proj')
+    git(proj, 'remote', 'set-url', 'origin', path.join(h.root, 'missing-remote.git'))
+    const head = headOf()
+    expect((await finish(head)).status).toBe(422)
+    git(proj, 'remote', 'set-url', 'origin', remote)
+
+    const retry = await finish(head)
+
+    expect(retry.status).toBe(200)
+    expect(git(remote, 'rev-parse', `refs/heads/${task.branch}`)).toBe(head)
   })
 
   it('stops with a fixed message and does not push when gh is not installed', async () => {

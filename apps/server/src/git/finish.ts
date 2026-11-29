@@ -14,7 +14,8 @@ const MAX_DIFF_STAT_LENGTH = 20_000
 const MAX_PR_TITLE_LENGTH = 200
 const MAX_PR_BODY_LENGTH = 10_000
 
-/** 保護ブランチ。タスクの作業ブランチ（`task/...`）以外へは push しない */
+/** push してよいのはタスクの作業ブランチ（`task/...`）だけ。保護ブランチの拒否は接頭辞の検査が崩れたときの二重の備え */
+const TASK_BRANCH_PREFIX = 'task/'
 const PROTECTED_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'develop', 'HEAD'])
 const PROTECTED_PREFIXES: readonly string[] = ['orch/', 'release/', 'hotfix/']
 // 先頭が英数字なら `-` 始まりの引数インジェクションは起きない。`..`・`//`・`.lock` 終端などの不正な ref 名は別途弾く
@@ -26,6 +27,7 @@ export type FinishErrorKind =
   | 'invalid_branch'
   | 'busy'
   | 'head_mismatch'
+  | 'already_done'
   | 'cannot_create_pr'
   | 'push_failed'
   | 'pr_failed'
@@ -35,6 +37,7 @@ export const FINISH_ERROR_MESSAGES: Readonly<Record<FinishErrorKind, string>> = 
   invalid_branch: 'このブランチは push できません（保護ブランチ、または不正なブランチ名です）',
   busy: 'このタスクは完了処理の実行中です',
   head_mismatch: 'ブランチの内容が確認後に変わりました。プレビューを取り直してください',
+  already_done: 'このタスクは完了処理が済んでいます',
   cannot_create_pr: 'PR を作れません（gh が無い、または未ログインです）',
   push_failed: 'push に失敗しました',
   pr_failed: 'PR の作成に失敗しました',
@@ -53,6 +56,7 @@ const BLOCKED_GH_MISSING = 'PR を作れません（gh が見つかりません�
 const BLOCKED_GH_LOGGED_OUT = 'PR を作れません（gh にログインしていません）'
 const BLOCKED_NO_COMMITS = '基準ブランチからのコミットが無いため PR を作れません'
 const BLOCKED_NO_BASE = '基準ブランチを特定できないため PR を作れません'
+const BLOCKED_BRANCH_NOT_CHECKED_OUT = 'この作業フォルダは Task.branch とは別のブランチを checkout しているため PR を作れません'
 const BLOCKED_INVALID_BRANCH = FINISH_ERROR_MESSAGES.invalid_branch
 const FALLBACK_BASE_BRANCH = 'main'
 
@@ -66,8 +70,9 @@ export function assertPushableBranch(branch: string): void {
     branch.endsWith('.') ||
     branch.endsWith('.lock') ||
     branch.includes('/.')
+  const isTaskBranch = branch.startsWith(TASK_BRANCH_PREFIX)
   const isProtected = PROTECTED_BRANCHES.has(branch) || PROTECTED_PREFIXES.some((prefix) => branch.startsWith(prefix))
-  if (isUnsafeName || isProtected) throw new FinishError('invalid_branch')
+  if (isUnsafeName || isProtected || !isTaskBranch) throw new FinishError('invalid_branch')
 }
 
 interface CommandResult {
@@ -145,7 +150,7 @@ export interface FinishTarget {
 
 export interface FinishService {
   preview(target: FinishTarget): Promise<FinishPreview>
-  /** `expectedHead` が現在の HEAD と一致するときだけ push + PR 作成。PR の URL を返す */
+  /** `expectedHead` が Task.branch の先頭と一致するときだけ push + PR 作成。PR の URL を返す */
   finish(target: FinishTarget & { title: string; description: string; expectedHead: string }): Promise<{ prUrl: string }>
 }
 
@@ -158,37 +163,44 @@ export function createFinishService(): FinishService {
   // 同一タスクの二重実行（push と PR 作成の重複）を防ぐ。プロセス内の Set で足りる（サーバは単一プロセス）
   const inFlightTaskIds = new Set<string>()
 
-  async function readHead(worktreePath: string): Promise<string> {
-    const head = await readGit(['rev-parse', 'HEAD'], worktreePath)
+  // HEAD ではなく Task.branch の ref を解決する。別ブランチを checkout していても、ラベルと中身を食い違わせない
+  async function readBranchHead(worktreePath: string, branch: string): Promise<string> {
+    const head = await readGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], worktreePath)
     if (head === undefined || !COMMIT_SHA_PATTERN.test(head)) throw new FinishError('push_failed')
     return head
   }
 
   async function assertCheckedOut(worktreePath: string, branch: string): Promise<void> {
     // Task.branch 以外が checkout されていると、別ブランチの内容を公開してしまう
-    const current = await readGit(['rev-parse', '--abbrev-ref', 'HEAD'], worktreePath)
-    if (current !== branch) throw new FinishError('invalid_branch')
+    if (!(await isCheckedOut(worktreePath, branch))) throw new FinishError('invalid_branch')
+  }
+
+  async function isCheckedOut(worktreePath: string, branch: string): Promise<boolean> {
+    return (await readGit(['symbolic-ref', '--short', 'HEAD'], worktreePath)) === branch
   }
 
   return {
     async preview({ worktreePath, branch }) {
       let blockedReason: string | undefined
+      let isValidName = true
       try {
         assertPushableBranch(branch)
       } catch {
+        isValidName = false
         blockedReason = BLOCKED_INVALID_BRANCH
       }
-      const headSha = (await readGit(['rev-parse', 'HEAD'], worktreePath)) ?? ''
+      const headSha = isValidName ? ((await readGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], worktreePath)) ?? '') : ''
       const base = await resolveBase(worktreePath)
       let commitCount = 0
       let diffStat = ''
       if (base !== undefined && headSha !== '') {
-        const count = Number(await readGit(['rev-list', '--count', `${base.compareRef}..HEAD`, '--'], worktreePath))
+        const count = Number(await readGit(['rev-list', '--count', `${base.compareRef}..${headSha}`, '--'], worktreePath))
         commitCount = Number.isInteger(count) && count >= 0 ? count : 0
-        diffStat = ((await readGit(['diff', '--stat', `${base.compareRef}...HEAD`, '--'], worktreePath)) ?? '').slice(0, MAX_DIFF_STAT_LENGTH)
+        diffStat = ((await readGit(['diff', '--stat', `${base.compareRef}...${headSha}`, '--'], worktreePath)) ?? '').slice(0, MAX_DIFF_STAT_LENGTH)
       }
       if (blockedReason === undefined && headSha === '') blockedReason = 'ブランチの状態を読み取れません'
-      if (blockedReason === undefined && base === undefined) blockedReason = BLOCKED_NO_BASE
+      if (blockedReason === undefined && !(await isCheckedOut(worktreePath, branch))) blockedReason = BLOCKED_BRANCH_NOT_CHECKED_OUT
+      if (blockedReason === undefined && (base === undefined || base.branch === branch)) blockedReason = BLOCKED_NO_BASE
       if (blockedReason === undefined && commitCount === 0) blockedReason = BLOCKED_NO_COMMITS
       if (blockedReason === undefined) blockedReason = await checkGh(worktreePath)
       return {
@@ -208,19 +220,20 @@ export function createFinishService(): FinishService {
       inFlightTaskIds.add(taskId)
       try {
         await assertCheckedOut(worktreePath, branch)
-        const head = await readHead(worktreePath)
+        const head = await readBranchHead(worktreePath, branch)
         if (head !== expectedHead) throw new FinishError('head_mismatch')
         // push してから PR を作れないと半端な状態が残るので、先に gh を確認する（push だけの縮退はしない）
         if ((await checkGh(worktreePath)) !== undefined) throw new FinishError('cannot_create_pr')
         const base = await resolveBase(worktreePath)
         if (base === undefined) throw new FinishError('cannot_create_pr')
+        if (base.branch === branch) throw new FinishError('invalid_branch')
 
         if (!(await pushBranch(worktreePath, head, branch))) throw new FinishError('push_failed')
 
         const prTitle = sanitizeText(title, MAX_PR_TITLE_LENGTH) || branch
         const prBody = sanitizeText(description, MAX_PR_BODY_LENGTH)
         const created = await runGh(
-          ['pr', 'create', '--base', base.branch, '--head', branch, '--title', prTitle, '--body', prBody],
+          ['pr', 'create', '--base', base.branch, '--head', branch, `--title=${prTitle}`, `--body=${prBody}`],
           worktreePath,
         )
         const prUrl = created.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '').pop()
