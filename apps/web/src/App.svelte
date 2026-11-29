@@ -9,6 +9,15 @@
   import NotificationCenter from './features/notify/NotificationCenter.svelte'
   import { startNotifyEffects } from './features/notify/notify-effects'
   import { getNotifySettings } from './features/notify/settings.svelte'
+  import FlowShell from './features/flow/FlowShell.svelte'
+  import {
+    formatFlowHash,
+    goToStage,
+    navigateFromNotification,
+    parseFlowHash,
+    toggleBoard,
+    type FlowNavState,
+  } from './features/flow/flow-nav'
   import PlayPanel from './features/play/PlayPanel.svelte'
   import ReviewPanel from './features/review/ReviewPanel.svelte'
   import SettingsDialog from './features/settings/SettingsDialog.svelte'
@@ -49,6 +58,25 @@
     void isSettingsOpen
     applyThemeMode(isBattle ? 'sfc' : loadThemeMode())
   })
+
+  // 段階とタスク選択は URL ハッシュと同期する（リロード・戻るで復元できるように）
+  let flowNav = $state<FlowNavState>(parseFlowHash(location.hash))
+
+  $effect(() => {
+    const hash = formatFlowHash(flowNav)
+    if (location.hash !== hash) location.hash = hash
+  })
+
+  function syncFlowNavFromHash(): void {
+    const next = parseFlowHash(location.hash)
+    if (formatFlowHash(next) !== formatFlowHash(flowNav)) flowNav = next
+  }
+
+  // 通知はタスク ID しか渡さないので、同じタスクの最新の通知から種類（完了/許可待ち/失敗）を引く
+  function openTaskFromNotification(taskId: string): void {
+    const level = stores.notifications.items.find((item) => item.taskId === taskId)?.level
+    flowNav = navigateFromNotification(taskId, level)
+  }
 
   let isNewTaskOpen = $state(false)
   let editingTaskId = $state<string | null>(null)
@@ -213,7 +241,7 @@
     stopNotifyEffects = startNotifyEffects({
       stores,
       settings: getNotifySettings(),
-      onOpenTask: open('terminal'),
+      onOpenTask: openTaskFromNotification,
     })
   })
 
@@ -226,6 +254,8 @@
   })
 </script>
 
+<svelte:window onhashchange={syncFlowNavFromHash} />
+
 <div class="app" class:battle={isBattle}>
   <AppHeader
     projects={stores.projects.activeItems}
@@ -237,91 +267,100 @@
     onToggleViewMode={() => setViewMode(isBattle ? 'kanban' : 'battle')}
   >
     {#snippet actions()}
-      <NotificationCenter notifications={stores.notifications} taskTitleOf={titleOf} onOpenTask={open('terminal')} />
+      <NotificationCenter notifications={stores.notifications} taskTitleOf={titleOf} onOpenTask={openTaskFromNotification} />
     {/snippet}
   </AppHeader>
   <ErrorBanner {errors} onDismiss={dismissError} />
-  <div class="main">
-    {#if isBattle}
-      <BattleScreen
-        {stores}
-        onFight={open('terminal')}
-        onInspect={openEditor}
-        onReview={open('review')}
-        onPlay={open('play')}
-        onSummon={() => (isNewTaskOpen = true)}
-        onFlee={() => setViewMode('kanban')}
-      />
-    {:else}
-      <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={openEditor} activeTaskId={openPanel?.taskId} />
-    {/if}
+  <FlowShell
+    nav={flowNav}
+    taskTitle={flowNav.taskId ? titleOf(flowNav.taskId) : undefined}
+    onSelectStage={(stage) => (flowNav = goToStage(flowNav, stage))}
+    onToggleBoard={() => (flowNav = toggleBoard(flowNav))}
+  >
+    {#snippet board()}
+    <div class="main">
+      {#if isBattle}
+        <BattleScreen
+          {stores}
+          onFight={open('terminal')}
+          onInspect={openEditor}
+          onReview={open('review')}
+          onPlay={open('play')}
+          onSummon={() => (isNewTaskOpen = true)}
+          onFlee={() => setViewMode('kanban')}
+        />
+      {:else}
+        <Board {stores} {api} onPlay={open('play')} onOpenTerminal={open('terminal')} onOpenReview={open('review')} onEdit={openEditor} activeTaskId={openPanel?.taskId} />
+      {/if}
 
-    {#if openPanel}
-      <aside
-        class="drawer"
-        class:resizing={isResizing}
-        style:width={drawerWidth === null ? undefined : `${drawerWidth}px`}
-        bind:this={drawerElement}
-        aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル"
-      >
-        <!-- フォーカス可能な separator は ARIA のウィンドウ分割パターンで対話要素扱いだが、svelte の a11y 判定が未対応 -->
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-        <div
-          class="resize-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="作業パネルの幅"
-          aria-valuenow={drawerWidth === null ? undefined : Math.round(drawerWidth)}
-          aria-valuemin={DRAWER_MIN_WIDTH}
-          tabindex="0"
-          onpointerdown={startResize}
-          onpointermove={moveResize}
-          onpointerup={endResize}
-          onpointercancel={endResize}
-          onkeydown={resizeByKey}
-        ></div>
-        <header class="drawer-head" data-testid="drawer-head">
-          <div class="drawer-info">
-            <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
-            <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
+      {#if openPanel}
+        <aside
+          class="drawer"
+          class:resizing={isResizing}
+          style:width={drawerWidth === null ? undefined : `${drawerWidth}px`}
+          bind:this={drawerElement}
+          aria-label="{titleOf(openPanel.taskId) ?? openPanel.taskId} の作業パネル"
+        >
+          <!-- フォーカス可能な separator は ARIA のウィンドウ分割パターンで対話要素扱いだが、svelte の a11y 判定が未対応 -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+          <div
+            class="resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="作業パネルの幅"
+            aria-valuenow={drawerWidth === null ? undefined : Math.round(drawerWidth)}
+            aria-valuemin={DRAWER_MIN_WIDTH}
+            tabindex="0"
+            onpointerdown={startResize}
+            onpointermove={moveResize}
+            onpointerup={endResize}
+            onpointercancel={endResize}
+            onkeydown={resizeByKey}
+          ></div>
+          <header class="drawer-head" data-testid="drawer-head">
+            <div class="drawer-info">
+              <p class="drawer-kind">{PANEL_KIND_LABELS[openPanel.kind]}</p>
+              <h2 class="drawer-title">{openTask?.title ?? openPanel.taskId}</h2>
+              {#if openTask}
+                <p class="drawer-meta">
+                  <span class="drawer-column">{openColumnLabel ?? openTask.column}</span>
+                  {#if openTask.branch}<code class="drawer-branch">{openTask.branch}</code>{/if}
+                </p>
+              {/if}
+            </div>
             {#if openTask}
-              <p class="drawer-meta">
-                <span class="drawer-column">{openColumnLabel ?? openTask.column}</span>
-                {#if openTask.branch}<code class="drawer-branch">{openTask.branch}</code>{/if}
-              </p>
+              <button
+                type="button"
+                class="drawer-complete"
+                data-testid="complete-button"
+                disabled={isDone}
+                title={isDone ? 'すでに Done です' : 'Done 列へ移します'}
+                onclick={sendToDone}
+              >
+                <span aria-hidden="true">✓</span> 完了
+              </button>
             {/if}
+          </header>
+          <div class="drawer-body">
+          <!-- key: 別のカード・別の種類へ切り替えたとき、前のパネルの状態を引き継がない -->
+          {#key `${openPanel.kind}:${openPanel.taskId}`}
+            {#if openPanel.kind === 'terminal'}
+              <TerminalPanel taskId={openPanel.taskId} {stores} {ws} {api} onClose={closePanel} />
+            {:else if openPanel.kind === 'play'}
+              <PlayPanel taskId={openPanel.taskId} {stores} onClose={closePanel} />
+            {:else}
+              <ReviewPanel taskId={openPanel.taskId} {stores} {api} onClose={closePanel} />
+            {/if}
+          {/key}
           </div>
-          {#if openTask}
-            <button
-              type="button"
-              class="drawer-complete"
-              data-testid="complete-button"
-              disabled={isDone}
-              title={isDone ? 'すでに Done です' : 'Done 列へ移します'}
-              onclick={sendToDone}
-            >
-              <span aria-hidden="true">✓</span> 完了
-            </button>
-          {/if}
-        </header>
-        <div class="drawer-body">
-        <!-- key: 別のカード・別の種類へ切り替えたとき、前のパネルの状態を引き継がない -->
-        {#key `${openPanel.kind}:${openPanel.taskId}`}
-          {#if openPanel.kind === 'terminal'}
-            <TerminalPanel taskId={openPanel.taskId} {stores} {ws} {api} onClose={closePanel} />
-          {:else if openPanel.kind === 'play'}
-            <PlayPanel taskId={openPanel.taskId} {stores} onClose={closePanel} />
-          {:else}
-            <ReviewPanel taskId={openPanel.taskId} {stores} {api} onClose={closePanel} />
-          {/if}
-        {/key}
-        </div>
-      </aside>
-    {/if}
-  </div>
+        </aside>
+      {/if}
+    </div>
+    {/snippet}
+  </FlowShell>
 
   <!-- バトル中は「しょうかん」コマンドが同じ役目なので出さない -->
-  {#if !isBattle}
+  {#if !isBattle && flowNav.isBoard}
     <button type="button" class="new-task-fab" onclick={() => (isNewTaskOpen = true)}>＋ 新規タスク</button>
   {/if}
 
