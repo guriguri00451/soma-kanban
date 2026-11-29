@@ -21,6 +21,9 @@ import {
   type CreateScanRootResponse,
   type CreateTaskRequest,
   type CreateTaskResponse,
+  type FinishPreview,
+  type FinishRequest,
+  type FinishResponse,
   type GetAiContextResponse,
   type GetOrchestrationSettingsResponse,
   type GetPlayConfigResponse,
@@ -99,6 +102,9 @@ export interface ApiClient {
   updateTask(taskId: string, request: UpdateTaskRequest): Promise<Task>
   moveTask(taskId: string, request: MoveTaskRequest): Promise<Task>
   deleteTask(taskId: string): Promise<void>
+  getFinishPreview(taskId: string): Promise<FinishPreview>
+  /** HEAD が expectedHead と違うと 409（message は FINISH_HEAD_MISMATCH_MESSAGE）。完了済み・実行中の 409 も固定文言で返る */
+  finishTask(taskId: string, request: FinishRequest): Promise<FinishResponse>
   cleanupWorktrees(request: CleanupWorktreesRequest): Promise<CleanupWorktreesResponse>
   listChildTasks(parentId: string): Promise<ListChildTasksResponse>
   getOrchestrationSettings(): Promise<OrchestrationSettings>
@@ -256,6 +262,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     updateTask: async (taskId, req) => (await request<UpdateTaskResponse>('PATCH', API_PATHS.task(encodeId(taskId)), req)).task,
     moveTask: async (taskId, req) => (await request<MoveTaskResponse>('POST', API_PATHS.taskMove(encodeId(taskId)), req)).task,
     deleteTask: (taskId) => request<void>('DELETE', API_PATHS.task(encodeId(taskId))),
+    getFinishPreview: (taskId) => request<FinishPreview>('GET', API_PATHS.taskFinishPreview(encodeId(taskId))),
+    finishTask: (taskId, req) => request<FinishResponse>('POST', API_PATHS.taskFinish(encodeId(taskId)), req),
     cleanupWorktrees: (req) => request<CleanupWorktreesResponse>('POST', API_PATHS.worktreesCleanup, req),
 
     listSessions: async (query = {}) =>

@@ -436,3 +436,47 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   globalThis.WebSocket = server.WebSocketImpl
   return server
 }
+
+export type FinishMockScenario = 'ok' | 'no-gh' | 'mismatch' | 'already-done' | 'slow'
+
+const MOCK_FINISH_HEAD = 'a'.repeat(40)
+const MOCK_FINISH_NEXT_HEAD = 'b'.repeat(40)
+
+/**
+ * Done 画面確認用。finish-preview / finish だけを受け、他は元の fetch に流す。
+ * mismatch は 1 回目の finish だけ 409（head_mismatch）にして、取り直したプレビューの HEAD を進める
+ */
+export function installFinishMock(scenario: FinishMockScenario): void {
+  const original = globalThis.fetch
+  let head = MOCK_FINISH_HEAD
+  let hasMismatched = false
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://mock.local')
+    const method = (init?.method ?? 'GET').toUpperCase()
+    if (/^\/api\/tasks\/[^/]+\/finish-preview$/.test(url.pathname) && method === 'GET') {
+      const isBlocked = scenario === 'no-gh'
+      return reply(200, {
+        branch: 'task/contact-form',
+        baseBranch: 'main',
+        commitCount: 3,
+        diffStat: ' src/form.ts   | 24 ++++++++++++++++--------\n src/form.test.ts | 41 +++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 55 insertions(+), 10 deletions(-)',
+        headSha: head,
+        canCreatePr: !isBlocked,
+        ...(isBlocked ? { blockedReason: 'PR を作れません（gh が見つかりません）' } : {}),
+      })
+    }
+    if (/^\/api\/tasks\/[^/]+\/finish$/.test(url.pathname) && method === 'POST') {
+      if (scenario === 'slow') await new Promise((resolve) => setTimeout(resolve, 3000))
+      if (scenario === 'already-done') return reply(409, { error: { code: 'conflict', message: 'このタスクは完了処理が済んでいます' } })
+      if (scenario === 'mismatch' && !hasMismatched) {
+        hasMismatched = true
+        head = MOCK_FINISH_NEXT_HEAD
+        return reply(409, { error: { code: 'conflict', message: 'head_mismatch' } })
+      }
+      return reply(200, { prUrl: 'https://github.com/example/repo/pull/42' })
+    }
+    return original(input, init)
+  }) as typeof fetch
+}

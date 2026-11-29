@@ -40,6 +40,19 @@ describe('ApiClient', () => {
     expect(init).toMatchObject({ body: '{"column":"review","order":2}', headers: { 'content-type': 'application/json' } })
   })
 
+  it('gets the finish preview and posts expectedHead to finish with an encoded id', async () => {
+    const preview = { branch: 'b', baseBranch: 'main', commitCount: 1, diffStat: '', headSha: 'a'.repeat(40), canCreatePr: true }
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(preview)).mockResolvedValueOnce(json({ prUrl: 'https://example.com/pr/1' }))
+    const api = createApiClient({ fetch: fetchMock })
+
+    await expect(api.getFinishPreview('t/1')).resolves.toEqual(preview)
+    await expect(api.finishTask('t/1', { expectedHead: 'abc' })).resolves.toEqual({ prUrl: 'https://example.com/pr/1' })
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(API_PATHS.taskFinishPreview('t%2F1'))
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(API_PATHS.taskFinish('t%2F1'))
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '{"expectedHead":"abc"}' })
+  })
+
   it('resolves to undefined on 204', async () => {
     const api = createApiClient({ fetch: vi.fn().mockResolvedValue(new Response(null, { status: 204 })) })
 
