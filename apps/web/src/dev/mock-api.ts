@@ -434,5 +434,22 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   const server = createMockServer(state, { chatDelayMs: 600, childrenMode, ...serverOptions })
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
+  seedMockProgress(server)
   return server
+}
+
+/** Run 画面の確認用。実行中（t-4）と許可待ち（t-5）の「今やっていること一行」を、WS 接続後に流す */
+const MOCK_PROGRESS_LINES: ReadonlyArray<{ taskId: string; line: string }> = [
+  { taskId: 't-4', line: 'src/enemies/pattern.ts に弾幕パターンを追加しています' },
+  { taskId: 't-5', line: 'Do you want to make this edit to src/hero.css?' },
+]
+// 接続の完了を待つ猶予。1 回で届かなくても次の回で届くよう 2 回流す（同じ値の再送は画面に影響しない）
+const MOCK_PROGRESS_DELAYS_MS = [300, 1500]
+
+function seedMockProgress(server: MockServer): void {
+  for (const delay of MOCK_PROGRESS_DELAYS_MS) {
+    setTimeout(() => {
+      for (const { taskId, line } of MOCK_PROGRESS_LINES) server.emit({ type: 'task:progress', taskId, line })
+    }, delay)
+  }
 }
