@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { PTY_SIZE_MAX, PTY_SIZE_MIN, applyModelToArgs, isValidModelName, type AgentPreset, type Session } from '@soma-kanban/shared'
+import { PTY_SIZE_MAX, PTY_SIZE_MIN, applyModelToArgs, isValidModelName, supportsModelOverride, type AgentPreset, type Session } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
 import { nodePtyFactory, reapOrphanedProcessGroup, type PtyFactory, type PtyProcess } from './pty.js'
@@ -127,7 +127,7 @@ export class SessionManager {
     }
 
     const created = this.store.sessions.create({ taskId: input.taskId, presetId: input.presetId })
-    const isClaude = isClaudeCommand(preset.command)
+    const isClaude = supportsModelOverride(preset.command)
     const presetArgs = isClaude && input.model !== undefined ? applyModelToArgs(preset.args, input.model) : preset.args
     const args = isClaude ? ['--settings', buildClaudeHooksSettings(), ...presetArgs] : [...presetArgs]
 
@@ -402,7 +402,6 @@ function validatePreset(preset: AgentPreset): void {
   }
 }
 
-const isClaudeCommand = (command: string): boolean => path.basename(command) === 'claude'
 
 function isDirectory(target: string): boolean {
   try {

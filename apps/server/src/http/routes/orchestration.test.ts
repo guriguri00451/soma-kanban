@@ -343,7 +343,7 @@ describe('orchestration settings: models', () => {
   })
 
   it('passes the role model to the session start when launching a child', async () => {
-    await put({ presets: {}, models: { worker: 'sonnet', investigator: 'opus' } })
+    await put({ presets: { investigator: presetId }, models: { worker: 'sonnet', investigator: 'opus' } })
     const spy = vi.spyOn(h.services.sessions, 'start')
     await createChild(parentToken, parent.id, { presetId, role: 'investigator' })
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ presetId, model: 'opus' }))
@@ -354,5 +354,20 @@ describe('orchestration settings: models', () => {
     const spy = vi.spyOn(h.services.sessions, 'start')
     await createChild(parentToken, parent.id, { presetId, role: 'investigator' })
     expect(spy.mock.calls[0]![0]).not.toHaveProperty('model')
+  })
+
+  it('does not apply the role model when the parent picks a different preset than the one set for the slot', async () => {
+    const otherPresetId = h.services.store.presets.create({ ...nodePreset(LONG_RUNNING_SCRIPT), name: 'other' }).id
+    await put({ presets: { worker: presetId }, models: { worker: 'sonnet' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId: otherPresetId, role: 'worker' })
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('model')
+  })
+
+  it('applies the role model when the parent picks the preset set for the slot', async () => {
+    await put({ presets: { worker: presetId }, models: { worker: 'sonnet' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId, role: 'worker' })
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ presetId, model: 'sonnet' }))
   })
 })

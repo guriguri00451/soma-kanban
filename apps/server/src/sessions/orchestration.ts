@@ -269,7 +269,9 @@ export class OrchestrationService {
   private async startReady(taskId: string, presetId: string, role: TaskRole | undefined): Promise<string> {
     // 設定が読めなくてもモデル指定なしで起動できるので、起動自体は止めない
     const settings = await this.options.orchestrationSettings?.get().catch(() => undefined)
-    const model = role === 'worker' || role === 'investigator' ? settings?.models?.[role] : undefined
+    // 枠に設定されたプリセットを実際に選んだときだけ当てる。親が別のプリセットを選んだ場合に、枠のモデルで上書きしない（auto-run と同じ規則）
+    const slot = role === 'worker' || role === 'investigator' ? role : undefined
+    const model = slot !== undefined && settings?.presets[slot] === presetId ? settings.models?.[slot] : undefined
     try {
       return (await startSessionAndWaitUntilReady(this.options.sessions, { taskId, presetId, ...(model && { model }) }, this.options.launchTiming)).id
     } catch (error) {

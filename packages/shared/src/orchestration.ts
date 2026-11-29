@@ -22,7 +22,10 @@ export function supportsModelOverride(command: string): boolean {
   return (command.split(/[\\/]/).pop() ?? '') === 'claude'
 }
 
-/** args の `--model X` / `--model=X` を取り除いて、末尾に `--model <model>` を足す（配列のまま。シェルは通さない） */
+/**
+ * args の `--model X` / `--model=X` を取り除いて `--model <model>` を足す（配列のまま。シェルは通さない）。
+ * `--` があるとそれ以降は位置引数になるので、その手前に入れる
+ */
 export function applyModelToArgs(args: readonly string[], model: string): string[] {
   const kept: string[] = []
   for (let index = 0; index < args.length; index += 1) {
@@ -34,7 +37,9 @@ export function applyModelToArgs(args: readonly string[], model: string): string
     if (arg.startsWith('--model=')) continue
     kept.push(arg)
   }
-  return [...kept, '--model', model]
+  const separatorIndex = kept.indexOf('--')
+  if (separatorIndex === -1) return [...kept, '--model', model]
+  return [...kept.slice(0, separatorIndex), '--model', model, ...kept.slice(separatorIndex)]
 }
 
 export const ORCHESTRATION_MODEL_FAMILIES = ['sonnet', 'opus'] as const

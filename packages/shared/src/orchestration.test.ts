@@ -87,4 +87,10 @@ describe('applyModelToArgs', () => {
     applyModelToArgs(args, 'opus')
     expect(args).toEqual(['--model', 'a'])
   })
+  it('inserts --model before a -- separator so it stays an option', () => {
+    expect(applyModelToArgs(['-p', '--', 'prompt'], 'opus')).toEqual(['-p', '--model', 'opus', '--', 'prompt'])
+  })
+  it('replaces an existing --model and still places it before --', () => {
+    expect(applyModelToArgs(['--model', 'a', '--', 'x'], 'opus')).toEqual(['--model', 'opus', '--', 'x'])
+  })
 })
