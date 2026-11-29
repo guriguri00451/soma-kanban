@@ -5,9 +5,12 @@ import {
   MAX_WORK_NAME_LENGTH,
   ORCHESTRATION_PRESET_SLOTS,
   RECOMMENDED_MODEL_FAMILIES,
+  applyModelToArgs,
   integrationBranchName,
   isOrchestrationPresetSlot,
+  isValidModelName,
   isValidWorkName,
+  supportsModelOverride,
 } from './orchestration.js'
 
 describe('role / state guards', () => {
@@ -58,5 +61,30 @@ describe('orchestration API paths', () => {
     expect(API_PATHS.taskChildFeedback('p', 'c')).toBe('/api/tasks/p/children/c/feedback')
     expect(API_PATHS.taskOrchestrationMerge('p')).toBe('/api/tasks/p/orchestration/merge')
     expect(API_PATHS.orchestrationSettings).toBe('/api/orchestration/settings')
+  })
+})
+
+describe('model names', () => {
+  it.each(['sonnet', 'opus', 'claude-opus-5-5', 'a.b_c:d-1', 'a'.repeat(64)])('accepts %s', (value) => {
+    expect(isValidModelName(value)).toBe(true)
+  })
+  it.each(['', 'a'.repeat(65), 'a b', 'x;y', '$(id)', '--model', 'a\nb', '日本語', 1, null, undefined])('rejects %j', (value) => {
+    expect(isValidModelName(value)).toBe(false)
+  })
+})
+
+describe('supportsModelOverride', () => {
+  it.each(['claude', '/opt/bin/claude'])('is true for %s', (command) => expect(supportsModelOverride(command)).toBe(true))
+  it.each(['codex', 'gemini', 'claude-wrapper', ''])('is false for %s', (command) => expect(supportsModelOverride(command)).toBe(false))
+})
+
+describe('applyModelToArgs', () => {
+  it('appends --model when absent', () => expect(applyModelToArgs(['-p'], 'opus')).toEqual(['-p', '--model', 'opus']))
+  it('replaces --model <value>', () => expect(applyModelToArgs(['--model', 'a', '-p'], 'opus')).toEqual(['-p', '--model', 'opus']))
+  it('replaces --model=<value>', () => expect(applyModelToArgs(['--model=a', '-p'], 'opus')).toEqual(['-p', '--model', 'opus']))
+  it('does not mutate the input', () => {
+    const args = ['--model', 'a']
+    applyModelToArgs(args, 'opus')
+    expect(args).toEqual(['--model', 'a'])
   })
 })

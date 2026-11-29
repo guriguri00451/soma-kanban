@@ -129,7 +129,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   })
   const orchestration = new OrchestrationService({
     store, sessions, worktrees, integration: createIntegrationService(),
-    noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.orchestrationLaunchTiming,
+    noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.orchestrationLaunchTiming, orchestrationSettings,
   })
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })

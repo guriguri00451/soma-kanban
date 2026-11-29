@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_PATHS, type Task } from '@soma-kanban/shared'
 import { assertAllowedIntegrationGit, assertIntegrationBranch } from '../../git/index.js'
 import { BLOCKED_CHILDREN_STOP_THRESHOLD, MAX_CONCURRENT_CHILDREN } from '../../sessions/index.js'
@@ -294,5 +294,65 @@ describe('orchestration settings', () => {
     expect((await h.call('GET', API_PATHS.orchestrationSettings, { token: parentToken })).status).toBe(401)
     expect((await h.call('PUT', API_PATHS.orchestrationSettings, { token: parentToken, body: { presets: {} } })).status).toBe(401)
     expect((await h.call('GET', API_PATHS.orchestrationSettings, { token: null })).status).toBe(401)
+  })
+})
+
+describe('orchestration settings: models', () => {
+  const put = (body: Record<string, unknown>) => h.call('PUT', API_PATHS.orchestrationSettings, { body })
+
+  it('saves models and returns them on the next GET', async () => {
+    expect((await put({ presets: { worker: presetId }, models: { worker: 'sonnet', final_review: 'claude-opus-5-5' } })).status).toBe(200)
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({
+      presets: { worker: presetId }, models: { worker: 'sonnet', final_review: 'claude-opus-5-5' },
+    })
+  })
+
+  it('keeps saved models when a client sends presets only', async () => {
+    await put({ presets: {}, models: { worker: 'opus' } })
+    await put({ presets: { worker: presetId } })
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body.models).toEqual({ worker: 'opus' })
+  })
+
+  it('clears a model when models omits the slot', async () => {
+    await put({ presets: {}, models: { worker: 'opus' } })
+    await put({ presets: {}, models: {} })
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: {} })
+  })
+
+  it.each([
+    ['shell metacharacters', { worker: 'opus; ls' }],
+    ['leading space', { worker: ' opus' }],
+    ['too long', { worker: 'a'.repeat(65) }],
+    ['empty', { worker: '' }],
+    ['non-string', { worker: 1 }],
+    ['unknown slot', { boss: 'opus' }],
+  ])('rejects %s with a fixed 400 and saves nothing', async (_name, models) => {
+    const res = await put({ presets: {}, models })
+    expect(res.status).toBe(400)
+    expect(res.body.error.message).toBe('models の枠またはモデル名が正しくありません')
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: {} })
+  })
+
+  it('rejects models that is not an object', async () => {
+    expect((await put({ presets: {}, models: ['opus'] })).status).toBe(400)
+  })
+
+  it('reads a legacy settings file without models', async () => {
+    fs.writeFileSync(path.join(h.services.store.home, 'orchestration-settings.json'), JSON.stringify({ presets: { worker: presetId } }))
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: { worker: presetId } })
+  })
+
+  it('passes the role model to the session start when launching a child', async () => {
+    await put({ presets: {}, models: { worker: 'sonnet', investigator: 'opus' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId, role: 'investigator' })
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ presetId, model: 'opus' }))
+  })
+
+  it('starts a child without model when none is configured for the role', async () => {
+    await put({ presets: {}, models: { worker: 'sonnet' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId, role: 'investigator' })
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('model')
   })
 })

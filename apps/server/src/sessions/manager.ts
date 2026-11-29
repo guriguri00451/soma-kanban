@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { PTY_SIZE_MAX, PTY_SIZE_MIN, type AgentPreset, type Session } from '@soma-kanban/shared'
+import { PTY_SIZE_MAX, PTY_SIZE_MIN, applyModelToArgs, isValidModelName, type AgentPreset, type Session } from '@soma-kanban/shared'
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
 import { nodePtyFactory, reapOrphanedProcessGroup, type PtyFactory, type PtyProcess } from './pty.js'
@@ -102,8 +102,11 @@ export class SessionManager {
     return this.store.sessions.markRunningAsOrphaned()
   }
 
-  start(input: { taskId: string; presetId: string }): Session {
+  /** model は枠ごとの指定。claude プリセットにだけ `--model` として反映する（他は書式未確認なので無視） */
+  start(input: { taskId: string; presetId: string; model?: string }): Session {
     if (this.isShutDown) throw new SessionStartError('session manager is shut down')
+    // 呼び出し元の検証に頼らず、argv に入る直前でも必ず検証する。メッセージに値は含めない
+    if (input.model !== undefined && !isValidModelName(input.model)) throw new SessionStartError('model name is invalid')
     const task = this.store.tasks.get(input.taskId)
     if (!task) throw new SessionStartError(`task not found: ${input.taskId}`)
     const project = this.store.projects.get(task.projectId)
@@ -123,8 +126,10 @@ export class SessionManager {
       throw new SessionStartError(`failed to prepare working directory ${cwd}: ${errorMessage(error)}`)
     }
 
-    const created = this.store.sessions.create(input)
-    const args = isClaudeCommand(preset.command) ? ['--settings', buildClaudeHooksSettings(), ...preset.args] : [...preset.args]
+    const created = this.store.sessions.create({ taskId: input.taskId, presetId: input.presetId })
+    const isClaude = isClaudeCommand(preset.command)
+    const presetArgs = isClaude && input.model !== undefined ? applyModelToArgs(preset.args, input.model) : preset.args
+    const args = isClaude ? ['--settings', buildClaudeHooksSettings(), ...presetArgs] : [...presetArgs]
 
     let pty: PtyProcess
     try {

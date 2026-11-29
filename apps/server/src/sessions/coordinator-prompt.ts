@@ -1,4 +1,4 @@
-import { API_PATHS, type OrchestrationPresetSettings, type Task } from '@soma-kanban/shared'
+import { API_PATHS, type OrchestrationModelSettings, type OrchestrationPresetSettings, type Task } from '@soma-kanban/shared'
 import { MAX_CONCURRENT_CHILDREN, BLOCKED_CHILDREN_STOP_THRESHOLD } from './orchestration.js'
 import { flattenForTerminal } from './terminal-text.js'
 
@@ -21,6 +21,8 @@ export interface CoordinatorPromptInput {
   task: Pick<Task, 'id' | 'title' | 'description'>
   /** 子を起動するプリセット。未設定の枠は、親が人間に聞くよう促す */
   presets: OrchestrationPresetSettings
+  /** 枠ごとのモデル指定。claude 以外のプリセットの分は呼び出し側で除いておく（起動時に無視されるため） */
+  models?: OrchestrationModelSettings
 }
 
 /**
@@ -29,11 +31,13 @@ export interface CoordinatorPromptInput {
  * 改行は PTY で Enter になるため、全体を 1 行に畳んで返す（flattenForTerminal）
  */
 export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
-  const { task, presets } = input
+  const { task, presets, models = {} } = input
   const api = (path: string): string => `$SOMA_KANBAN_URL${path}`
   const auth = '-H "Authorization: Bearer $SOMA_KANBAN_TOKEN" -H "Content-Type: application/json"'
   const presetLine = (slot: 'worker' | 'investigator'): string =>
-    presets[slot] === undefined ? `${slot}=未設定（人間に設定を依頼して止まる）` : `${slot}=${presets[slot]}`
+    presets[slot] === undefined
+      ? `${slot}=未設定（人間に設定を依頼して止まる）`
+      : `${slot}=${presets[slot]}${models[slot] === undefined ? '' : `（モデル ${models[slot]} 固定。サーバが自動で付けるので指示しなくてよい）`}`
 
   const rules = [
     '【あなたは soma-kanban の親（coordinator）です】',

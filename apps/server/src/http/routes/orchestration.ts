@@ -64,7 +64,7 @@ export function registerOrchestrationRoutes(app: Hono<AppEnv>, services: AppServ
   app.put(API_PATHS.orchestrationSettings, async (c) => {
     const body = await readJsonBody(c)
     try {
-      const settings = await services.orchestrationSettings.set(body.presets, (id) => services.store.presets.get(id) !== undefined)
+      const settings = await services.orchestrationSettings.set(body.presets, (id) => services.store.presets.get(id) !== undefined, body.models)
       return c.json<UpdateOrchestrationSettingsResponse>(settings)
     } catch (error) {
       if (error instanceof InvalidOrchestrationSettingsError) throw badRequest(error.message)
