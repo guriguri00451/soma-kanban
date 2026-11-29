@@ -1,4 +1,4 @@
-import { PTY_SIZE_MAX, PTY_SIZE_MIN } from './constants.js'
+import { PTY_SIZE_MAX, PTY_SIZE_MIN, TASK_PROGRESS_MAX_LENGTH } from './constants.js'
 import type { Media, Session, TaskColumn } from './models.js'
 import type { PlayState } from './api.js'
 
@@ -10,6 +10,7 @@ export type ServerMessage =
   | { type: 'pty:data'; sessionId: string; data: string }
   | { type: 'session:status'; session: Session }
   | { type: 'task:moved'; taskId: string; column: TaskColumn; order: number }
+  | { type: 'task:progress'; taskId: string; line: string }
   | { type: 'media:added'; media: Media }
   | { type: 'play:state'; play: PlayState }
   | { type: 'notify'; title: string; body: string; level: NotifyLevel; taskId?: string }
@@ -92,6 +93,9 @@ export function isServerMessage(value: unknown): value is ServerMessage {
       return (
         isString(value.taskId) && isOneOf(COLUMN_IDS)(value.column) && isNonNegativeInt(value.order)
       )
+    case 'task:progress':
+      // 空文字は「進捗なし」のクリアとして有効
+      return isString(value.taskId) && isString(value.line) && value.line.length <= TASK_PROGRESS_MAX_LENGTH
     case 'media:added':
       return isMedia(value.media)
     case 'play:state':
