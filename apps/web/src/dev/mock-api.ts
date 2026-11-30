@@ -1,3 +1,4 @@
+import { installMediaMock } from './mock-media'
 import {
   type AgentPreset,
   type AiProjectContext,
@@ -435,6 +436,7 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
   seedMockProgress(server)
+  installMediaMock(server)
   return server
 }
 
