@@ -157,6 +157,10 @@
     max-height: 100%;
     object-fit: contain;
   }
+  /* auto トラックだと内容の高さで伸びて max-height:100% が効かないので、枠の大きさに固定する */
+  .stage:not(.actual) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
   .stage.actual {
     place-items: start;
   }
