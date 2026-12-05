@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PLAN_END_MARKER, PLAN_START_MARKER } from '@soma-kanban/shared'
 import { buildCoordinatorPrompt } from './coordinator-prompt.js'
 
 const task = { id: 'task-1', title: '認証を直す', description: '色を\n青にする' }
@@ -45,6 +46,25 @@ describe('buildCoordinatorPrompt', () => {
 
   it('tells the parent to ask for settings when a preset slot is unset', () => {
     expect(build({ presets: {} })).toContain('worker=未設定')
+  })
+
+  it('tells the parent to write its plan into the plan API and stop for approval', () => {
+    const prompt = build()
+    expect(prompt).toContain('-X PUT')
+    expect(prompt).toContain('$SOMA_KANBAN_URL/api/tasks/task-1/plan')
+    expect(prompt).toContain('承認を得るまで子を作らない')
+  })
+
+  it('tells the parent to re-read the plan before creating children and not to rewrite it after approval', () => {
+    const prompt = build()
+    expect(prompt).toContain('子を作る前に必ず計画欄を読み直し')
+    expect(prompt).toContain('承認後は計画欄を書き換えない')
+  })
+
+  it('leaves the plan section out of the request so it is read from the API instead', () => {
+    const description = `色を\n青にする\n\n${PLAN_START_MARKER}\n### T-001 古い計画\n${PLAN_END_MARKER}`
+    const prompt = build({ task: { id: 'task-1', title: '認証を直す', description } })
+    expect(prompt.endsWith('【今回の依頼】認証を直す 色を 青にする')).toBe(true)
   })
 
   it('keeps the rules intact even when the request is huge', () => {

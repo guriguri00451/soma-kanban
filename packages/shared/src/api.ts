@@ -33,6 +33,9 @@ export const API_PATHS = {
   taskChildren: (parentId: string) => `/api/tasks/${parentId}/children`,
   taskChildFeedback: (parentId: string, childId: string) => `/api/tasks/${parentId}/children/${childId}/feedback`,
   taskOrchestrationMerge: (parentId: string) => `/api/tasks/${parentId}/orchestration/merge`,
+  taskFinishPreview: (taskId: string) => `/api/tasks/${taskId}/finish-preview`,
+  taskFinish: (taskId: string) => `/api/tasks/${taskId}/finish`,
+  taskPlan: (taskId: string) => `/api/tasks/${taskId}/plan`,
   orchestrationSettings: '/api/orchestration/settings',
 
   sessions: '/api/sessions',

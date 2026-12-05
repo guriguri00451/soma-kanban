@@ -62,6 +62,9 @@ describe('orchestration API paths', () => {
     expect(API_PATHS.taskOrchestrationMerge('p')).toBe('/api/tasks/p/orchestration/merge')
     expect(API_PATHS.orchestrationSettings).toBe('/api/orchestration/settings')
   })
+  it('builds the plan path', () => {
+    expect(API_PATHS.taskPlan('p')).toBe('/api/tasks/p/plan')
+  })
 })
 
 describe('model names', () => {

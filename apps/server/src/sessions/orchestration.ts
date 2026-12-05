@@ -1,8 +1,8 @@
 import type {
-  ChildTaskStatus, OrchestrationSettings, TaskRole, CreateChildTaskRequest, ListChildTasksResponse, MergeChildOutcome, MergeChildrenResponse,
-  OrchestrationState, SendChildFeedbackResponse, Task,
+  ChildTaskStatus, CreateChildTaskRequest, GetTaskPlanResponse, ListChildTasksResponse, MergeChildOutcome, MergeChildrenResponse,
+  OrchestrationSettings, OrchestrationState, SendChildFeedbackResponse, Task, TaskRole, UpdateTaskPlanResponse,
 } from '@soma-kanban/shared'
-import { isValidWorkName } from '@soma-kanban/shared'
+import { isValidWorkName, PlanSectionError, readPlanSection, writePlanSection } from '@soma-kanban/shared'
 import { GitError, taskBranchName, type IntegrationService, type WorktreeService } from '../git/index.js'
 import type { Store } from '../store/index.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
@@ -19,6 +19,8 @@ const MAX_FEEDBACK_CHARS = 4000
 const MAX_BRIEF_CHARS = 4000
 const LIVE_STATUSES: readonly string[] = ['starting', 'running', 'waiting']
 const NON_MERGEABLE_STATES: readonly OrchestrationState[] = ['merged', 'failed']
+/** 概要（description）の上限。PATCH /api/tasks/:id と同じ値にして、計画を書いた概要を人が保存できなくなるのを防ぐ */
+export const MAX_DESCRIPTION_CHARS = 10_000
 
 export type OrchestrationErrorKind = 'bad_request' | 'forbidden' | 'not_found' | 'conflict' | 'git_error' | 'session_not_running'
 
@@ -118,6 +120,24 @@ export class OrchestrationService {
       return { task, ...(latestSession && { latestSession }), ...(outputTail !== undefined && outputTail !== '' && { outputTail }) }
     })
     return { parent: this.syncParentState(parent), children }
+  }
+
+  /** 親の計画欄。人が編集ダイアログで直した内容も、ここから読めば反映される */
+  readPlan(parentId: string): GetTaskPlanResponse {
+    const parent = this.requireParent(parentId)
+    return { plan: withPlanErrors(() => readPlanSection(parent.description)) }
+  }
+
+  /** 概要のうち計画欄だけを書き換える。依頼文や人のメモ（目印の外）は変えない */
+  writePlan(parentId: string, plan: string): UpdateTaskPlanResponse {
+    const parent = this.requireParent(parentId)
+    const description = withPlanErrors(() => writePlanSection(parent.description, plan))
+    if (description.length > MAX_DESCRIPTION_CHARS) {
+      throw new OrchestrationError('bad_request', `計画を書き込むと概要が ${MAX_DESCRIPTION_CHARS} 文字を超えます。計画を短くしてください`)
+    }
+    const task = this.options.store.tasks.update(parentId, { description })
+    if (!task) throw new OrchestrationError('not_found', '親タスクが見つかりません')
+    return { task, plan: plan.trim() }
   }
 
   async sendFeedback(parentId: string, childId: string, message: string): Promise<SendChildFeedbackResponse> {
@@ -284,4 +304,14 @@ export class OrchestrationService {
 function firstLine(error: unknown): string {
   const source = error instanceof GitError ? error.stderr.trim() || error.message : error instanceof Error ? error.message : String(error)
   return (source.split('\n').find((line) => line.trim() !== '') ?? 'unknown error').replace(/(?<![\w.-])\/[^\s'"`:]*/g, '<path>').slice(0, 300)
+}
+
+/** 目印が壊れているのは人に直してもらう状態なので conflict、計画の本文に目印があるのは呼び出し側の誤りなので bad_request */
+function withPlanErrors<T>(work: () => T): T {
+  try {
+    return work()
+  } catch (error) {
+    if (!(error instanceof PlanSectionError)) throw error
+    throw new OrchestrationError(error.reason === 'broken_markers' ? 'conflict' : 'bad_request', error.message)
+  }
 }

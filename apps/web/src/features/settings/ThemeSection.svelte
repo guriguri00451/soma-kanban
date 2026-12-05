@@ -1,7 +1,7 @@
 <script lang="ts">
   import { applyThemeMode, loadThemeMode, saveThemeMode, THEME_MODES, type ThemeMode } from './theme-mode'
 
-  const LABELS: Record<ThemeMode, string> = { system: 'OS に合わせる', light: 'ライト', dark: 'ダーク' }
+  const LABELS: Record<ThemeMode, string> = { system: 'OS に合わせる', light: 'ライト', dark: 'ダーク', sfc: 'SFC RPG' }
 
   let mode = $state<ThemeMode>(loadThemeMode())
 

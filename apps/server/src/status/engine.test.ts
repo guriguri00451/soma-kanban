@@ -301,3 +301,71 @@ describe('notifications', () => {
     expect(notices).toHaveLength(2)
   })
 })
+
+describe('progress', () => {
+  let lines: Array<{ taskId: string; line: string; sessionId?: string; permission?: boolean }>
+  beforeEach(() => {
+    lines = []
+    engine.onTaskProgress((e) => lines.push(e))
+  })
+
+  it('publishes the sanitized last line of the output', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    output(id, 'start\r\n\x1b[32mcompiling module 3\x1b[0m\r\n')
+    expect(lines).toEqual([{ taskId: task.id, line: 'compiling module 3', sessionId: id }])
+  })
+
+  it('throttles to one publish per second and keeps the latest', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    output(id, 'one\n')
+    output(id, 'two\n')
+    output(id, 'three\n')
+    expect(lines.map((l) => l.line)).toEqual(['one'])
+    vi.advanceTimersByTime(1000)
+    expect(lines.map((l) => l.line)).toEqual(['one', 'three'])
+  })
+
+  it('also reports for hook-driven sessions', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    engine.handleHook('notification', id)
+    store.sessions.updateStatus(id, 'running')
+    output(id, 'reading files\n')
+    expect(lines.at(-1)).toEqual({ taskId: task.id, line: 'reading files', sessionId: id })
+  })
+
+  it('shows the dialog question when the session becomes waiting', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    output(id, 'Do you want to edit src/a.ts?\n❯ 1. Yes\n  2. No\nEsc to cancel\n')
+    engine.handleHook('notification', id)
+    vi.advanceTimersByTime(1000)
+    expect(lines.at(-1)).toEqual({ taskId: task.id, line: 'Do you want to edit src/a.ts?', sessionId: id, permission: true })
+  })
+
+  it('does not mark permission when only a reply sentence ends with a question mark', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    output(id, 'Do you want to proceed with the refactor?\nI will wait for your answer.\n')
+    engine.handleHook('notification', id)
+    vi.advanceTimersByTime(1000)
+    expect(lines.at(-1)).toEqual({ taskId: task.id, line: 'Do you want to proceed with the refactor?', sessionId: id })
+  })
+
+  it('publishes an empty line when the session exits', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    output(id, 'working\n')
+    transition(id, 'exited', 0)
+    expect(lines.at(-1)).toEqual({ taskId: task.id, line: '' })
+  })
+
+  it('does not publish an empty line for a task that never reported', () => {
+    const task = newTask()
+    const id = newSession(task.id)
+    transition(id, 'exited', 0)
+    expect(lines).toEqual([])
+  })
+})

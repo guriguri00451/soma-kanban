@@ -1,4 +1,4 @@
-import { API_PATHS, type OrchestrationModelSettings, type OrchestrationPresetSettings, type Task } from '@soma-kanban/shared'
+import { API_PATHS, stripPlanSection, type OrchestrationModelSettings, type OrchestrationPresetSettings, type Task } from '@soma-kanban/shared'
 import { MAX_CONCURRENT_CHILDREN, BLOCKED_CHILDREN_STOP_THRESHOLD } from './orchestration.js'
 import { flattenForTerminal } from './terminal-text.js'
 
@@ -51,9 +51,13 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
     `統合用ブランチへのマージ: curl -s -X POST ${auth} -d '{"workName":"<作業名>","childIds":["<childId>"]}' "${api(API_PATHS.taskOrchestrationMerge(task.id))}"`,
     `使えるプリセット: ${presetLine('worker')}、${presetLine('investigator')}。role は worker（実装）か investigator（原因調査。実装させず調査と報告だけ）。`,
 
-    '【進め方】1) 依頼を読み、依存関係つきのタスクに分解して人間に見せ、承認を得てから子を作る。',
-    `2) 並列は最大 ${MAX_CONCURRENT_CHILDREN} 体（サーバも拒否する）。依存のない独立タスクのときだけ並列にし、触るファイルが重なるタスクは同時に振らない。`,
-    '3) 1 タスクは 1 体の子が 30 分以内で終わる大きさにし、完成の条件は必ずコマンドで確認できる形で書く。',
+    // 計画は概要の計画欄に置き、人がタスクの編集ダイアログで直せるようにする。書き込みは承認前だけに限り、人の編集を上書きしないようにする
+    `【計画】1) 最初に計画欄を読む: curl -s ${auth} "${api(API_PATHS.taskPlan(task.id))}"。計画が既にあればそれを土台にし、承認済みかを人間に確認する。`,
+    `2) 依頼を依存関係つきのタスクに分解し、タスクごとに「やること・触ってよいファイル・完成の条件・依存」を書いた計画を計画欄に書く: curl -s -X PUT ${auth} -d '{"plan":"…"}' "${api(API_PATHS.taskPlan(task.id))}"（本文は JSON 文字列。概要の依頼文は変わらない）。`,
+    '3) 書いたら「タスクの概要の計画欄を確認・編集して承認してほしい」と人間に伝えて止まる。承認を得るまで子を作らない。',
+    '4) 承認されたら、子を作る前に必ず計画欄を読み直し、人間が直した内容に従う。承認後は計画欄を書き換えない（進み具合は子タスクの状態で追う）。計画欄の API が 409 を返したら目印が壊れているので、人間に直してもらう。',
+    `【進め方】並列は最大 ${MAX_CONCURRENT_CHILDREN} 体（サーバも拒否する）。依存のない独立タスクのときだけ並列にし、触るファイルが重なるタスクは同時に振らない。`,
+    '1 タスクは 1 体の子が 30 分以内で終わる大きさにし、完成の条件は必ずコマンドで確認できる形で書く。',
 
     `【子への指示に毎回含めること】タスクの目的・触ってよいファイル・完成の条件。「完成の条件のテストを自分で実行してから報告する」。範囲外の変更が必要なら実装せず報告する。終わったら 3 行以内で報告する（やったこと／結果／残ったこと）。禁止事項を毎回そのまま全文で伝える: ${FORBIDDEN_FOR_CHILDREN}。`,
     '差し戻し・再依頼では、前回の失敗理由と人間のコメントをすべて添える。',
@@ -72,6 +76,7 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
     '【報告】止まるとき（全タスクが完了・確認待ち・blocked のどれかになった、または blocked が上限に達した）は、完了数、人間の確認待ちの一覧、blocked と人間に判断してほしいこと、置いた仮定、統合用ブランチ名を 1 回にまとめて報告する。',
   ]
 
-  const request = flattenForTerminal(`${task.title} ${task.description}`, MAX_REQUEST_CHARS)
+  // 計画欄は API で読ませる。依頼に混ぜると古い計画を依頼として読み、依頼の上限で依頼文が削られうるため
+  const request = flattenForTerminal(`${task.title} ${stripPlanSection(task.description)}`, MAX_REQUEST_CHARS)
   return flattenForTerminal([...rules, `【今回の依頼】${request === '' ? '（空: 何をしたいか人間に聞く）' : request}`].join(' '), MAX_COORDINATOR_PROMPT_CHARS)
 }
