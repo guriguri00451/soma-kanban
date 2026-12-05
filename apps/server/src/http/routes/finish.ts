@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import {
   API_PATHS,
   FINISH_HEAD_MISMATCH_MESSAGE,
+  type FinishMode,
   type FinishPreview,
   type FinishResponse,
   type Task,
@@ -33,18 +34,22 @@ function toApiError(error: unknown): unknown {
     case 'cannot_create_pr':
     case 'push_failed':
     case 'pr_failed':
+    case 'merge_blocked':
+    case 'merge_conflict':
+    case 'merge_failed':
       return new ApiRequestError(422, 'git_error', error.message)
   }
 }
 
 export function registerFinishRoutes(app: Hono<AppEnv>, services: AppServices): void {
   const { store, events, finish } = services
+  const finishModeOf = (task: Task): FinishMode => store.projects.get(task.projectId)?.finishMode ?? 'pr'
 
   app.get(API_PATHS.taskFinishPreview(':id'), async (c) => {
     const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
     const { branch, worktreePath } = requireWorkBranch(task)
     try {
-      return c.json<FinishPreview>(await finish.preview({ taskId: task.id, worktreePath, branch }))
+      return c.json<FinishPreview>(await finish.preview({ taskId: task.id, worktreePath, branch, mode: finishModeOf(task) }))
     } catch (error) {
       throw toApiError(error)
     }
@@ -58,17 +63,17 @@ export function registerFinishRoutes(app: Hono<AppEnv>, services: AppServices): 
     // 成功済みの再送や、PR 作成後に gh がタイムアウトした再試行で「既に存在」の 422 にならないよう、外向きの操作の前に止める
     if (task.column === 'done') throw conflict(FINISH_ERROR_MESSAGES.already_done)
     const { branch, worktreePath } = requireWorkBranch(task)
-    let prUrl: string
+    let response: FinishResponse
     try {
-      ;({ prUrl } = await finish.finish({
-        taskId: task.id, worktreePath, branch, title: task.title, description: task.description, expectedHead,
-      }))
+      response = await finish.finish({
+        taskId: task.id, worktreePath, branch, mode: finishModeOf(task), title: task.title, description: task.description, expectedHead,
+      })
     } catch (error) {
       throw toApiError(error)
     }
-    // PR は作成済み。移動の失敗で URL を失わないよう、移動はタスクが残っているときだけ行う
+    // 外向きの操作は済んでいる。移動の失敗で結果を失わないよう、移動はタスクが残っているときだけ行う
     const moved = store.tasks.move(task.id, 'done', 0, { manual: true })
     if (moved) events.publish({ type: 'task:moved', taskId: moved.id, column: moved.column, order: moved.order })
-    return c.json<FinishResponse>({ mode: 'pr', prUrl })
+    return c.json<FinishResponse>(response)
   })
 }

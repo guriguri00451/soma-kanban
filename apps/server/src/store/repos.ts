@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
   Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
-  OrchestrationState, ProjectChatEntry, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
+  FinishMode, OrchestrationState, ProjectChatEntry, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
 } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
 
@@ -14,7 +14,7 @@ const nul = <T>(value: T | undefined): T | null => (value === undefined ? null :
 const ORPHANABLE: SessionStatus[] = ['starting', 'running', 'waiting']
 
 const toProject = (r: Row): Project => ({
-  id: r.id, name: r.name, path: r.path, source: r.source, isActive: r.is_active === 1,
+  id: r.id, name: r.name, path: r.path, source: r.source, isActive: r.is_active === 1, finishMode: r.finish_mode,
   ...(r.root_id !== null && { rootId: r.root_id }),
 })
 const toPreset = (r: Row): AgentPreset => ({
@@ -98,8 +98,11 @@ export function createProjectRepo(db: Db) {
         .run(id, input.name, input.path, input.source, nul(input.rootId), (input.isActive ?? true) ? 1 : 0)
       return this.get(id)!
     },
-    setActive(id: string, isActive: boolean): Project | undefined {
-      db.prepare('UPDATE projects SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id)
+    /** 指定した項目だけを変える */
+    update(id: string, changes: { isActive?: boolean; finishMode?: FinishMode }): Project | undefined {
+      const isActive = changes.isActive === undefined ? null : Number(changes.isActive)
+      db.prepare('UPDATE projects SET is_active = COALESCE(?, is_active), finish_mode = COALESCE(?, finish_mode) WHERE id = ?')
+        .run(isActive, nul(changes.finishMode), id)
       return this.get(id)
     },
     delete(id: string): boolean {
