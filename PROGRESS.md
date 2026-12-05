@@ -86,3 +86,6 @@
 | 2026-12-06 | N-001 shared 契約 | Sonnet | 第1段階 | completed | typecheck/test(964+666+299)/build 通過。N-010 は接続断で一度停止→再開依頼 |
 | 2026-12-06 | N-010 3列の土台 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test/build 通過。`/?mock` 1280px・1920px で横はみ出し・コンソールエラーなし。旧 UI のテスト（App.flow / App.battle / FlowShell / App の一部）を削除（承認済みの一本化の範囲）。新規タスク作成・編集は N-011 / N-012a まで画面に無い |
 | 2026-12-06 | 順序の変更 | 指示役 | - | - | N-012a は N-011 の状態判定関数を使うので、N-011 の後にする |
+| 2026-12-06 | N-002 相談 AI の履歴・使用量・リセット | Sonnet | 第1段階 | completed | typecheck/test(shared299・web666・server997)/build 通過、server 3回連続で失敗0。実機 `claude -p --output-format json` の形はワーカーが確認。migration v5。e2e のダミー claude は平文出力のままなので N-021 で JSON 化する |
+| 2026-12-06 | **仮定1の訂正（人間の確認がほしい）** | 指示役 | - | - | サーバは入力待ちで列を review に移すため「waiting=許可待ち」だとレビュー待ちが出ない。優先順位を done > 許可ダイアログ(permission) > review > todo/in_progress の waiting > in_progress > todo にした。制限: permission は WS の進捗だけなので、再読み込み直後の review 列の許可待ちはレビュー待ちに出る |
+| 2026-12-06 | N-013 の質問 | 指示役 | - | - | 親子ドラフトは今の挙動どおり親1件だけ作成（子は表示のみ）。**子の作成を新 UI で対応するかは人間の判断** |
