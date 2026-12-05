@@ -1,17 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { flushSync, mount, unmount } from 'svelte'
-import App from '../../App.svelte'
-import { createFixtures } from '../../dev/fixtures'
-import { createMockServer } from '../../dev/mock-api'
-import { createApiClient, type ApiClient } from '../../lib/api/client'
+import { createTestStores, loadAll } from '../../dev/test-harness'
+import type { ApiClient } from '../../lib/api/client'
 import { AttachmentsStore } from '../../lib/stores/attachments.svelte'
-import { createWsClient } from '../../lib/api/ws'
-import '../../dev/test-harness'
+import Board from './Board.svelte'
 
-let app: ReturnType<typeof mount> | undefined
+let board: ReturnType<typeof mount> | undefined
 afterEach(() => {
-  if (app) unmount(app)
-  app = undefined
+  if (board) unmount(board)
+  board = undefined
   document.body.innerHTML = ''
 })
 
@@ -20,10 +17,10 @@ const badgeOf = (title: string) =>
 
 describe('Board attachment badges (mock)', () => {
   it('shows the seeded attachment counts on the cards', async () => {
-    const server = createMockServer(createFixtures())
-    const api = createApiClient({ fetch: server.fetch })
-    const ws = createWsClient({ WebSocketImpl: server.WebSocketImpl })
-    app = mount(App, { target: document.body, props: { api, ws } })
+    const { api, stores } = createTestStores()
+    await loadAll(stores)
+    const noop = () => {}
+    board = mount(Board, { target: document.body, props: { stores, api, onPlay: noop, onOpenTerminal: noop, onOpenReview: noop } })
     flushSync()
 
     await expect.poll(() => badgeOf('Fix the hero section on mobile')).toBe('1')

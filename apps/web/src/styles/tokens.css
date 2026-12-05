@@ -43,6 +43,10 @@
 
   --column-min-width: 16rem;
   --column-gap: var(--space-4);
+  /* 新 UI の3列。minmax(0, …) で、中身が長くても列が画面外へ広がらないようにする */
+  --shell-rail-width: 13rem;
+  --shell-project-column: minmax(0, 2fr);
+  --shell-task-column: minmax(0, 3fr);
   --card-thumb-height: 7rem;
   --card-thumb-placeholder-height: 3rem;
   --dialog-width: 32rem;
