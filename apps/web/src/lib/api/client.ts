@@ -29,6 +29,9 @@ import {
   type GetPlayConfigResponse,
   type GetPlayOutputResponse,
   type GetPlayStateResponse,
+  type GetProjectChatResponse,
+  type PostProjectChatRequest,
+  type PostProjectChatResponse,
   type GetSessionLogsResponse,
   type ListAiRolesResponse,
   type ListChildTasksResponse,
@@ -136,6 +139,10 @@ export interface ApiClient {
   deleteAttachment(taskId: string, attachmentId: string): Promise<void>
 
   taskChat(projectId: string, request: TaskChatRequest): Promise<TaskChatResponse>
+  getProjectChat(projectId: string): Promise<GetProjectChatResponse>
+  /** 同じプロジェクトで返事待ちがあると 409、件数の上限は 400 */
+  postProjectChat(projectId: string, request: PostProjectChatRequest): Promise<PostProjectChatResponse>
+  resetProjectChat(projectId: string): Promise<void>
   getAiContext(projectId: string): Promise<AiProjectContext>
   updateAiContext(projectId: string, request: UpdateAiContextRequest): Promise<AiProjectContext>
   refreshAiContext(projectId: string): Promise<AiProjectContext>
@@ -306,6 +313,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       request<void>('DELETE', API_PATHS.taskAttachment(encodeId(taskId), encodeId(attachmentId))),
 
     taskChat: (projectId, req) => request<TaskChatResponse>('POST', API_PATHS.projectTaskChat(encodeId(projectId)), req),
+    getProjectChat: (projectId) => request<GetProjectChatResponse>('GET', API_PATHS.projectChat(encodeId(projectId))),
+    postProjectChat: (projectId, req) => request<PostProjectChatResponse>('POST', API_PATHS.projectChat(encodeId(projectId)), req),
+    resetProjectChat: (projectId) => request<void>('DELETE', API_PATHS.projectChat(encodeId(projectId))),
     getAiContext: (projectId) => request<GetAiContextResponse>('GET', API_PATHS.projectAiContext(encodeId(projectId))),
     updateAiContext: (projectId, req) =>
       request<UpdateAiContextResponse>('PUT', API_PATHS.projectAiContext(encodeId(projectId)), req),

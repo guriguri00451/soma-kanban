@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ChatPlaceholder from './ChatPlaceholder.svelte'
+  import ProjectChat from '../chat/ProjectChat.svelte'
   // 一覧と相談の差し込みは別々の作業なので、import を離してマージの衝突を避ける
   import { PROJECT_TABS, PROJECT_TAB_LABELS, type ProjectTab } from './nav'
   import type { TaskListSlotProps } from './pane-props'
@@ -45,7 +45,7 @@
     {:else}
       <!-- key: 入力中の文章などを別のプロジェクトへ持ち越さない -->
       {#key projectId}
-        <ChatPlaceholder {stores} {api} {ws} {projectId} {onSelectTask} />
+        <ProjectChat {stores} {api} {ws} {projectId} {onSelectTask} />
       {/key}
     {/if}
   </div>

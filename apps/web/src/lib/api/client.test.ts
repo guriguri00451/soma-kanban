@@ -200,3 +200,25 @@ describe('ApiClient auth', () => {
     expect(init.headers['content-type']).toBe('image/png')
   })
 })
+
+describe('ApiClient project chat', () => {
+  it('gets, posts and resets the chat of an encoded project id', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ entries: [], totalTokens: 0 }))
+      .mockResolvedValueOnce(json({ entries: [], totalTokens: 5 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const api = createApiClient({ fetch: fetchMock })
+
+    await api.getProjectChat('p 1')
+    await api.postProjectChat('p 1', { presetId: 'a', content: 'hi' })
+    await api.resetProjectChat('p 1')
+
+    const path = API_PATHS.projectChat('p%201')
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method, init.body])).toEqual([
+      [path, 'GET', undefined],
+      [path, 'POST', '{"presetId":"a","content":"hi"}'],
+      [path, 'DELETE', undefined],
+    ])
+  })
+})
