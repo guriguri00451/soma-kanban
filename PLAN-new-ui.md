@@ -81,7 +81,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 触ってよいファイル: `apps/web/src/features/task/**`（新規）、`flow/run/approval.ts`（移動）、`apps/web/src/dev/mock-task.ts`（新規）
 - 完成の条件: 共通の条件。承認ボタンが送るキーのテスト（移した既存テストを流用）、状態ごとに出る中身のテスト
 - 見た目の条件: `?mock#/p/<id>/tasks/t/<許可待ちのタスク>` と実行中のタスクを 1280px で
-- 依存: N-010
+- 依存: N-010、N-011（状態判定の関数を使う）
 
 ### N-012b web: レビュー待ち（成果物・赤ペン・差し戻し）
 - 種類: ui

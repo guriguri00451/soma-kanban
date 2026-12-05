@@ -17,6 +17,7 @@ import {
 import { addOrchestrationFixtures, createFixtures, type MockFixtures, type OrchestrationMockMode } from './fixtures'
 import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
+import { installShellMock } from './mock-shell'
 import { createMockTerminal } from './mock-terminal'
 
 /**
@@ -440,6 +441,7 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   globalThis.WebSocket = server.WebSocketImpl
   seedMockProgress(server)
   installMediaMock(server)
+  installShellMock(server)
   return server
 }
 
