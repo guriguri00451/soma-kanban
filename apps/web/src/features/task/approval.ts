@@ -1,5 +1,5 @@
 import type { AgentPreset } from '@soma-kanban/shared'
-import type { ProgressEntry } from '../../../lib/stores/progress.svelte'
+import type { ProgressEntry } from '../../lib/stores/progress.svelte'
 
 export type ApprovalAction = 'approve' | 'deny'
 

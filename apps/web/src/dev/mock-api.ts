@@ -19,6 +19,7 @@ import { addOrchestrationFixtures, createFixtures, type MockFixtures, type Orche
 import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
 import { installShellMock } from './mock-shell'
+import { installTaskMock } from './mock-task'
 import { installTasksMock } from './mock-tasks'
 import { createMockTerminal } from './mock-terminal'
 
@@ -446,6 +447,7 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   installShellMock(server)
   installChatMock()
   installTasksMock(server)
+  installTaskMock(server)
   return server
 }
 
