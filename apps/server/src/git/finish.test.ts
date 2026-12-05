@@ -158,7 +158,7 @@ describe('finish', () => {
     const res = await finish(head)
 
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ prUrl: PR_URL })
+    expect(res.body).toEqual({ mode: 'pr', prUrl: PR_URL })
     expect(git(remote, 'rev-parse', `refs/heads/${task.branch}`)).toBe(head)
     expect(ghCalls().at(-1)).toContain(`pr create --base main --head ${task.branch} --title=`)
     expect(taskNow().column).toBe('done')

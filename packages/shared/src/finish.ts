@@ -1,11 +1,15 @@
+import { isFinishMode, type FinishMode } from './models.js'
+
 /** GET /api/tasks/:id/finish-preview */
 export interface FinishPreview {
+  mode: FinishMode
   branch: string
   baseBranch: string
   commitCount: number
   diffStat: string
   /** プレビュー時の HEAD。finish の expectedHead に渡して、確認後の変化を検出する */
   headSha: string
+  /** 完了処理を実行できるか。名前は pr だけだった頃のままで、merge モードでも使う */
   canCreatePr: boolean
   /** canCreatePr が false のときだけ入る理由 */
   blockedReason?: string
@@ -15,9 +19,9 @@ export interface FinishPreview {
 export interface FinishRequest {
   expectedHead: string
 }
-export interface FinishResponse {
-  prUrl: string
-}
+export type FinishResponse =
+  | { mode: 'pr'; prUrl: string }
+  | { mode: 'merge'; mergedSha: string; baseBranch: string }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -29,6 +33,7 @@ const isNonEmptyString = (value: unknown): value is string => isString(value) &&
 export function isFinishPreview(value: unknown): value is FinishPreview {
   if (!isRecord(value)) return false
   return (
+    isFinishMode(value.mode) &&
     isNonEmptyString(value.branch) &&
     isNonEmptyString(value.baseBranch) &&
     typeof value.commitCount === 'number' &&
@@ -47,5 +52,7 @@ export function isFinishRequest(value: unknown): value is FinishRequest {
 }
 
 export function isFinishResponse(value: unknown): value is FinishResponse {
-  return isRecord(value) && isNonEmptyString(value.prUrl)
+  if (!isRecord(value)) return false
+  if (value.mode === 'pr') return isNonEmptyString(value.prUrl)
+  return value.mode === 'merge' && isNonEmptyString(value.mergedSha) && isNonEmptyString(value.baseBranch)
 }

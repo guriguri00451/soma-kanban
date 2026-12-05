@@ -22,6 +22,14 @@ export type ChildTaskRole = (typeof CHILD_TASK_ROLES)[number]
 export const ORCHESTRATION_STATES = ['pending', 'running', 'blocked', 'rework', 'merged', 'failed'] as const
 export type OrchestrationState = (typeof ORCHESTRATION_STATES)[number]
 
+export const FINISH_MODES = ['pr', 'merge'] as const
+/** 完了処理のやり方。pr: PR を作る / merge: base ブランチへマージして push する */
+export type FinishMode = (typeof FINISH_MODES)[number]
+
+export function isFinishMode(value: unknown): value is FinishMode {
+  return (FINISH_MODES as readonly unknown[]).includes(value)
+}
+
 export function isTaskRole(value: unknown): value is TaskRole {
   return (TASK_ROLES as readonly unknown[]).includes(value)
 }
@@ -40,6 +48,8 @@ export interface Project {
   rootId?: string
   /** false は一覧・ボードの「すべて」・新規タスクの候補から隠す（データは残す） */
   isActive: boolean
+  /** 未設定は `pr` として扱う */
+  finishMode?: FinishMode
 }
 
 export interface ScanRoot {

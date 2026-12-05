@@ -7,6 +7,7 @@ import DoneScreen from './DoneScreen.svelte'
 
 const HEAD = 'a'.repeat(40)
 const preview = (overrides: Partial<FinishPreview> = {}): FinishPreview => ({
+  mode: 'pr',
   branch: 'task/x',
   baseBranch: 'main',
   commitCount: 2,
@@ -30,11 +31,11 @@ const settle = async () => {
 const query = (id: string) => document.querySelector(`[data-testid="${id}"]`)
 const confirmButton = () => query('done-confirm') as HTMLButtonElement
 
-async function render(options: { previews?: FinishPreview[]; finish?: () => Promise<{ prUrl: string }> }) {
+async function render(options: { previews?: FinishPreview[]; finish?: () => Promise<{ mode: 'pr'; prUrl: string }> }) {
   const { api } = createTestStores()
   const queue = [...(options.previews ?? [preview()])]
   const getFinishPreview = vi.fn(async () => queue.length > 1 ? queue.shift()! : queue[0]!)
-  const finishTask = vi.fn(options.finish ?? (async () => ({ prUrl: 'https://github.com/o/r/pull/1' })))
+  const finishTask = vi.fn(options.finish ?? (async () => ({ mode: 'pr' as const, prUrl: 'https://github.com/o/r/pull/1' })))
   component = mount(DoneScreen, { target: document.body, props: { taskId: 't-1', api: { ...api, getFinishPreview, finishTask } } })
   await settle()
   return { getFinishPreview, finishTask }
@@ -68,7 +69,7 @@ describe('DoneScreen', () => {
       previews: [preview(), preview({ headSha: nextHead, commitCount: 3 })],
       finish: async () => {
         if (calls++ === 0) throw new ApiError('conflict', 409, 'head_mismatch')
-        return { prUrl: 'https://github.com/o/r/pull/2' }
+        return { mode: 'pr' as const, prUrl: 'https://github.com/o/r/pull/2' }
       },
     })
     confirmButton().click()
@@ -95,19 +96,19 @@ describe('DoneScreen', () => {
   })
 
   it('送信中は無効になり、連打しても finish は 1 回しか呼ばれない', async () => {
-    let resolveFinish: (value: { prUrl: string }) => void = () => {}
+    let resolveFinish: (value: { mode: 'pr'; prUrl: string }) => void = () => {}
     const { finishTask } = await render({ finish: () => new Promise((resolve) => (resolveFinish = resolve)) })
     confirmButton().click()
     confirmButton().click()
     flushSync()
     expect(confirmButton().disabled).toBe(true)
     expect(finishTask).toHaveBeenCalledOnce()
-    resolveFinish({ prUrl: 'https://github.com/o/r/pull/3' })
+    resolveFinish({ mode: 'pr' as const, prUrl: 'https://github.com/o/r/pull/3' })
     await vi.waitFor(() => expect(query('done-pr-link')).not.toBeNull())
   })
 
   it.each(['javascript:alert(1)', 'data:text/html,x'])('%s の URL はリンクにしない', async (prUrl) => {
-    await render({ finish: async () => ({ prUrl }) })
+    await render({ finish: async () => ({ mode: 'pr' as const, prUrl }) })
     confirmButton().click()
     await vi.waitFor(() => expect(query('done-success')).not.toBeNull())
     expect(query('done-pr-link')).toBeNull()
