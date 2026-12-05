@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { API_ERROR_CODES, API_PATHS } from './api.js'
 import { FINISH_HEAD_MISMATCH_MESSAGE, FINISH_HEAD_MISMATCH_STATUS } from './constants.js'
+import { isFinishMode } from './models.js'
 import { isFinishPreview, isFinishRequest, isFinishResponse } from './finish.js'
 
 const preview = {
+  mode: 'pr',
   branch: 'feature/x',
   baseBranch: 'main',
   commitCount: 3,
@@ -20,10 +22,16 @@ describe('isFinishPreview', () => {
   it('returns true with blockedReason when PR cannot be created', () => {
     expect(isFinishPreview({ ...preview, canCreatePr: false, blockedReason: 'gh not logged in' })).toBe(true)
   })
+  it('returns true for merge mode', () => {
+    expect(isFinishPreview({ ...preview, mode: 'merge' })).toBe(true)
+  })
+  it('returns false for an unknown mode', () => {
+    expect(isFinishPreview({ ...preview, mode: 'rebase' })).toBe(false)
+  })
   it('returns true for zero commits and an empty diffStat', () => {
     expect(isFinishPreview({ ...preview, commitCount: 0, diffStat: '' })).toBe(true)
   })
-  it.each(['branch', 'baseBranch', 'commitCount', 'diffStat', 'headSha', 'canCreatePr'])(
+  it.each(['mode', 'branch', 'baseBranch', 'commitCount', 'diffStat', 'headSha', 'canCreatePr'])(
     'returns false when %s is missing',
     (key) => {
       const { [key]: _removed, ...rest } = preview as Record<string, unknown>
@@ -68,18 +76,34 @@ describe('isFinishRequest', () => {
 })
 
 describe('isFinishResponse', () => {
-  it('returns true for a valid response', () => {
-    expect(isFinishResponse({ prUrl: 'https://github.com/o/r/pull/1' })).toBe(true)
+  const pr = { mode: 'pr', prUrl: 'https://github.com/o/r/pull/1' }
+  const merge = { mode: 'merge', mergedSha: 'abc123', baseBranch: 'main' }
+
+  it.each([pr, merge])('returns true for %j', (response) => {
+    expect(isFinishResponse(response)).toBe(true)
   })
-  it('returns false for an empty prUrl', () => {
-    expect(isFinishResponse({ prUrl: '' })).toBe(false)
-  })
-  it('returns false when prUrl is missing or not a string', () => {
-    expect(isFinishResponse({})).toBe(false)
-    expect(isFinishResponse({ prUrl: null })).toBe(false)
+  it.each([
+    { prUrl: pr.prUrl },
+    { mode: 'pr', prUrl: '' },
+    { mode: 'pr', prUrl: null },
+    { ...merge, mergedSha: '' },
+    { ...merge, baseBranch: undefined },
+    { ...merge, mode: 'pr' },
+    { ...pr, mode: 'rebase' },
+  ])('returns false for %j', (response) => {
+    expect(isFinishResponse(response)).toBe(false)
   })
   it.each(nonObjects)('returns false without throwing for %j', (value) => {
     expect(isFinishResponse(value)).toBe(false)
+  })
+})
+
+describe('isFinishMode', () => {
+  it.each(['pr', 'merge'])('returns true for %s', (mode) => {
+    expect(isFinishMode(mode)).toBe(true)
+  })
+  it.each(['rebase', '', ...nonObjects])('returns false for %j', (value) => {
+    expect(isFinishMode(value)).toBe(false)
   })
 })
 

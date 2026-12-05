@@ -50,7 +50,8 @@
     try {
       const result = await api.finishTask(taskId, { expectedHead: preview.headSha })
       hasChanged = false
-      prUrl = result.prUrl
+      // merge の結果表示は新 UI の完了処理で扱う。この画面が使われる間、サーバは pr しか返さない
+      if (result.mode === 'pr') prUrl = result.prUrl
     } catch (error) {
       const failure = classifyFinishError(error)
       if (failure.kind === 'head_mismatch') {

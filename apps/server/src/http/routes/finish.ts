@@ -69,6 +69,6 @@ export function registerFinishRoutes(app: Hono<AppEnv>, services: AppServices): 
     // PR は作成済み。移動の失敗で URL を失わないよう、移動はタスクが残っているときだけ行う
     const moved = store.tasks.move(task.id, 'done', 0, { manual: true })
     if (moved) events.publish({ type: 'task:moved', taskId: moved.id, column: moved.column, order: moved.order })
-    return c.json<FinishResponse>({ prUrl })
+    return c.json<FinishResponse>({ mode: 'pr', prUrl })
   })
 }
