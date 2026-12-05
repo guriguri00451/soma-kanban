@@ -1,3 +1,4 @@
+import { installChatMock } from './mock-chat'
 import { installMediaMock } from './mock-media'
 import {
   type AgentPreset,
@@ -442,6 +443,7 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   seedMockProgress(server)
   installMediaMock(server)
   installShellMock(server)
+  installChatMock()
   return server
 }
 
