@@ -6,7 +6,7 @@
   import type { Stores } from '../../../lib/stores'
   import { STATUS_VIEWS } from '../../board/status'
   import TerminalPane from '../../terminal/TerminalPane.svelte'
-  import { approvalInput, resolveApprovalKeys, type ApprovalAction } from './approval'
+  import { approvalInput, resolveApprovalKeys, type ApprovalAction } from '../../task/approval'
 
   interface Props {
     taskId: string | null
