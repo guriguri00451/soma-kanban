@@ -123,24 +123,24 @@ describe('generateOverview', () => {
     generateOverview({ runAgent, preset, project, contextStore, force: extra.force, resolveHeadSha: headOf(extra.head ?? 'h1') })
 
   it('generates and saves when there is no cache', async () => {
-    const runAgent = vi.fn<RunAgent>().mockResolvedValue('  # 概要\n')
+    const runAgent = vi.fn<RunAgent>().mockResolvedValue({ text: '  # 概要\n' })
     const result = await run(runAgent)
     expect(result).toMatchObject({ kind: 'generated', context: { overview: '# 概要', headSha: 'h1', status: 'ready' } })
     expect(runAgent).toHaveBeenCalledWith(expect.objectContaining({ preset, cwd: '/repo' }))
   })
 
   it('skips when HEAD is unchanged and regenerates when it changed', async () => {
-    const runAgent = vi.fn<RunAgent>().mockResolvedValue('v1')
+    const runAgent = vi.fn<RunAgent>().mockResolvedValue({ text: 'v1' })
     await run(runAgent)
     expect((await run(runAgent)).kind).toBe('skipped')
-    runAgent.mockResolvedValue('v2')
+    runAgent.mockResolvedValue({ text: 'v2' })
     expect(await run(runAgent, { head: 'h2' })).toMatchObject({ kind: 'generated', context: { overview: 'v2', headSha: 'h2' } })
   })
 
   it('does not overwrite an edited overview automatically', async () => {
     await contextStore.saveGenerated(PROJECT_ID, 'v1', 'h1')
     await contextStore.saveEdited(PROJECT_ID, '手書き')
-    const runAgent = vi.fn<RunAgent>().mockResolvedValue('new')
+    const runAgent = vi.fn<RunAgent>().mockResolvedValue({ text: 'new' })
     expect((await run(runAgent, { head: 'h2' })).kind).toBe('skipped')
     expect(runAgent).not.toHaveBeenCalled()
     expect((await contextStore.get(PROJECT_ID)).overview).toBe('手書き')
@@ -148,13 +148,13 @@ describe('generateOverview', () => {
 
   it('overwrites an edited overview with force and clears edited', async () => {
     await contextStore.saveEdited(PROJECT_ID, '手書き')
-    const result = await run(vi.fn<RunAgent>().mockResolvedValue('new'), { force: true })
+    const result = await run(vi.fn<RunAgent>().mockResolvedValue({ text: 'new' }), { force: true })
     expect(result).toMatchObject({ kind: 'generated', context: { overview: 'new', edited: false } })
   })
 
   it('runs only once for concurrent calls on the same project and reports generating', async () => {
     let release!: (value: string) => void
-    const runAgent = vi.fn<RunAgent>(() => new Promise<string>((resolve) => { release = resolve }))
+    const runAgent = vi.fn<RunAgent>(() => new Promise((resolve) => { release = (text) => resolve({ text }) }))
     const first = run(runAgent)
     await vi.waitFor(() => expect(runAgent).toHaveBeenCalled())
     const second = await run(runAgent)
@@ -171,7 +171,7 @@ describe('generateOverview', () => {
   })
 
   it('rejects empty output without saving', async () => {
-    await expect(run(vi.fn<RunAgent>().mockResolvedValue('  \n'))).rejects.toThrow('概要を生成できませんでした')
+    await expect(run(vi.fn<RunAgent>().mockResolvedValue({ text: '  \n' }))).rejects.toThrow('概要を生成できませんでした')
     expect((await contextStore.get(PROJECT_ID)).status).toBe('missing')
   })
 
@@ -229,7 +229,7 @@ describe('startup refresh (A1)', () => {
       maxRunning = Math.max(maxRunning, ++running)
       await new Promise((resolve) => setTimeout(resolve, 5))
       running--
-      return '概要'
+      return { text: '概要' }
     }
     await refreshStaleOverviews({ store, contextStore, runAgent, resolveHeadSha: headOf('h1') })
     expect(maxRunning).toBe(1)
@@ -242,7 +242,7 @@ describe('startup refresh (A1)', () => {
     const log = vi.fn()
     const runAgent = vi.fn<RunAgent>()
       .mockRejectedValueOnce(new Error('/secret/path leaked'))
-      .mockResolvedValueOnce('概要')
+      .mockResolvedValueOnce({ text: '概要' })
     await refreshStaleOverviews({ store, contextStore, runAgent, resolveHeadSha: headOf('h1'), log })
     expect(log).toHaveBeenCalledOnce()
     expect(log).toHaveBeenCalledWith(STARTUP_FAILURE_MESSAGE)

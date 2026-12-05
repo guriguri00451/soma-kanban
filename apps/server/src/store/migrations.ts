@@ -115,4 +115,21 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_tasks_parent ON tasks(parent_id);
     `,
   },
+  {
+    version: 5,
+    // seq は並び順用。1 回の送信の 2 件は created_at が同じになりうる
+    sql: `
+      CREATE TABLE project_chat_entries (
+        seq INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+        content TEXT NOT NULL,
+        drafts TEXT,
+        usage TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_project_chat_entries_project ON project_chat_entries(project_id);
+    `,
+  },
 ]
