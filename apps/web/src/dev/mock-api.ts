@@ -1,3 +1,4 @@
+import { installMediaMock } from './mock-media'
 import {
   type AgentPreset,
   type AiProjectContext,
@@ -434,5 +435,67 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   const server = createMockServer(state, { chatDelayMs: 600, childrenMode, ...serverOptions })
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
+  seedMockProgress(server)
+  installMediaMock(server)
   return server
+}
+
+export type FinishMockScenario = 'ok' | 'no-gh' | 'mismatch' | 'already-done' | 'slow'
+
+const MOCK_FINISH_HEAD = 'a'.repeat(40)
+const MOCK_FINISH_NEXT_HEAD = 'b'.repeat(40)
+
+/**
+ * Done 画面確認用。finish-preview / finish だけを受け、他は元の fetch に流す。
+ * mismatch は 1 回目の finish だけ 409（head_mismatch）にして、取り直したプレビューの HEAD を進める
+ */
+export function installFinishMock(scenario: FinishMockScenario): void {
+  const original = globalThis.fetch
+  let head = MOCK_FINISH_HEAD
+  let hasMismatched = false
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://mock.local')
+    const method = (init?.method ?? 'GET').toUpperCase()
+    if (/^\/api\/tasks\/[^/]+\/finish-preview$/.test(url.pathname) && method === 'GET') {
+      const isBlocked = scenario === 'no-gh'
+      return reply(200, {
+        branch: 'task/contact-form',
+        baseBranch: 'main',
+        commitCount: 3,
+        diffStat: ' src/form.ts   | 24 ++++++++++++++++--------\n src/form.test.ts | 41 +++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 55 insertions(+), 10 deletions(-)',
+        headSha: head,
+        canCreatePr: !isBlocked,
+        ...(isBlocked ? { blockedReason: 'PR を作れません（gh が見つかりません）' } : {}),
+      })
+    }
+    if (/^\/api\/tasks\/[^/]+\/finish$/.test(url.pathname) && method === 'POST') {
+      if (scenario === 'slow') await new Promise((resolve) => setTimeout(resolve, 3000))
+      if (scenario === 'already-done') return reply(409, { error: { code: 'conflict', message: 'このタスクは完了処理が済んでいます' } })
+      if (scenario === 'mismatch' && !hasMismatched) {
+        hasMismatched = true
+        head = MOCK_FINISH_NEXT_HEAD
+        return reply(409, { error: { code: 'conflict', message: 'head_mismatch' } })
+      }
+      return reply(200, { prUrl: 'https://github.com/example/repo/pull/42' })
+    }
+    return original(input, init)
+  }) as typeof fetch
+}
+
+/** Run 画面の確認用。実行中（t-4）と許可待ち（t-5）の「今やっていること一行」を、WS 接続後に流す */
+const MOCK_PROGRESS_LINES: ReadonlyArray<{ taskId: string; line: string; sessionId: string; permission?: boolean }> = [
+  { taskId: 't-4', line: 'src/enemies/pattern.ts に弾幕パターンを追加しています', sessionId: 's-1' },
+  { taskId: 't-5', line: 'Do you want to make this edit to src/hero.css?', sessionId: 's-2', permission: true },
+]
+// 接続の完了を待つ猶予。1 回で届かなくても次の回で届くよう 2 回流す（同じ値の再送は画面に影響しない）
+const MOCK_PROGRESS_DELAYS_MS = [300, 1500]
+
+function seedMockProgress(server: MockServer): void {
+  for (const delay of MOCK_PROGRESS_DELAYS_MS) {
+    setTimeout(() => {
+      for (const progress of MOCK_PROGRESS_LINES) server.emit({ type: 'task:progress', ...progress })
+    }, delay)
+  }
 }

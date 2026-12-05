@@ -283,3 +283,105 @@ T-001 → T-002 の順に1つずつ。その後は server（T-003〜T-010）と 
 2. C-002 は Opus の読み取り専用レビューを必ず挟む（プロンプトインジェクション経由でタスク以外が実行されないか、argv/env/パスの漏れ、タイムアウト後のプロセス残り）
 3. C-005・C-006 は `needs-human-review`（見た目は人間が最終確認）
 4. push・PR・main へのマージは人間が行う
+
+---
+
+# PLAN: v1.3 一本道フロー（Compose → Run → Notify → Review → Done）
+
+設計: [docs/flow.md](docs/flow.md) / 親 Issue: #20（子 #21〜#25）。統合用ブランチ: `orch/flow`（このブランチ `guriguri00451/feat-web-ui-sfc-rpg-phase-1` から作る。docs/flow.md とバトル UI Phase 1 を含む）。共通の完成条件は v1 と同じ（`npm run typecheck && npm test && npm run build`）。ワーカー: Sonnet、同時に最大3体。push・PR・マージは人間。
+
+## 決定事項（ユーザー確認済み 2026-11-29）
+- ボード中心をやめ、Compose / Run / Review / Done の一本道を主導線にする。ボードは俯瞰用に降格（消さない）
+- 「コンソールを見なくていい」の基準は、**今やっていること一行 + 許可待ち承認ボタン + 完了通知**。ターミナルは「詳細」から開く逃げ道として残す
+- 実装はフロー先行で作り直す（server の既存部品は再利用。UI の導線を作り直す）
+- Done（push + PR）は新規実装。push 先は当該タスクの作業ブランチだけ。押す前に内容を見せて確定させる
+
+## 置いた仮定（承認時に確認）
+- B1: 「今やっていること一行」は、まず**既存の `lastMeaningfulLine`（`status/ansi.ts`）で作る**（LLM は呼ばない）。品質が足りなければ後で別 Issue。理由: コスト0・遅延0で、まず導線を通せる
+- B2: Run で同時に実行できるのはユーザー操作上は1タスク（選んで1つ実行）。サーバ側の同時実行制限は変えない（orchestration の子は従来どおり並行）
+- B3: `gh` が無い・未ログインのとき Done は「PR を作れない」固定文言で止まる。push だけの縮退はしない（半端な状態を作らないため）
+- B4: ナビの置き場所は、画面上部のステップバー（Compose / Run / Review / Done）+ ボードは「ボード」ボタンで切替。バトル UI は Run の見せ方の1つとして既存のトグルを残す
+
+## 触るファイルの衝突ルール
+- `App.svelte` と `dev/mock-api.ts` は衝突しやすい。**`App.svelte` は F-001 だけが変更する**。他の web タスクは `features/flow/<段階>/**` に閉じ、`mock-api.ts` は末尾への追記のみ（タスクの順にマージして衝突を避ける）
+
+## タスク
+
+### F-000 共有の契約
+- 種類: logic
+- やること: `packages/shared` に追加。①WS `task:progress { taskId, line }`（一行の進捗。最大長を定数で持つ）②`GET /api/tasks/:id/finish-preview` → `FinishPreview { branch, baseBranch, commitCount, diffStat, canCreatePr, blockedReason? }`、`POST /api/tasks/:id/finish`（`{ expectedHead }` → `{ prUrl }`。`expectedHead` はプレビュー時の HEAD。違えば 409 で再確認を促す）③型ガードのテスト
+- 触ってよいファイル: `packages/shared/**`
+- 完成の条件: `npm test -w @soma-kanban/shared` と `npm run typecheck`
+- 依存: なし
+- 状態: pending
+
+### F-001 web: ナビの骨組み（#23）
+- 種類: ui
+- やること: `features/flow/` に `flow-nav.ts`（現在の段階・選択中タスクを持つ純粋な状態。URL ハッシュと同期）、`FlowShell.svelte`（ステップバー + 段階ごとの差し込み口。中身は空の仮表示でよい）、通知クリックで該当タスクの Run / Review へ直行する処理（`notify-effects` の `onOpenTask` を差し替え）。`App.svelte` に結線（ボードは「ボード」ボタンで切替。既存の `?mock` 系クエリは壊さない）。**App.svelte を触るのはこのタスクだけ**
+- 触ってよいファイル: `apps/web/src/App.svelte`、`apps/web/src/features/flow/{flow-nav.ts,FlowShell.svelte}` とそのテスト、`features/board/AppHeader.svelte`、`features/notify/**`（最小限）
+- 完成の条件: `npm test -w @soma-kanban/web`（通知→遷移、段階遷移の純粋関数のテスト）。見た目の条件: `/?mock` で 375px と 1280px
+- 依存: F-000
+- 状態: pending
+
+### F-002 server: 進捗一行の配信（#22 の server 側）
+- 種類: logic
+- やること: `StatusEngine` が出力から B1 の一行を作り、変化したときだけ（間引き: 1秒に1回まで）WS `task:progress` を流す。ANSI・制御文字を除去し、最大長で切る。セッション終了・タスクが running でなくなったら空にして流す。許可待ち（waiting）のときは、待っている内容（ダイアログの質問文）が一行に出るようにする
+- 触ってよいファイル: `apps/server/src/status/**`、`apps/server/src/ws/**`（最小限）、`services.ts`（結線のみ）
+- 完成の条件: `npm test -w @soma-kanban/server -- status ws`（間引き・サニタイズ・終了時のクリア・waiting の質問文）。server 全体も1回通す
+- 依存: F-000
+- 状態: pending
+
+### F-003 server: Done（push + PR）（#25 の server 側）
+- 種類: logic（**Opus レビュー対象**＝外向きの操作・外部プロセス起動）
+- やること: `apps/server/src/git/finish.ts` と `routes/finish.ts`。①プレビュー: タスクの worktree で、ブランチ名・基準ブランチ・コミット数・`diff --stat`・現在の HEAD を返す。`gh` の有無とログイン状態を確認して `canCreatePr` に反映 ②確定: `expectedHead` が現在の HEAD と一致するときだけ、当該タスクの作業ブランチを `git push -u origin <branch>`、`gh pr create` で PR を作り URL を返す。**`git/integration.ts` の許可リストには足さず、別の入口にする**。許可するのは `push` と `gh pr create` だけ。push 先は `Task.branch` だけ（空・`main`/`master`/`develop`・`orch/*` 以外の保護ブランチは入口で拒否）。引数は配列で渡す（シェル無し）。エラーは固定文言（絶対パス・CLI の生出力を出さない）。成功したらタスクを done へ
+- 触ってよいファイル: `apps/server/src/git/finish.ts`、`apps/server/src/http/routes/finish.ts`、`routes/index.ts`、`services.ts`（結線）とそのテスト
+- 完成の条件: `npm test -w @soma-kanban/server -- finish`。ダミーの bare リポジトリ（remote）と `gh` スタブ（PATH 差し替え）で: 正常 / HEAD 不一致 409 / 保護ブランチ拒否 / `gh` 無し / push 失敗 / 二重実行（排他）
+- 依存: F-000
+- 状態: pending
+
+### F-004 web: Compose 画面（#21）
+- 種類: ui
+- やること: `features/flow/compose/`。左にチャット、右にタスク案リスト（作成済みの todo タスク。選んで「実行」→ Run へ）。`NewTaskDialog` 内のチャット（`features/board/chat/**`）を再利用し、ダイアログ側の入口は残す。手入力で作る導線も残す
+- 触ってよいファイル: `apps/web/src/features/flow/compose/**`、`features/board/chat/**`（再利用のための最小限の変更）、`dev/mock-api.ts`（追記のみ）
+- 完成の条件: `npm test -w @soma-kanban/web`。見た目の条件: `/?mock` の Compose を 375px と 1280px で
+- 依存: F-001
+- 状態: pending
+
+### F-005 web: Run の進捗ビュー（#22 の web 側）
+- 種類: ui（承認ボタンは外部入力を PTY へ流すので **Opus レビュー対象**）
+- やること: `features/flow/run/`。選択タスクの「今やっていること一行」（WS `task:progress`）、セッション状態、許可待ちのときの承認ボタン（承認 / 拒否 / 詳細を開く）、「詳細」でターミナルを開く。承認は PTY へ1文字だけ送る専用の経路にする。**既知の問題**: 末尾の `\r` が既定項目を確定しうる（T-017 の参考③）ので、承認で送る内容をプリセットごとに確認し、確信が持てないものは承認ボタンを出さず「詳細を開く」だけにする
+- 触ってよいファイル: `apps/web/src/features/flow/run/**`、`lib/stores/**`（progress の追加）、`dev/mock-api.ts`（追記のみ）、必要なら `apps/server/src/http/routes/sessions.ts`（承認用の入力経路。最小限）
+- 完成の条件: `npm test -w @soma-kanban/web`。見た目の条件: `/?mock` の Run（実行中・許可待ち・完了）を 375px と 1280px で
+- 依存: F-001、F-002
+- 状態: pending
+
+### F-006 web: Review 画面（#24）
+- 種類: ui
+- やること: `features/flow/review/`。既存の `MediaViewer`・`Annotator`・差し戻し（`ReviewPanel` の中身）を、パネルではなく1画面にまとめる（画像・動画を大きく）。「OK」で Done へ、「差し戻し」で Run に戻る
+- 触ってよいファイル: `apps/web/src/features/flow/review/**`、`features/review/**`（再利用のための最小限の変更。既存の `ReviewPanel` は残す）、`dev/mock-api.ts`（追記のみ）
+- 完成の条件: `npm test -w @soma-kanban/web`。見た目の条件: `/?mock` の Review を 375px と 1280px で（画像・動画・赤ペン）
+- 依存: F-001
+- 状態: pending
+
+### F-007 web: Done 画面（#25 の web 側）
+- 種類: ui
+- やること: `features/flow/done/`。プレビュー（ブランチ名・コミット数・差分の要約・`canCreatePr` / `blockedReason`）を見せ、確定ボタンで `POST finish`。409 のときは再取得して「内容が変わりました」と出す。成功したら PR の URL を表示（外部 URL を新規タブで開く）。`lib/api` に追加
+- 触ってよいファイル: `apps/web/src/features/flow/done/**`、`lib/api/**`、`dev/mock-api.ts`（追記のみ）
+- 完成の条件: `npm test -w @soma-kanban/web`。見た目の条件: `/?mock` の Done（通常・`gh` 無し・409・成功）を 375px と 1280px で
+- 依存: F-001、F-003、F-006（mock-api の衝突回避のため F-006 マージ後）
+- 状態: pending
+
+### F-008 E2E
+- 種類: logic
+- やること: `e2e/flow.e2e.ts`。ダミー CLI で: チャットで要望 → drafts から1つ作成 → 実行 → 進捗一行が出る → 完了通知 → Review → OK → Done（ダミー remote と `gh` スタブ）→ PR の URL が出る。差し戻しの分岐も1本
+- 触ってよいファイル: `e2e/**`
+- 完成の条件: `npm run e2e` が3回連続で成功
+- 依存: F-004、F-005、F-006、F-007
+- 状態: pending
+
+## 進め方
+1. F-000 を先に1体で。マージ後、**F-001・F-002・F-003 を並行**（web / server / server で触るファイルが重ならない）
+2. F-001 マージ後に F-004 と F-006 を並行。F-002 マージ後に F-005。F-003 と F-006 のマージ後に F-007。最後に F-008
+3. **Opus の読み取り専用レビュー**: F-003（push 先の制限・引数・認証情報の漏れ・競合）、F-005（承認で PTY へ流す内容）
+4. F-001・F-004〜F-007 は `needs-human-review`（見た目は人間が最終確認）
+5. 完了したら #20 と各子 Issue へのコメント文面を `PROGRESS.md` に用意する（投稿・クローズは人間）

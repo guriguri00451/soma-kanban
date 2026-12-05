@@ -70,6 +70,14 @@
   --color-project-6: #0e9aa7;
   --color-project-7: #b7791f;
   --color-project-8: #6b7280;
+
+  /* ウィンドウの質感。light/dark では従来の面と影のまま、SFC スキンだけ枠やグラデを持つ */
+  --app-bg: var(--color-bg);
+  --window-bg: var(--color-surface);
+  --window-frame: var(--shadow-sm);
+  --window-sunken-bg: var(--color-surface-sunken);
+  --window-sunken-frame: none;
+  --text-shadow: none;
 }
 
 /* ライト（デフォルト） */
@@ -244,14 +252,114 @@
 
 body {
   margin: 0;
-  background: var(--color-bg);
+  background: var(--app-bg);
+  background-attachment: fixed;
+  text-shadow: var(--text-shadow);
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--font-size-md);
+}
+
+/*
+ * SFC RPG スキン。クロノ・トリガー風の青グラデのウィンドウに、ゼノギアス風の銀縁と鋼色のパネルを足す。
+ * 枠は border ではなく box-shadow の重ねで描く。border を太くするとカードの内寸がスキンごとに変わってしまうため
+ */
+:root[data-theme='sfc'] {
+  color-scheme: dark;
+  --radius-sm: 2px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
+  --font-weight-bold: 700;
+
+  --color-bg: #0a0d2a;
+  --app-bg: radial-gradient(ellipse at 50% -20%, #2a2a78 0%, #10143e 45%, #070920 100%);
+  --color-surface: #1c2a8c;
+  --color-border: #d8dcf4;
+  --color-text: #f6f6ff;
+  --color-text-muted: #aab2e4;
+  --text-shadow: 1px 1px 0 #02041a;
+
+  --window-bg: linear-gradient(180deg, #3a4ac8 0%, #2232a6 40%, #121c78 100%);
+  /* 外側の黒い縁 → 銀の border → 内側の暗い線、の三重。下の影で少し浮かせる */
+  --window-frame: 0 0 0 1px #03041a, inset 0 0 0 1px #6a74c0, 0 3px 0 1px rgb(0 0 0 / 45%);
+  --window-sunken-bg: linear-gradient(180deg, #1a2050 0%, #0e1236 100%);
+  --window-sunken-frame: inset 0 0 0 1px #5a6090, inset 0 0 0 2px #0a0c26, 0 0 0 1px #03041a;
+
+  --color-accent: #f8d058;
+  --color-accent-text: #241800;
+  --color-danger: #ff6070;
+  --color-success: #5ae08c;
+  --shadow-sm: 0 2px 0 rgb(0 0 0 / 45%);
+  --shadow-md: 0 6px 14px rgb(0 0 0 / 55%);
+  --color-surface-sunken: #121842;
+  --color-surface-hover: #2a3aa8;
+  --color-overlay: rgb(2 3 16 / 70%);
+  --color-danger-bg: #4a1a30;
+  --color-warning: #f8b038;
+  --color-warning-bg: #40300e;
+  --color-success-bg: #123a2c;
+  --color-accent-bg: #3a3478;
+  --color-unread: #ff5070;
+  --color-focus-ring: #f8e078;
+  --color-drop-target: #2c3690;
+  --color-status-running: #78c8ff;
+  --color-status-running-bg: #16306a;
+  --color-status-waiting: #f8d058;
+  --color-status-waiting-bg: #3c3212;
+  --color-status-exited: #5ae08c;
+  --color-status-exited-bg: #123a2c;
+  --color-status-failed: #ff8090;
+  --color-status-failed-bg: #48182c;
+
+  --terminal-background: #060820;
+  --terminal-foreground: #e4e6ff;
+  --terminal-cursor: #f8d058;
+  --terminal-cursor-accent: #060820;
+  --terminal-selection: rgb(120 140 255 / 35%);
+  --terminal-black: #181c48;
+  --terminal-red: #ff6070;
+  --terminal-green: #5ae08c;
+  --terminal-yellow: #f8d058;
+  --terminal-blue: #6c90ff;
+  --terminal-magenta: #d890ff;
+  --terminal-cyan: #58d8f0;
+  --terminal-white: #b8bce8;
+  --terminal-bright-black: #6870a8;
+  --terminal-bright-red: #ff98a4;
+  --terminal-bright-green: #98f0b8;
+  --terminal-bright-yellow: #ffe490;
+  --terminal-bright-blue: #a8c0ff;
+  --terminal-bright-magenta: #ecc0ff;
+  --terminal-bright-cyan: #a0f0ff;
+  --terminal-bright-white: #ffffff;
 }
 
 /* レビューパネル（T-015）。他のブロックと衝突しないよう、末尾に独立して置く */
 :root {
   --review-gallery-width: 15rem;
   --review-thumb-height: 5.5rem;
+}
+
+/* バトル UI（SFC RPG 画面）。ドット絵の色は絵の都合で決めるので、テーマに依存しない固定値にする */
+:root {
+  --sprite-pixel-size: 4px;
+  --sprite-ink: #1a1030;
+  --sprite-skin: #f8d0a8;
+  --sprite-white: #f6f6ff;
+  --sprite-gray: #aab2c8;
+  --sprite-red: #e0485c;
+  --sprite-pink: #f890b8;
+  --sprite-yellow: #f8d058;
+  --sprite-green: #48c878;
+  --sprite-blue: #4a78e8;
+  --sprite-purple: #9060d8;
+  --sprite-brown: #8a5a38;
+
+  --battle-field-height: 22rem;
+  --battle-enemy-slot-width: 9rem;
+  --battle-hp-bar-height: 0.5rem;
+  --battle-command-width: 18rem;
+  --battle-message-lines: 2;
+  --battle-atb-duration: 2.4s;
+  --battle-blink-duration: 1s;
 }

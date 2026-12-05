@@ -12,9 +12,11 @@
     createTask: DraftCreator
     /** 下書きを全部作り終えたとき（ダイアログを閉じる合図） */
     onAllCreated: () => void
+    /** Compose のように縦に余裕がある場所では、会話欄を高さいっぱいに広げる */
+    isFill?: boolean
   }
 
-  let { ai, projectId, createWorktree, createTask, onAllCreated }: Props = $props()
+  let { ai, projectId, createWorktree, createTask, onAllCreated, isFill = false }: Props = $props()
 
   const chat = new TaskChat()
   let input = $state('')
@@ -56,7 +58,7 @@
   }
 </script>
 
-<section class="chat" aria-label="AIと相談">
+<section class="chat" class:fill={isFill} aria-label="AIと相談">
   <label class="preset">
     <span>使う AI</span>
     <select value={presetId} onchange={(event) => (chosenPresetId = event.currentTarget.value)} disabled={ai.presets.length === 0 || chat.isSending}>
@@ -113,6 +115,17 @@
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
+  }
+
+  .chat.fill {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .chat.fill .messages {
+    flex: 1;
+    max-height: none;
+    min-height: 6rem;
   }
 
   .preset {
