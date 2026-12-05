@@ -78,3 +78,9 @@
 | 2026-11-29 | orch 4/5 coordinator プロンプト同梱 | Sonnet | 第1段階 | completed | 添付機能と auto-run.ts が衝突→ワーカーが解消。**既知の穴**: 子を blocked にする API と、UI の子を Review 列へ動かす手段が無く、プロンプトでは親の記録・報告で扱わせている。`a358ee2` |
 | 2026-11-29 | orch 5/5 ボード親子表示・設定UI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 添付UIと衝突→ワーカーが解消。web457。`ade76f1`。確認: `?mock&orch=family|empty|loading|error`、375px/1280px |
 | 備考 | | | | | `ai/runner.test.ts`「kills the whole process group on timeout」が単独でも5回に1回ほど落ちる（C-002 由来・今回の変更とは無関係の不安定さ）。要調査 |
+
+## 新 UI（PLAN-new-ui.md / 統合 orch/new-ui）
+| 日時 | タスク | 担当 | 段階 | 結果 | メモ |
+|---|---|---|---|---|---|
+| 2026-12-06 | 実行ループ開始 | 指示役 | - | - | 計画の仮定1〜7は人間が承認（実行ループの開始指示）。判断: 古い `projectTaskChat` ルートは NewTaskDialog のチャットも使うので N-002 では削除せず、N-020 以降で扱う |
+
