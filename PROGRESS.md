@@ -89,3 +89,5 @@
 | 2026-12-06 | N-002 相談 AI の履歴・使用量・リセット | Sonnet | 第1段階 | completed | typecheck/test(shared299・web666・server997)/build 通過、server 3回連続で失敗0。実機 `claude -p --output-format json` の形はワーカーが確認。migration v5。e2e のダミー claude は平文出力のままなので N-021 で JSON 化する |
 | 2026-12-06 | **仮定1の訂正（人間の確認がほしい）** | 指示役 | - | - | サーバは入力待ちで列を review に移すため「waiting=許可待ち」だとレビュー待ちが出ない。優先順位を done > 許可ダイアログ(permission) > review > todo/in_progress の waiting > in_progress > todo にした。制限: permission は WS の進捗だけなので、再読み込み直後の review 列の許可待ちはレビュー待ちに出る |
 | 2026-12-06 | N-013 の質問 | 指示役 | - | - | 親子ドラフトは今の挙動どおり親1件だけ作成（子は表示のみ）。**子の作成を新 UI で対応するかは人間の判断** |
+| 2026-12-06 | N-011 タスク一覧 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test/build 通過。`/?mock` 1280px で5状態・親子の字下げ・完了の畳みを確認。親子は家族内で最も急ぐ状態のグループに入る。完了行の右端（PR/マージ結果）はデータが無く空。長い件名は行が縦に伸びる |
+| 2026-12-06 | N-013 相談 AI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 統合時の衝突は mock-api.ts の登録2行（両方残した）。統合後 shared299・web709・server997・build 通過。`/?mock#/p/p-game/chat` 1280px で送信・使用量・案の表示を確認。**未確認**: 実サーバ（N-002）との接続（最終確認で行う） |
