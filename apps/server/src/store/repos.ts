@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
   Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
-  OrchestrationState, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
+  OrchestrationState, ProjectChatEntry, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
 } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
 
@@ -49,6 +49,37 @@ const toAnnotation = (r: Row): Annotation => ({
   strokes: JSON.parse(r.strokes), comment: r.comment, renderedPath: r.rendered_path,
   ...(r.sent_at !== null && { sentAt: r.sent_at }),
 })
+
+const toChatEntry = (r: Row): ProjectChatEntry => ({
+  id: r.id, role: r.role, content: r.content,
+  ...(r.drafts !== null && { drafts: JSON.parse(r.drafts) }),
+  ...(r.usage !== null && { usage: JSON.parse(r.usage) }),
+  createdAt: r.created_at,
+})
+
+export type NewChatEntry = Pick<ProjectChatEntry, 'role' | 'content' | 'drafts' | 'usage'>
+
+export function createProjectChatRepo(db: Db) {
+  const insert = (projectId: string, entry: NewChatEntry): ProjectChatEntry => {
+    const saved: ProjectChatEntry = { id: randomUUID(), ...entry, createdAt: now() }
+    db.prepare('INSERT INTO project_chat_entries (id, project_id, role, content, drafts, usage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(saved.id, projectId, saved.role, saved.content,
+        saved.drafts ? JSON.stringify(saved.drafts) : null, saved.usage ? JSON.stringify(saved.usage) : null, saved.createdAt)
+    return saved
+  }
+
+  return {
+    list: (projectId: string): ProjectChatEntry[] =>
+      (db.prepare('SELECT * FROM project_chat_entries WHERE project_id = ? ORDER BY seq').all(projectId) as Row[]).map(toChatEntry),
+    /** 発言と返答は必ず組で残す（片方だけの履歴を作らない） */
+    addExchange(projectId: string, user: NewChatEntry, assistant: NewChatEntry): [ProjectChatEntry, ProjectChatEntry] {
+      return transaction(db, () => [insert(projectId, user), insert(projectId, assistant)])
+    },
+    clear(projectId: string): void {
+      db.prepare('DELETE FROM project_chat_entries WHERE project_id = ?').run(projectId)
+    },
+  }
+}
 
 export function createProjectRepo(db: Db) {
   return {
@@ -369,6 +400,7 @@ export function createAnnotationRepo(db: Db) {
   }
 }
 
+export type ProjectChatRepo = ReturnType<typeof createProjectChatRepo>
 export type ProjectRepo = ReturnType<typeof createProjectRepo>
 export type ScanRootRepo = ReturnType<typeof createScanRootRepo>
 export type PresetRepo = ReturnType<typeof createPresetRepo>
