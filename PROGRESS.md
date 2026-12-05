@@ -92,3 +92,5 @@
 | 2026-12-06 | N-011 タスク一覧 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test/build 通過。`/?mock` 1280px で5状態・親子の字下げ・完了の畳みを確認。親子は家族内で最も急ぐ状態のグループに入る。完了行の右端（PR/マージ結果）はデータが無く空。長い件名は行が縦に伸びる |
 | 2026-12-06 | N-013 相談 AI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 統合時の衝突は mock-api.ts の登録2行（両方残した）。統合後 shared299・web709・server997・build 通過。`/?mock#/p/p-game/chat` 1280px で送信・使用量・案の表示を確認。**未確認**: 実サーバ（N-002）との接続（最終確認で行う） |
 | 2026-12-06 | N-012a の質問（ログ欄） | 人間 | - | - | 開いている間に届いた「いま」の行をためて表示する（開き直すと空） |
+| 2026-12-06 | N-012a タスク画面 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test(web737)/build 通過。`#/p/p-site/tasks/t/t-5`・`#/p/p-game/tasks/t/t-6` 1280px 確認。ログ欄は開いている間の「いま」の行（人間の判断）。**旧 UI にあって新 UI に無い操作**: タスク削除・列の手動移動・セッション停止/追加/分割・Play・親の子一覧（人間の判断待ち） |
+| 2026-12-06 | N-003 最終レビュー | Opus | 最終レビュー | OK（high なし、medium 4） | ①相対 core.hooksPath だとタスクブランチの hook がサーバ権限で動く ②メインのチェックアウトが base を開いていると merge が常に blocked ③大きいリポジトリで一時 worktree が 60 秒超 ④preview で衝突が分からない。①③④は merge-tree/commit-tree 方式で解消できる。②は仕様の判断待ち。**N-003 は未マージ** |
