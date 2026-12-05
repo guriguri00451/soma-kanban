@@ -5,6 +5,11 @@ import {
   MAX_TASK_TITLE_LENGTH,
   isAiProjectContext,
   isAiRole,
+  isGetProjectChatResponse,
+  isPostProjectChatRequest,
+  isPostProjectChatResponse,
+  isProjectChatEntry,
+  isTokenUsage,
   isTaskChatMessage,
   isTaskDraft,
 } from './ai.js'
@@ -100,7 +105,87 @@ describe('isAiProjectContext', () => {
   })
 })
 
+const usage = { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheCreationTokens: 0 }
+const userEntry = { id: 'e1', role: 'user', content: 'hi', createdAt: '2026-01-01T00:00:00Z' }
+const assistantEntry = { ...userEntry, id: 'e2', role: 'assistant', drafts: [{ title: 't', description: '' }], usage }
+
+describe('isTokenUsage', () => {
+  it('returns true for non-negative integers', () => {
+    expect(isTokenUsage(usage)).toBe(true)
+  })
+  it.each([-1, 1.5, NaN, '1', undefined])('returns false for inputTokens=%j', (inputTokens) => {
+    expect(isTokenUsage({ ...usage, inputTokens })).toBe(false)
+  })
+  it.each(['outputTokens', 'cacheReadTokens', 'cacheCreationTokens'])('returns false when %s is missing', (key) => {
+    expect(isTokenUsage({ ...usage, [key]: undefined })).toBe(false)
+  })
+  it.each(nonObjects)('returns false for %j', (value) => {
+    expect(isTokenUsage(value)).toBe(false)
+  })
+})
+
+describe('isProjectChatEntry', () => {
+  it.each([userEntry, assistantEntry])('returns true for %j', (entry) => {
+    expect(isProjectChatEntry(entry)).toBe(true)
+  })
+  it.each([
+    { id: '' },
+    { role: 'system' },
+    { content: 1 },
+    { createdAt: undefined },
+    { drafts: [{ title: '', description: '' }] },
+    { drafts: 'x' },
+    { usage: {} },
+  ])('returns false when overridden with %j', (override) => {
+    expect(isProjectChatEntry({ ...userEntry, ...override })).toBe(false)
+  })
+  it.each(nonObjects)('returns false for %j', (value) => {
+    expect(isProjectChatEntry(value)).toBe(false)
+  })
+})
+
+describe('isGetProjectChatResponse', () => {
+  it('returns true for an empty history', () => {
+    expect(isGetProjectChatResponse({ entries: [], totalTokens: 0 })).toBe(true)
+  })
+  it('returns false for an invalid entry', () => {
+    expect(isGetProjectChatResponse({ entries: [{}], totalTokens: 0 })).toBe(false)
+  })
+  it('returns false when totalTokens is missing', () => {
+    expect(isGetProjectChatResponse({ entries: [] })).toBe(false)
+  })
+})
+
+describe('isPostProjectChatRequest', () => {
+  it('returns true for a preset and a message', () => {
+    expect(isPostProjectChatRequest({ presetId: 'p', content: 'hi' })).toBe(true)
+  })
+  it.each([
+    { presetId: '', content: 'hi' },
+    { presetId: 'p', content: '' },
+    { presetId: 'p', content: '  \n' },
+    { presetId: 'p' },
+  ])('returns false for %j', (request) => {
+    expect(isPostProjectChatRequest(request)).toBe(false)
+  })
+})
+
+describe('isPostProjectChatResponse', () => {
+  it('returns true for a user and assistant pair', () => {
+    expect(isPostProjectChatResponse({ entries: [userEntry, assistantEntry], totalTokens: 15 })).toBe(true)
+  })
+  it.each([[[userEntry]], [[assistantEntry, userEntry]], [[userEntry, assistantEntry, userEntry]]])(
+    'returns false for entries=%j',
+    (entries) => {
+      expect(isPostProjectChatResponse({ entries, totalTokens: 0 })).toBe(false)
+    },
+  )
+})
+
 describe('AI API paths', () => {
+  it('builds the chat history path', () => {
+    expect(API_PATHS.projectChat('p1')).toBe('/api/projects/p1/chat')
+  })
   it('builds project-scoped paths', () => {
     expect(API_PATHS.projectTaskChat('p1')).toBe('/api/projects/p1/task-chat')
     expect(API_PATHS.projectAiContext('p1')).toBe('/api/projects/p1/ai-context')

@@ -464,6 +464,7 @@ export function installFinishMock(scenario: FinishMockScenario): void {
     if (/^\/api\/tasks\/[^/]+\/finish-preview$/.test(url.pathname) && method === 'GET') {
       const isBlocked = scenario === 'no-gh'
       return reply(200, {
+        mode: 'pr',
         branch: 'task/contact-form',
         baseBranch: 'main',
         commitCount: 3,
@@ -481,7 +482,7 @@ export function installFinishMock(scenario: FinishMockScenario): void {
         head = MOCK_FINISH_NEXT_HEAD
         return reply(409, { error: { code: 'conflict', message: 'head_mismatch' } })
       }
-      return reply(200, { prUrl: 'https://github.com/example/repo/pull/42' })
+      return reply(200, { mode: 'pr', prUrl: 'https://github.com/example/repo/pull/42' })
     }
     return original(input, init)
   }) as typeof fetch

@@ -204,6 +204,7 @@ export function createFinishService(): FinishService {
       if (blockedReason === undefined && commitCount === 0) blockedReason = BLOCKED_NO_COMMITS
       if (blockedReason === undefined) blockedReason = await checkGh(worktreePath)
       return {
+        mode: 'pr',
         branch,
         baseBranch: base?.branch ?? FALLBACK_BASE_BRANCH,
         commitCount,
