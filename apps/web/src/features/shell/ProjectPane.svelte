@@ -3,7 +3,7 @@
   // 一覧と相談の差し込みは別々の作業なので、import を離してマージの衝突を避ける
   import { PROJECT_TABS, PROJECT_TAB_LABELS, type ProjectTab } from './nav'
   import type { TaskListSlotProps } from './pane-props'
-  import TaskListPlaceholder from './TaskListPlaceholder.svelte'
+  import TaskList from '../tasks/TaskList.svelte'
 
   interface Props extends TaskListSlotProps {
     tab: ProjectTab
@@ -39,7 +39,7 @@
 
   <div class="body" role="tabpanel" id="project-tabpanel" aria-labelledby="project-tab-{tab}">
     {#if tab === 'tasks'}
-      <TaskListPlaceholder {stores} {api} {ws} {projectId} {selectedTaskId} {onSelectTask} />
+      <TaskList {stores} {api} {ws} {projectId} {selectedTaskId} {onSelectTask} />
     {:else if projectId === null}
       <p class="guide" data-testid="chat-needs-project">相談 AI はプロジェクトごとです。左でプロジェクトを選んでください。</p>
     {:else}
