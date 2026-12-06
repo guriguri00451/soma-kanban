@@ -35,7 +35,6 @@ function toApiError(error: unknown): unknown {
     case 'push_failed':
     case 'pr_failed':
     case 'merge_blocked':
-    case 'merge_conflict':
     case 'merge_failed':
       return new ApiRequestError(422, 'git_error', error.message)
   }

@@ -77,9 +77,9 @@ describe('isFinishRequest', () => {
 
 describe('isFinishResponse', () => {
   const pr = { mode: 'pr', prUrl: 'https://github.com/o/r/pull/1' }
-  const merge = { mode: 'merge', mergedSha: 'abc123', baseBranch: 'main' }
+  const merge = { mode: 'merge', mergedSha: 'abc123', baseBranch: 'main', isLocalBaseUpdated: true }
 
-  it.each([pr, merge])('returns true for %j', (response) => {
+  it.each([pr, merge, { ...merge, isLocalBaseUpdated: false }])('returns true for %j', (response) => {
     expect(isFinishResponse(response)).toBe(true)
   })
   it.each([
@@ -88,6 +88,8 @@ describe('isFinishResponse', () => {
     { mode: 'pr', prUrl: null },
     { ...merge, mergedSha: '' },
     { ...merge, baseBranch: undefined },
+    { ...merge, isLocalBaseUpdated: undefined },
+    { ...merge, isLocalBaseUpdated: 'false' },
     { ...merge, mode: 'pr' },
     { ...pr, mode: 'rebase' },
   ])('returns false for %j', (response) => {

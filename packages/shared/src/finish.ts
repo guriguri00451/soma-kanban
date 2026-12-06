@@ -21,7 +21,8 @@ export interface FinishRequest {
 }
 export type FinishResponse =
   | { mode: 'pr'; prUrl: string }
-  | { mode: 'merge'; mergedSha: string; baseBranch: string }
+  /** isLocalBaseUpdated が false のとき、push は済んでいるがローカルの base は古いまま（pull が必要） */
+  | { mode: 'merge'; mergedSha: string; baseBranch: string; isLocalBaseUpdated: boolean }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -54,5 +55,10 @@ export function isFinishRequest(value: unknown): value is FinishRequest {
 export function isFinishResponse(value: unknown): value is FinishResponse {
   if (!isRecord(value)) return false
   if (value.mode === 'pr') return isNonEmptyString(value.prUrl)
-  return value.mode === 'merge' && isNonEmptyString(value.mergedSha) && isNonEmptyString(value.baseBranch)
+  return (
+    value.mode === 'merge' &&
+    isNonEmptyString(value.mergedSha) &&
+    isNonEmptyString(value.baseBranch) &&
+    typeof value.isLocalBaseUpdated === 'boolean'
+  )
 }

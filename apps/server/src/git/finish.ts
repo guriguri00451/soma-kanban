@@ -1,6 +1,6 @@
 import type { FinishMode, FinishPreview, FinishResponse } from '@soma-kanban/shared'
 import { runCommand, type CommandResult } from './finish-command.js'
-import { inspectMerge, mergeAndPush } from './finish-merge.js'
+import { MERGE_BLOCKED_REASONS, inspectMerge, mergeAndPush, readLocalBase } from './finish-merge.js'
 
 /**
  * Done の入口。`integration.ts` の許可リストとは別にして、外向きの操作は finish*.ts に閉じ込める。
@@ -31,7 +31,6 @@ export type FinishErrorKind =
   | 'push_failed'
   | 'pr_failed'
   | 'merge_blocked'
-  | 'merge_conflict'
   | 'merge_failed'
 
 /** 利用者へ返してよい固定文言だけを持つ。CLI の出力・パス・認証情報は入れない */
@@ -44,8 +43,7 @@ export const FINISH_ERROR_MESSAGES: Readonly<Record<FinishErrorKind, string>> = 
   push_failed: 'push に失敗しました',
   pr_failed: 'PR の作成に失敗しました',
   merge_blocked: 'マージできる状態ではありません',
-  merge_conflict: 'マージが衝突しました。作業ブランチに基準ブランチを取り込んで解消してください',
-  merge_failed: 'マージに失敗しました（hook や git の設定を確認してください）',
+  merge_failed: 'マージに失敗しました（git の設定を確認してください）',
 }
 
 export class FinishError extends Error {
@@ -146,7 +144,8 @@ export function createFinishService(): FinishService {
   const inFlightTaskIds = new Set<string>()
   // finish の要求は mode を運ばないので、最後に画面へ見せた内容を覚えて、違うことを実行しないようにする
   const previewedPlans = new Map<string, string>()
-  const planKey = (mode: FinishMode, base: string): string => `${mode}:${base}`
+  // merge は base の先頭も含める。確認した diff と違う親の上にはマージしない
+  const planKey = (mode: FinishMode, base: string, baseSha = ''): string => `${mode}:${base}:${baseSha}`
 
   // HEAD ではなく Task.branch の ref を解決する。別ブランチを checkout していても、ラベルと中身を食い違わせない
   async function readBranchHead(worktreePath: string, branch: string): Promise<string> {
@@ -165,10 +164,10 @@ export function createFinishService(): FinishService {
   }
 
   /** 画面で確認した内容と違う操作になるときは、プレビューの取り直しを求める */
-  function assertSamePlan(taskId: string, mode: FinishMode, base: string, isPreviewRequired: boolean): void {
+  function assertSamePlan(taskId: string, plan: string, isPreviewRequired: boolean): void {
     const previewed = previewedPlans.get(taskId)
     if (previewed === undefined && !isPreviewRequired) return
-    if (previewed !== planKey(mode, base)) throw new FinishError('head_mismatch')
+    if (previewed !== plan) throw new FinishError('head_mismatch')
   }
 
   async function mergeIntoBase(input: { taskId: string; worktreePath: string; branch: string; head: string }): Promise<FinishResponse> {
@@ -176,12 +175,15 @@ export function createFinishService(): FinishService {
     const base = await resolveBase(worktreePath)
     if (base === undefined || base.branch === branch) throw new FinishError('merge_blocked', MERGE_BLOCKED_NO_BASE)
     // base への push は取り消せないので、merge のプレビューを見ていない要求（サーバ再起動後を含む）は通さない
-    assertSamePlan(taskId, 'merge', base.branch, true)
-    const inspection = await inspectMerge(worktreePath, base.branch, head)
+    const baseSha = await readLocalBase(worktreePath, base.branch)
+    assertSamePlan(taskId, planKey('merge', base.branch, baseSha), true)
+    if (baseSha === undefined) throw new FinishError('merge_blocked', MERGE_BLOCKED_REASONS.noLocalBase)
+    const inspection = await inspectMerge(worktreePath, base.branch, baseSha, head)
     if (!inspection.isMergeable) throw new FinishError('merge_blocked', inspection.reason)
-    const outcome = await mergeAndPush({ cwd: worktreePath, branch, base: base.branch, baseSha: inspection.baseSha, headSha: head })
+    const outcome = await mergeAndPush({ cwd: worktreePath, branch, base: base.branch, baseSha, headSha: head, treeSha: inspection.treeSha })
     if (!outcome.isMerged) throw new FinishError(outcome.failure)
-    return { mode: 'merge', mergedSha: outcome.mergedSha, baseBranch: base.branch }
+    const { mergedSha, isLocalBaseUpdated } = outcome
+    return { mode: 'merge', mergedSha, baseBranch: base.branch, isLocalBaseUpdated }
   }
 
   async function createPullRequest(
@@ -193,7 +195,7 @@ export function createFinishService(): FinishService {
     const base = await resolveBase(worktreePath)
     if (base === undefined) throw new FinishError('cannot_create_pr')
     if (base.branch === branch) throw new FinishError('invalid_branch')
-    assertSamePlan(taskId, 'pr', base.branch, false)
+    assertSamePlan(taskId, planKey('pr', base.branch), false)
 
     if (!(await pushBranch(worktreePath, head, branch))) throw new FinishError('push_failed')
 
@@ -222,8 +224,9 @@ export function createFinishService(): FinishService {
       const base = await resolveBase(worktreePath)
       let commitCount = 0
       let diffStat = ''
-      // merge モードはローカルの base へ積むので、差分もローカルの base と比べる
-      if (base !== undefined && mode === 'merge') base.compareRef = `refs/heads/${base.branch}`
+      // merge モードはローカルの base へ積むので、差分もローカルの base と比べる。表示・判定・記録には同じ SHA を使う
+      const baseSha = base !== undefined && mode === 'merge' ? await readLocalBase(worktreePath, base.branch) : undefined
+      if (base !== undefined && baseSha !== undefined) base.compareRef = baseSha
       if (base !== undefined && headSha !== '') {
         const count = Number(await readGit(['rev-list', '--count', `${base.compareRef}..${headSha}`, '--'], worktreePath))
         commitCount = Number.isInteger(count) && count >= 0 ? count : 0
@@ -237,15 +240,17 @@ export function createFinishService(): FinishService {
         blockedReason = mode === 'merge' ? MERGE_BLOCKED_NO_BASE : BLOCKED_NO_BASE
       }
       if (blockedReason === undefined && base !== undefined) {
-        if (mode === 'merge') {
-          const inspection = await inspectMerge(worktreePath, base.branch, headSha)
+        if (mode === 'merge' && baseSha === undefined) {
+          blockedReason = MERGE_BLOCKED_REASONS.noLocalBase
+        } else if (mode === 'merge' && baseSha !== undefined) {
+          const inspection = await inspectMerge(worktreePath, base.branch, baseSha, headSha)
           if (!inspection.isMergeable) blockedReason = inspection.reason
         } else {
           blockedReason = commitCount === 0 ? BLOCKED_NO_COMMITS : await checkGh(worktreePath)
         }
       }
       const baseBranch = base?.branch ?? FALLBACK_BASE_BRANCH
-      previewedPlans.set(taskId, planKey(mode, baseBranch))
+      previewedPlans.set(taskId, planKey(mode, baseBranch, baseSha))
       return {
         mode,
         branch,

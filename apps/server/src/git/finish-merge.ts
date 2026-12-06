@@ -1,33 +1,61 @@
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { runCommand, type CommandResult } from './finish-command.js'
 
 /**
- * merge モードの完了処理（base へ --no-ff マージして push）。
+ * merge モードの完了処理（base へのマージコミットを作って push）。
  * ユーザーの作業を失わせないための約束:
- * - merge は一時ディレクトリの detached worktree でだけ行い、ユーザーの作業ツリーには触れない
- * - ローカルの base は push が成功した後にだけ、期待値つきの update-ref で進める（失敗時に戻す操作が要らない）
+ * - merge-tree と commit-tree でオブジェクトだけを作る。作業ツリーも一時 worktree も使わない
+ * - リポジトリの hook は動かさない（作業ブランチ側のファイルが hook としてサーバ権限で実行されうるため）
+ * - ローカルの base は push が成功した後にだけ、どこにも使われていないときに期待値つきの update-ref で進める
  * - force push・reset・rebase はしない
  */
 
 export const MERGE_BLOCKED_REASONS = {
   noLocalBase: 'ローカルに基準ブランチが無いためマージできません',
-  baseInUse: '基準ブランチがどこかの作業フォルダで使われているためマージできません（別のブランチに切り替えてください）',
   noCommits: '基準ブランチからのコミットが無いためマージできません',
   remoteUnreadable: 'リモートの基準ブランチを確認できないためマージできません',
   outOfSync: '基準ブランチがリモートと一致しないためマージできません（fast-forward できるようにローカルとリモートを揃えてください）',
+  conflict: 'マージが衝突するためマージできません。作業ブランチに基準ブランチを取り込んで解消してください',
+  unmergeable: 'マージできるか確認できないためマージできません（git 2.38 以上が必要です。共通の履歴が無いブランチもマージできません）',
 } as const
 
-export type MergeFailure = 'merge_conflict' | 'merge_failed' | 'push_failed'
+export type MergeFailure = 'merge_failed' | 'push_failed'
 
-export type MergeInspection = { isMergeable: true; baseSha: string } | { isMergeable: false; reason: string }
-export type MergeOutcome = { isMerged: true; mergedSha: string } | { isMerged: false; failure: MergeFailure }
+export type MergeInspection = { isMergeable: true; treeSha: string } | { isMergeable: false; reason: string }
+export type MergeOutcome =
+  | { isMerged: true; mergedSha: string; isLocalBaseUpdated: boolean }
+  | { isMerged: false; failure: MergeFailure }
 
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40,64}$/
-const TEMP_DIR_PREFIX = 'soma-finish-merge-'
+const MERGE_TREE_CONFLICT_EXIT_CODE = 1
+const CONFIG_NOT_FOUND_EXIT_CODE = 1
 
-const git = (cwd: string, args: string[]): Promise<CommandResult> => runCommand('git', args, cwd)
+// fsmonitor も設定でコマンドを起動できるので、hook と同じく止める
+const git = (cwd: string, args: string[]): Promise<CommandResult> =>
+  runCommand('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], cwd)
+
+/**
+ * git 2.54 以降の設定ベースの hook（`hook.<name>.command`）は core.hooksPath でも --no-verify でも止まらないので、
+ * 名前ごとに無効化する。無効化できると言い切れないときは undefined（呼び出し側は何もしない）
+ */
+async function disableConfiguredHooks(cwd: string): Promise<string[] | undefined> {
+  const result = await git(cwd, ['config', '-z', '--name-only', '--get-regexp', '^hook\\.'])
+  if (!result.isOk) return result.exitCode === CONFIG_NOT_FOUND_EXIT_CODE ? [] : undefined
+  const names = result.stdout
+    .split('\0')
+    .filter((key) => key.indexOf('.') !== key.lastIndexOf('.'))
+    .map((key) => key.slice(key.indexOf('.') + 1, key.lastIndexOf('.')))
+  // `-c key=value` は最初の `=` で切れるため、`=` を含む名前は指定できない
+  if (names.some((name) => name.includes('='))) return undefined
+  return [...new Set(names)].flatMap((name) => ['-c', `hook.${name}.enabled=false`])
+}
+
+/** hook が動きうるコマンド（push / update-ref）はこれを通す */
+async function gitWithoutHooks(cwd: string, args: string[]): Promise<boolean> {
+  const overrides = await disableConfiguredHooks(cwd)
+  return overrides !== undefined && (await git(cwd, [...overrides, ...args])).isOk
+}
 
 async function revParse(cwd: string, revision: string): Promise<string | undefined> {
   const result = await git(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', revision])
@@ -66,59 +94,31 @@ async function isBaseInUse(cwd: string, base: string): Promise<boolean> {
   return isHeldByOperation(cwd, base)
 }
 
-/** 何も変更せずに、いまマージできるかを調べる */
-export async function inspectMerge(cwd: string, base: string, headSha: string): Promise<MergeInspection> {
+export async function readLocalBase(cwd: string, base: string): Promise<string | undefined> {
+  return revParse(cwd, `refs/heads/${base}^{commit}`)
+}
+
+/** ref も作業ツリーも変えずに、いまマージできるかを調べる。マージ結果の tree も作る */
+export async function inspectMerge(cwd: string, base: string, baseSha: string, headSha: string): Promise<MergeInspection> {
   const blocked = (reason: string): MergeInspection => ({ isMergeable: false, reason })
-  const baseSha = await revParse(cwd, `refs/heads/${base}^{commit}`)
-  if (baseSha === undefined) return blocked(MERGE_BLOCKED_REASONS.noLocalBase)
-  if (await isBaseInUse(cwd, base)) return blocked(MERGE_BLOCKED_REASONS.baseInUse)
   const count = await git(cwd, ['rev-list', '--count', `${baseSha}..${headSha}`, '--'])
   if (!count.isOk || Number(count.stdout.trim()) === 0) return blocked(MERGE_BLOCKED_REASONS.noCommits)
   const remote = await readRemoteTip(cwd, base)
   if (!remote.isReadable) return blocked(MERGE_BLOCKED_REASONS.remoteUnreadable)
   // ローカルが先行していると未 push のコミットまで公開し、遅れ・分岐していると push が fast-forward にならない
   if (remote.sha !== baseSha) return blocked(MERGE_BLOCKED_REASONS.outOfSync)
-  return { isMergeable: true, baseSha }
+  const merged = await git(cwd, ['merge-tree', '--write-tree', '--no-messages', baseSha, headSha])
+  const treeSha = merged.stdout.split('\n')[0] ?? ''
+  // 古い git は tree を出さずに失敗する。終了コードだけで「衝突なし」「衝突」と判断しない
+  if (!COMMIT_SHA_PATTERN.test(treeSha)) return blocked(MERGE_BLOCKED_REASONS.unmergeable)
+  if (merged.exitCode === MERGE_TREE_CONFLICT_EXIT_CODE) return blocked(MERGE_BLOCKED_REASONS.conflict)
+  return merged.isOk ? { isMergeable: true, treeSha } : blocked(MERGE_BLOCKED_REASONS.unmergeable)
 }
 
-async function mergeIn(tempPath: string, input: MergeInput): Promise<MergeOutcome> {
-  const message = `Merge branch '${input.branch}' into ${input.base}`
-  const merged = await git(tempPath, ['merge', '--no-ff', '--no-edit', '-m', message, input.headSha])
-  if (!merged.isOk) {
-    const unmerged = await git(tempPath, ['diff', '--name-only', '--diff-filter=U'])
-    return { isMerged: false, failure: unmerged.stdout.trim() === '' ? 'merge_failed' : 'merge_conflict' }
-  }
-  const mergedSha = await revParse(tempPath, 'HEAD^{commit}')
-  // hook がコミットを足すなどして、確認した2つ以外のものができていたら公開しない
-  const isExpected =
-    mergedSha !== undefined &&
-    (await revParse(tempPath, `${mergedSha}^1`)) === input.baseSha &&
-    (await revParse(tempPath, `${mergedSha}^2`)) === input.headSha
-  return isExpected ? { isMerged: true, mergedSha } : { isMerged: false, failure: 'merge_failed' }
-}
-
-/** 一時 worktree の中で merge する。MERGE_HEAD も一時 worktree の git ディレクトリごと消える */
-async function mergeInTempWorktree(input: MergeInput): Promise<MergeOutcome> {
-  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_DIR_PREFIX))
-  const tempPath = path.join(tempRoot, 'worktree')
-  try {
-    const added = await git(input.cwd, ['worktree', 'add', '--detach', '--', tempPath, input.baseSha])
-    if (!added.isOk) return { isMerged: false, failure: 'merge_failed' }
-    return await mergeIn(tempPath, input)
-  } finally {
-    // --force はこの関数が作った一時 worktree にだけ使う（衝突した状態のままでも消すため）
-    await git(input.cwd, ['worktree', 'remove', '--force', '--', tempPath])
-    await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => console.warn('[finish] could not remove a temporary merge directory'))
-  }
-}
-
-async function advanceLocalBase(input: MergeInput, mergedSha: string): Promise<void> {
-  // merge 中に base が checkout されたら、作業ツリーと食い違わせないために進めない
-  const isSkipped =
-    (await isBaseInUse(input.cwd, input.base)) ||
-    !(await git(input.cwd, ['update-ref', `refs/heads/${input.base}`, mergedSha, input.baseSha])).isOk
-  // push は済んでいるので失敗にはしない。ユーザーは通常の pull で追いつける
-  if (isSkipped) console.warn('[finish] pushed the merge but left the local base branch unchanged')
+/** 使用中の base を進めると、その作業ツリーが逆向きの差分を持ったように見えるので触らない */
+async function advanceLocalBase(input: MergeInput, mergedSha: string): Promise<boolean> {
+  if (await isBaseInUse(input.cwd, input.base)) return false
+  return gitWithoutHooks(input.cwd, ['update-ref', `refs/heads/${input.base}`, mergedSha, input.baseSha])
 }
 
 export interface MergeInput {
@@ -127,16 +127,19 @@ export interface MergeInput {
   base: string
   baseSha: string
   headSha: string
+  /** inspectMerge が作ったマージ結果の tree */
+  treeSha: string
 }
 
 export async function mergeAndPush(input: MergeInput): Promise<MergeOutcome> {
-  const outcome = await mergeInTempWorktree(input)
-  if (!outcome.isMerged) return outcome
-  const pushed = await git(input.cwd, ['push', 'origin', `${outcome.mergedSha}:refs/heads/${input.base}`])
+  const message = `Merge branch '${input.branch}' into ${input.base}`
+  const committed = await git(input.cwd, ['commit-tree', input.treeSha, '-p', input.baseSha, '-p', input.headSha, '-m', message])
+  const mergedSha = committed.stdout.trim()
+  if (!committed.isOk || !COMMIT_SHA_PATTERN.test(mergedSha)) return { isMerged: false, failure: 'merge_failed' }
+  const isPushed = await gitWithoutHooks(input.cwd, ['push', '--no-verify', 'origin', `${mergedSha}:refs/heads/${input.base}`])
   // 応答だけが失われた（タイムアウトなど）場合は、リモートに届いていれば成功とする
-  if (!pushed.isOk && (await readRemoteTip(input.cwd, input.base)).sha !== outcome.mergedSha) {
+  if (!isPushed && (await readRemoteTip(input.cwd, input.base)).sha !== mergedSha) {
     return { isMerged: false, failure: 'push_failed' }
   }
-  await advanceLocalBase(input, outcome.mergedSha)
-  return outcome
+  return { isMerged: true, mergedSha, isLocalBaseUpdated: await advanceLocalBase(input, mergedSha) }
 }

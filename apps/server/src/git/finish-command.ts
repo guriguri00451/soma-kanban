@@ -6,6 +6,8 @@ const MAX_BUFFER_BYTES = 4 * 1024 * 1024
 export interface CommandResult {
   isOk: boolean
   stdout: string
+  /** プロセスが終了コードを返さなかった（起動失敗・タイムアウト）ときは undefined */
+  exitCode?: number
   /** コマンド自体が存在しない（ENOENT） */
   isMissing: boolean
 }
@@ -25,7 +27,8 @@ export function runCommand(command: string, args: string[], cwd: string): Promis
       },
       (error, stdout) => {
         const isMissing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
-        resolve({ isOk: !error, stdout: String(stdout), isMissing })
+        const code = error === null ? 0 : (error as { code?: unknown }).code
+        resolve({ isOk: !error, stdout: String(stdout), isMissing, exitCode: typeof code === 'number' ? code : undefined })
       },
     )
   })
