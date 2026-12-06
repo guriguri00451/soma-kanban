@@ -8,7 +8,7 @@
   let { task, stores, api }: TaskBodyProps = $props()
 
   const draft = $derived(reworkDraftFor(stores, task.id))
-  const canSend = $derived(!draft.isSending && draft.attachments.length > 0)
+  const canSend = $derived(!draft.isSending && draft.hasContent)
 
   let history = $state.raw<readonly TaskAnnotation[]>([])
   let hasHistoryError = $state(false)
@@ -30,7 +30,7 @@
     // IME の変換確定の Enter で送らない（Safari は isComposing が false のことがあるので keyCode も見る）
     if (event.isComposing || event.keyCode === 229) return
     event.preventDefault()
-    void draft.send(api)
+    void draft.send(api, task.id)
   }
 
   // object URL は表示している間だけ持つ
@@ -72,7 +72,7 @@
       {/each}
     </ul>
   {:else}
-    <p class="task-muted">成果物を開いて「差し戻しに添付」を押してください（書き込みなしでも添付できます）。</p>
+    <p class="task-muted">文章だけでも差し戻せます。画像を付けるときは、成果物を開いて「差し戻しに添付」を押してください。</p>
   {/if}
 
   <textarea
@@ -89,7 +89,7 @@
     <p class="task-error" role="alert">{draft.error}</p>
   {/if}
 
-  <button type="button" class="task-button primary send" data-testid="rework-send" disabled={!canSend} onclick={() => void draft.send(api)}>
+  <button type="button" class="task-button primary send" data-testid="rework-send" disabled={!canSend} onclick={() => void draft.send(api, task.id)}>
     {draft.isSending ? '送信中…' : '差し戻す'}
   </button>
 </section>

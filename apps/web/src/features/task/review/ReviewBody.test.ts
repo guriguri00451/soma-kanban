@@ -44,8 +44,8 @@ async function settle(): Promise<void> {
   flushSync()
 }
 
-async function render(history: TaskAnnotation[] = []) {
-  const harness = createTestStores({ ...createFixtures(), media: [media('m-1', 1), media('m-2', 2)] })
+async function render(history: TaskAnnotation[] = [], items: Media[] = [media('m-1', 1), media('m-2', 2)]) {
+  const harness = createTestStores({ ...createFixtures(), media: items })
   await loadAll(harness.stores)
   const getBlob = vi.fn(async (path: string) =>
     // jsdom の Blob には text() が無いので、本物の getBlob と同じく Response から作る
@@ -53,6 +53,9 @@ async function render(history: TaskAnnotation[] = []) {
   )
   const api = { ...harness.api, getBlob }
   const createAnnotation = vi.spyOn(api, 'createAnnotation').mockResolvedValue({ id: 'a-1' } as Annotation)
+  const createTaskFeedback = vi
+    .spyOn(api, 'createTaskFeedback')
+    .mockResolvedValue({ instruction: { id: 'i-1', comment: '', sentAt: '2026-01-01T09:00:00.000Z' } })
   const task = harness.stores.tasks.items.find((candidate) => candidate.id === TASK_ID)!
   const props = { task, stores: harness.stores, api, ws: createFakeWs() }
   const show = async () => {
@@ -64,7 +67,7 @@ async function render(history: TaskAnnotation[] = []) {
     unmount(component!)
     await show()
   }
-  return { createAnnotation, remount }
+  return { createAnnotation, createTaskFeedback, remount }
 }
 
 const byTestId = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
@@ -180,6 +183,44 @@ describe('review body: rework', () => {
     await click(byTestId('rework-toggle')!)
 
     expect(document.querySelector('[aria-label="送った指示の履歴"]')?.textContent).toContain('前の指示')
+  })
+})
+
+describe('review body: text-only rework', () => {
+  it('sends only the trimmed text for a task without any media', async () => {
+    const { createAnnotation, createTaskFeedback } = await render([], [])
+    await click(byTestId('rework-toggle')!)
+    await type('  余白を詰めて  ')
+
+    await click(byTestId('rework-send')!)
+
+    expect(createTaskFeedback.mock.calls).toEqual([[TASK_ID, { comment: '余白を詰めて' }]])
+    expect(createAnnotation).not.toHaveBeenCalled()
+    expect(textarea().value).toBe('')
+  })
+
+  it('does not send blank text', async () => {
+    const { createTaskFeedback } = await render()
+    await click(byTestId('rework-toggle')!)
+    await type(' \n\u3000')
+
+    await pressSend()
+
+    expect(byTestId('rework-send')!.disabled).toBe(true)
+    expect(createTaskFeedback).not.toHaveBeenCalled()
+  })
+
+  it('keeps the text and shows a fixed message when the send fails', async () => {
+    const { createTaskFeedback } = await render()
+    createTaskFeedback.mockRejectedValue(new Error('/private/path'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await click(byTestId('rework-toggle')!)
+    await type('直して')
+
+    await pressSend()
+
+    expect(textarea().value).toBe('直して')
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(MESSAGE_REWORK_FAILED)
   })
 })
 
