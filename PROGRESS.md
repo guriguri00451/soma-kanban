@@ -103,3 +103,5 @@
 | 2026-12-06 | N-003 再レビュー | Opus | 最終レビュー | 要修正（medium 1） | 未追跡 .gitattributes で衝突が消える/merge driver が動く→ N-003-fix2（--attr-source）を依頼。**別件の low（今回未対応・PR モードも同じ）**: リポジトリ設定を書き換えられると uploadpack/receivepack/sshCommand などで任意コマンドが動く |
 | 2026-12-06 | N-012d | Sonnet | - | fix1 依頼 | 削除の確認文を N-004 後の挙動に合わせる |
 | 2026-12-06 | N-012d 第2段階 | 指示役 | 第2段階 | 差し戻し | 第1段階は通過（web762）。長いブランチ名で「削除」ボタンが2行に折れる → fix2 依頼。確認文の表示は OK |
+| 2026-12-06 | N-003 完了処理 merge/PR | Sonnet/Opus | 第1段階・最終レビュー | completed | fix2 の差分は指示役が確認（回帰テストは修正前に失敗）、3回目の Opus は省略。統合の衝突は repos.ts の型 import（両方残した）。server1026・3回連続0失敗。git 2.43 以上が必要。**残る既知のリスク**: $GIT_DIR/info/attributes・core.attributesFile・リモート設定を書き換えられる場合のコマンド実行（PR モードも同様）、PR モードの pre-push |
+| 2026-12-06 | 負荷依存テスト | - | - | - | media.test.ts の並行差し戻し（225行、sessions 3件）が1回だけ失敗（N-003 のワーカー）。再発したら調査 |
