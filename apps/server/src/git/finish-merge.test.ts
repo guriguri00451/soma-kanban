@@ -164,6 +164,36 @@ describe('merge finish', () => {
     expect(state()).toEqual(before)
   })
 
+  it.each(['union', 'evil'])('ignores an untracked .gitattributes in the task worktree (merge=%s)', async (driver) => {
+    const marker = path.join(h.root, 'driver-ran')
+    git(repo, 'config', 'merge.evil.driver', `touch '${marker}'`)
+    commitFile(worktreeOf(), 'a.txt', 'from task\n')
+    git(repo, 'checkout', '-q', 'main')
+    commitFile(repo, 'a.txt', 'from base\n')
+    git(repo, 'push', '-q', 'origin', 'main')
+    git(repo, 'checkout', '-q', 'parking')
+    fs.writeFileSync(path.join(worktreeOf(), '.gitattributes'), `a.txt merge=${driver}\n`)
+    const { before, state } = snapshot()
+
+    expect((await preview()).body).toMatchObject({ canCreatePr: false, blockedReason: MERGE_BLOCKED_REASONS.conflict })
+    const res = await finish()
+
+    expect(res.body.error.message).toBe(MERGE_BLOCKED_REASONS.conflict)
+    expect(fs.existsSync(marker)).toBe(false)
+    expect(state()).toEqual(before)
+  })
+
+  it('pushes no tags even with push.followTags', async () => {
+    git(repo, 'config', 'push.followTags', 'true')
+    git(worktreeOf(), 'tag', '-a', '-m', 'tag', 'secret-tag')
+    await preview()
+
+    const res = await finish()
+
+    expect(res.status).toBe(200)
+    expect(git(remote, 'tag', '--list')).toBe('')
+  })
+
   it('keeps the local base and returns a fixed message when the push is rejected', async () => {
     fs.writeFileSync(path.join(remote, 'hooks', 'pre-receive'), '#!/bin/sh\necho "token=secret" >&2\nexit 1\n', { mode: 0o755 })
     await preview()

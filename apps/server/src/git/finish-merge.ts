@@ -17,7 +17,7 @@ export const MERGE_BLOCKED_REASONS = {
   remoteUnreadable: 'リモートの基準ブランチを確認できないためマージできません',
   outOfSync: '基準ブランチがリモートと一致しないためマージできません（fast-forward できるようにローカルとリモートを揃えてください）',
   conflict: 'マージが衝突するためマージできません。作業ブランチに基準ブランチを取り込んで解消してください',
-  unmergeable: 'マージできるか確認できないためマージできません（git 2.38 以上が必要です。共通の履歴が無いブランチもマージできません）',
+  unmergeable: 'マージできるか確認できないためマージできません（git 2.43 以上が必要です。共通の履歴が無いブランチもマージできません）',
 } as const
 
 export type MergeFailure = 'merge_failed' | 'push_failed'
@@ -36,8 +36,8 @@ const git = (cwd: string, args: string[]): Promise<CommandResult> =>
   runCommand('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], cwd)
 
 /**
- * git 2.54 以降の設定ベースの hook（`hook.<name>.command`）は core.hooksPath でも --no-verify でも止まらないので、
- * 名前ごとに無効化する。無効化できると言い切れないときは undefined（呼び出し側は何もしない）
+ * git 2.54 以降の設定ベースの hook（`hook.<name>.command`）は core.hooksPath では止まらず、--no-verify でも
+ * reference-transaction は動くので、名前ごとに無効化する。無効化できると言い切れないときは undefined（呼び出し側は何もしない）
  */
 async function disableConfiguredHooks(cwd: string): Promise<string[] | undefined> {
   const result = await git(cwd, ['config', '-z', '--name-only', '--get-regexp', '^hook\\.'])
@@ -107,7 +107,9 @@ export async function inspectMerge(cwd: string, base: string, baseSha: string, h
   if (!remote.isReadable) return blocked(MERGE_BLOCKED_REASONS.remoteUnreadable)
   // ローカルが先行していると未 push のコミットまで公開し、遅れ・分岐していると push が fast-forward にならない
   if (remote.sha !== baseSha) return blocked(MERGE_BLOCKED_REASONS.outOfSync)
-  const merged = await git(cwd, ['merge-tree', '--write-tree', '--no-messages', baseSha, headSha])
+  // 指定しないと属性を作業ツリーから読み、未追跡の .gitattributes で衝突が消えたり merge driver が動いたりする。
+  // 使えない git（2.43 より前）は失敗するので、下の判定で何もせずに止まる
+  const merged = await git(cwd, [`--attr-source=${baseSha}`, 'merge-tree', '--write-tree', '--no-messages', baseSha, headSha])
   const treeSha = merged.stdout.split('\n')[0] ?? ''
   // 古い git は tree を出さずに失敗する。終了コードだけで「衝突なし」「衝突」と判断しない
   if (!COMMIT_SHA_PATTERN.test(treeSha)) return blocked(MERGE_BLOCKED_REASONS.unmergeable)
@@ -136,7 +138,10 @@ export async function mergeAndPush(input: MergeInput): Promise<MergeOutcome> {
   const committed = await git(input.cwd, ['commit-tree', input.treeSha, '-p', input.baseSha, '-p', input.headSha, '-m', message])
   const mergedSha = committed.stdout.trim()
   if (!committed.isOk || !COMMIT_SHA_PATTERN.test(mergedSha)) return { isMerged: false, failure: 'merge_failed' }
-  const isPushed = await gitWithoutHooks(input.cwd, ['push', '--no-verify', 'origin', `${mergedSha}:refs/heads/${input.base}`])
+  const isPushed = await gitWithoutHooks(input.cwd, [
+    // 利用者の設定（push.followTags など）で、確認したマージ以外のもの（タグ・submodule）を送らない
+    'push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${mergedSha}:refs/heads/${input.base}`,
+  ])
   // 応答だけが失われた（タイムアウトなど）場合は、リモートに届いていれば成功とする
   if (!isPushed && (await readRemoteTip(input.cwd, input.base)).sha !== mergedSha) {
     return { isMerged: false, failure: 'push_failed' }
