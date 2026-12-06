@@ -132,4 +132,8 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_project_chat_entries_project ON project_chat_entries(project_id);
     `,
   },
+  {
+    version: 6,
+    sql: `ALTER TABLE projects ADD COLUMN finish_mode TEXT NOT NULL DEFAULT 'pr' CHECK (finish_mode IN ('pr','merge'));`,
+  },
 ]
