@@ -97,3 +97,4 @@
 | 2026-12-06 | 人間の決定 | 人間 | - | - | ① merge: base 使用中はリモートだけ更新 ② merge は hook を動かさない方式 ③ 新 UI に Play・タスク削除・セッション停止/追加を足す（N-012d）。手動の状態変更・分割表示・子一覧は足さない。**PR 経路の pre-push hook の穴は今回対象外で残る** |
 | 2026-12-06 | N-003-fix1 | Sonnet | - | dispatched | 元の N-003 ワーカーに依頼。完了後 Opus 再レビュー |
 | 2026-12-06 | N-012b の質問（指示の履歴） | 指示役 | - | - | 読み出し API が無いので、承認済みの仮定2に沿って GET /api/tasks/:id/annotations を N-012b に追加（範囲拡大） |
+| 2026-12-06 | N-012b レビュー画面 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test(server1001・web744)/build 通過。`#/p/p-site/tasks/t/t-7` 1280px で成果物・OK・差し戻し欄と履歴を確認。GET /api/tasks/:id/annotations を追加。**制約**: 差し戻しは画像の添付が必須（文章だけは不可、旧 UI と同じ API）、複数添付は1枚ずつ別の指示になる、履歴は差し戻し API で送った分だけ。実サーバ・実エージェントは未確認 |
