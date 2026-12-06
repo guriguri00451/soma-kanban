@@ -5,19 +5,26 @@
   import type { SubmitResult } from '../board/NewTaskDialog.svelte'
   import { TASK_STATUS_LABELS, taskStatus } from '../tasks/task-status'
   import type { TaskBodyProps } from './body-props'
+  import DeleteTaskDialog from './DeleteTaskDialog.svelte'
   import DoneBody from './DoneBody.svelte'
+  import PlaySection from './PlaySection.svelte'
   import { appendLogLine } from './progress-log'
   import PromptSection from './PromptSection.svelte'
   import { reworkDraftFor } from './review/rework-draft.svelte'
   import ReworkPanel from './review/ReworkPanel.svelte'
   import ReviewBody from './ReviewBody.svelte'
   import RunningBody from './RunningBody.svelte'
+  import SessionsSection from './SessionsSection.svelte'
   import TerminalSection from './TerminalSection.svelte'
   import TodoBody from './TodoBody.svelte'
   import WaitingBody from './WaitingBody.svelte'
 
   // 呼び出し側がタスクごとに作り直す前提（{#key task.id}）。ここの状態は別のタスクへ持ち越さない
-  let { task, stores, api, ws }: TaskBodyProps = $props()
+  interface Props extends TaskBodyProps {
+    onDeleted: (taskId: string) => void
+  }
+
+  let { task, stores, api, ws, onDeleted }: Props = $props()
 
   const services = $derived({ task, stores, api, ws })
   const status = $derived(
@@ -35,6 +42,13 @@
   })
 
   let isEditing = $state(false)
+  let isConfirmingDelete = $state(false)
+
+  // AI が足した子タスクはストアに無いことがある。確認ダイアログの件数を正しくするため取り直してから開く
+  async function openDeleteDialog(): Promise<void> {
+    await stores.tasks.load()
+    isConfirmingDelete = true
+  }
 
   // 親の AI が概要に計画を書いても画面のストアには届かないので、開く前に取り直す。古い概要のまま保存すると計画が消えるため
   async function openEditor(): Promise<void> {
@@ -63,6 +77,7 @@
       <span class="branch" data-testid="task-pane-branch" title={task.branch}>{task.branch}</span>
     {/if}
     <button type="button" class="task-button edit" data-testid="task-edit" onclick={openEditor}>編集</button>
+    <button type="button" class="task-button" data-testid="task-delete" onclick={openDeleteDialog}>削除</button>
   </div>
 </header>
 
@@ -85,10 +100,21 @@
     <DoneBody {...services} />
   {/if}
 
+  <!-- 状態が変わっても起動中のプレビューが作り直されないよう、状態ごとの中身の外に置く -->
+  {#if status !== 'todo'}
+    <PlaySection {...services} />
+  {/if}
+
+  <SessionsSection {...services} isDone={status === 'done'} />
+
   {#if status !== 'todo'}
     <TerminalSection {...services} />
   {/if}
 </div>
+
+{#if isConfirmingDelete}
+  <DeleteTaskDialog {task} {stores} {onDeleted} onClose={() => (isConfirmingDelete = false)} />
+{/if}
 
 {#if isEditing}
   <EditTaskDialog {task} onSubmit={updateTask} attachments={{ api, store: stores.attachments }} onClose={() => (isEditing = false)} />
