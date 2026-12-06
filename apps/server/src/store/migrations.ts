@@ -136,4 +136,17 @@ export const migrations: Migration[] = [
     version: 6,
     sql: `ALTER TABLE projects ADD COLUMN finish_mode TEXT NOT NULL DEFAULT 'pr' CHECK (finish_mode IN ('pr','merge'));`,
   },
+  {
+    version: 7,
+    // 文章だけの差し戻し。annotations は media_id・rendered_path が NOT NULL なので、作り直さず別の表にする
+    sql: `
+      CREATE TABLE task_instructions (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        comment TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_task_instructions_task ON task_instructions(task_id);
+    `,
+  },
 ]

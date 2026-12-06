@@ -400,6 +400,32 @@ describe('migrations', () => {
     store = openStore({ home })
   })
 
+  it('upgrades a v6 database keeping sent annotations and lists them with new text instructions', () => {
+    store.close()
+    const upgradeHome = path.join(home, 'upgrade-v6')
+    const v6 = openDatabase(upgradeHome, migrations.filter((m) => m.version <= 6))
+    v6.exec(`INSERT INTO projects (id, name, path, source) VALUES ('p', 'p', '/p', 'manual');
+      INSERT INTO tasks (id, project_id, title, column_name, position, created_at, updated_at)
+      VALUES ('t', 'p', 'old', 'review', 0, 'x', 'x');
+      INSERT INTO media (id, task_id, kind, source, path, created_at) VALUES ('m', 't', 'image', 'agent', '/m.png', 'x');
+      INSERT INTO annotations (id, media_id, strokes, comment, rendered_path, sent_at)
+      VALUES ('a', 'm', '[]', 'old comment', '/r.png', '2026-01-01T00:00:00.000Z')`)
+    v6.close()
+    const upgraded = openStore({ home: upgradeHome })
+    try {
+      const added = upgraded.annotations.createSentInstruction('t', 'new comment')
+      expect(upgraded.annotations.listSentByTask('t')).toEqual([
+        { id: 'a', mediaId: 'm', comment: 'old comment', sentAt: '2026-01-01T00:00:00.000Z' },
+        added,
+      ])
+      upgraded.tasks.delete('t')
+      expect(upgraded.annotations.listSentByTask('t')).toEqual([])
+    } finally {
+      upgraded.close()
+    }
+    store = openStore({ home })
+  })
+
   it('fails with a clear message when the database is newer than the code', () => {
     store.close()
     const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')

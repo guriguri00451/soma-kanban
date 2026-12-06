@@ -5,6 +5,7 @@ import {
   API_PATHS,
   type CreateAnnotationRequest,
   type CreateAnnotationResponse,
+  type CreateTaskFeedbackResponse,
   type ListMediaResponse,
   type ListTaskAnnotationsResponse,
   type Stroke,
@@ -182,6 +183,17 @@ export function registerMediaRoutes(app: Hono<AppEnv>, services: AppServices): v
   })
 
   app.get(API_PATHS.mediaFile(':id'), (c) => serveMediaFile(c, services, pathId(c, 'メディア')))
+
+  app.post(API_PATHS.taskFeedback(':id'), async (c) => {
+    const taskId = pathId(c, 'タスク')
+    const comment = stringField(await readJsonBody(c), 'comment', { max: MAX_COMMENT_LENGTH })
+    try {
+      const { instruction, startedSessionId } = await feedback.sendText(taskId, comment)
+      return created(c, { instruction, ...(startedSessionId && { startedSessionId }) } satisfies CreateTaskFeedbackResponse)
+    } catch (error) {
+      throw toApiError(error)
+    }
+  })
 
   app.post(API_PATHS.annotations, async (c) => {
     const request = parseAnnotationRequest(await readJsonBody(c))

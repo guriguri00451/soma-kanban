@@ -62,6 +62,7 @@ export const API_PATHS = {
   mediaFile: (mediaId: string) => `/api/media/${mediaId}/file`,
   annotations: '/api/annotations',
   taskAnnotations: (taskId: string) => `/api/tasks/${taskId}/annotations`,
+  taskFeedback: (taskId: string) => `/api/tasks/${taskId}/feedback`,
 
   hook: (event: HookEvent) => `/api/hooks/${event}`,
 
@@ -265,8 +266,18 @@ export type CreateAnnotationResponse = {
   startedSessionId?: string
 }
 
-/** 送った差し戻しの 1 件。renderedPath はサーバの絶対パスなので含めない */
-export type TaskAnnotation = Pick<Annotation, 'id' | 'mediaId' | 'frameMs' | 'comment'> & { sentAt: string }
+/** 送った差し戻しの 1 件。renderedPath はサーバの絶対パスなので含めない。文章だけの差し戻しには mediaId が無い */
+export type TaskAnnotation = Pick<Annotation, 'id' | 'frameMs' | 'comment'> & { mediaId?: string; sentAt: string }
+
+/** POST /api/tasks/:id/feedback（画像なしの文章だけの差し戻し） */
+export interface CreateTaskFeedbackRequest {
+  comment: string
+}
+export interface CreateTaskFeedbackResponse {
+  instruction: TaskAnnotation
+  /** CreateAnnotationResponse と同じ意味 */
+  startedSessionId?: string
+}
 
 /** GET /api/tasks/:id/annotations（送信が古い順） */
 export type ListTaskAnnotationsResponse = { annotations: TaskAnnotation[] }

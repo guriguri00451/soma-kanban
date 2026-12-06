@@ -211,6 +211,22 @@ describe('annotations (feedback)', () => {
       expect(delay).toBeGreaterThanOrEqual(launchTiming.quietMs - 30)
     })
 
+    it('shares one launch between text-only and image feedback sent concurrently', async () => {
+      await startFinishedSession(readingRun())
+      const media = await seedMedia()
+      const responses = await Promise.all([
+        h.call('POST', API_PATHS.taskFeedback(taskId), { body: { comment: '文章の指示' } }),
+        h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: '画像の指示' }) }),
+      ])
+      expect(responses.map((r) => r.status)).toEqual([201, 201])
+      expect(responses.filter((r) => r.body.startedSessionId !== undefined)).toHaveLength(1)
+      expect(sessionCount()).toBe(2)
+      await expect.poll(() => {
+        const text = fs.existsSync(received) ? fs.readFileSync(received, 'utf8') : ''
+        return ['文章の指示', '画像の指示'].every((comment) => text.includes(comment))
+      }).toBe(true)
+    })
+
     it('fails every concurrent request with 409 when the new session exits right away, leaving no png, session or card move', async () => {
       await startFinishedSession("console.log('boom'); process.exit(3)")
       const media = await seedMedia()
@@ -314,6 +330,36 @@ describe('annotations (feedback)', () => {
     expect(res.status).toBe(400)
     expect(JSON.stringify(res.body)).not.toContain(h.root)
     expect(fs.readdirSync(outside)).toEqual([])
+  })
+})
+
+describe('text-only feedback', () => {
+  const post = (comment: unknown, options: Record<string, unknown> = {}) =>
+    h.call('POST', API_PATHS.taskFeedback(taskId), { body: { comment }, ...options })
+
+  it('sends to the PTY for a task without media and shows up in the history', async () => {
+    await startLongSession()
+    const res = await post('余白を詰めて')
+
+    expect(res.status).toBe(201)
+    expect(res.body.instruction).toMatchObject({ comment: '余白を詰めて' })
+    expect((await h.call('GET', API_PATHS.taskAnnotations(taskId))).body.annotations).toEqual([res.body.instruction])
+  })
+
+  it.each([['blank', '  \n '], ['too long', 'a'.repeat(10_001)], ['NUL', 'a\0b'], ['not a string', 1]])(
+    'answers 400 for a %s comment', async (_label, comment) => {
+      expect((await post(comment)).status).toBe(400)
+    })
+
+  it('answers 409 when there is no session to restart', async () => {
+    const res = await post('x')
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('session_not_running')
+  })
+
+  it('answers 404 for an unknown task and 401 without a token', async () => {
+    expect((await h.call('POST', API_PATHS.taskFeedback('nope'), { body: { comment: 'x' } })).status).toBe(404)
+    expect((await post('x', { token: null })).status).toBe(401)
   })
 })
 
