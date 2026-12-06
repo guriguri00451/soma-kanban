@@ -12,12 +12,14 @@
 
   let isOpen = $state(false)
 
-  const isRunning = $derived(['starting', 'ready'].includes(stores.play.stateFor(task.id).status))
+  const isActive = () => ['starting', 'ready'].includes(stores.play.stateFor(task.id).status)
+  const isRunning = $derived(isActive())
 
   // 別のタスクから戻ったとき、起動したままの Play は開いて見せる（停止の操作がパネル内にしか無いため）
   onMount(async () => {
     await stores.play.load(task.id)
-    if (isRunning) isOpen = true
+    // 応答の前に部品が壊れることがあるので、derived は読まない
+    if (isActive()) isOpen = true
   })
 </script>
 
