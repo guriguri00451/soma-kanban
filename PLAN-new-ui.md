@@ -61,6 +61,14 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 完成の条件: 共通の条件。一時ディレクトリの bare リポジトリを remote にした結合テストで、merge 成功・衝突・base を他の worktree が使用中、の3つを確認する
 - 依存: N-001、N-002（`migrations.ts` が重なるため）
 
+### N-004 サーバ: タスク削除の順序（2026-12-06 人間の決定で追加。Opus レビュー対象: データ削除）
+- 種類: logic
+- やること: `DELETE /api/tasks/:id` は、実行中のセッションを止めてから worktree を消す。未コミットの変更がある場合は、今と同じく何も止めず何も消さずに拒否する
+- 触ってよいファイル: `apps/server/src/http/routes/tasks.ts`・`apps/server/src/git/worktree.ts`・`apps/server/src/sessions/**` の最小限（＋テスト）
+- 完成の条件: 共通の条件。順序・未コミット時の拒否・停止に失敗した場合（worktree を消さない）のテスト。server のテストを3回連続で失敗0
+- 依存: なし
+- 状態: dispatched
+
 ### N-010 web: 3列の土台と画面遷移
 - 種類: ui
 - やること: `App.svelte` を3列（左: プロジェクトの縦タブ / 中: プロジェクト / 右: タスク）に作り直す。URL ハッシュ `#/p/<projectId|all>/<tasks|chat>[/t/<taskId>]` と状態を同期する純粋関数（`features/shell/nav.ts`）とテスト。中と右は、この後のタスクが差し込む空の部品（`ProjectPane.svelte` のタブ、`TaskPane.svelte`）を置く。ヘッダー（設定・通知センター・テーマ）は上に残す。通知のクリックで、そのタスクのプロジェクトとタスクを開く。**App から Flow・Board・Battle・横パネルの描画を外す**（ファイルの削除は N-020）
@@ -101,6 +109,14 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 依存: N-012b
 - 状態: pending
 
+### N-012e 文章だけの差し戻し（2026-12-06 人間の決定で追加。Opus レビュー対象: 外部入力を PTY へ流す）
+- 種類: ui
+- やること: 画像を添付せずに文章だけで差し戻せるようにする。サーバに API を足し（今の `FeedbackService` の送信・セッション起動・排他の経路を使い、入力の無害化を緩めない）、送った指示は履歴にも残す。画面は添付なしでも送れるようにする
+- 触ってよいファイル: `packages/shared/src/**`、`apps/server/src/review/feedback.ts`・`http/routes/media.ts`・`store/**`（＋テスト）、`apps/web/src/features/task/review/**` と必要最小限の dev モック
+- 完成の条件: 共通の条件。server のテストを3回連続で失敗0
+- 依存: N-012b、N-003（migration の番号のため）
+- 状態: pending
+
 ### N-012c web: 完了処理（merge / PR）とプロジェクト設定
 - 種類: ui
 - やること: OK の後に出す完了処理（`DoneScreen` の確認・実行を `features/task/finish/` に移し、mode で文言とボタンを変える: 「PR を作る」/「base にマージする」）。完了したタスクには結果（PR の URL、またはマージ先とコミット）。設定の `ProjectsSection` に完了処理のモードの選択を足す。中の見出しにモードを出す（モックの「完了処理: PR」）
@@ -122,7 +138,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - やること: `features/flow`・`features/board`（`NewTaskDialog`・`EditTaskDialog` など流用中のものは `features/tasks` へ移す）・`features/battle`・横パネル用の `PlayPanel` / `ReviewPanel` / `TerminalPanel` のうち、どこからも使われていないものと、そのテスト・dev ハーネス・`view-mode` 設定を削除する。参照が残らないことを `rg` で確認
 - 触ってよいファイル: `apps/web/src/**`（削除と import の付け替えだけ。挙動を変えない）
 - 完成の条件: 共通の条件。`npm run build` の出力に削除したモジュールが含まれない
-- 依存: N-011、N-012c、N-012d、N-013
+- 依存: N-011、N-012c、N-012d、N-012e、N-013
 
 ### N-021 E2E を新 UI に合わせる
 - 種類: logic
