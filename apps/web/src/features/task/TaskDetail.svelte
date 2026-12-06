@@ -152,8 +152,13 @@
     white-space: nowrap;
   }
 
-  .edit {
+  /* 長いブランチ名があるときに縮むのはブランチ名だけにする。ボタンが縮むと文字が途中で折れる */
+  .meta :global(.task-button) {
     flex: none;
+    white-space: nowrap;
+  }
+
+  .edit {
     margin-left: auto;
   }
 
