@@ -105,3 +105,5 @@
 | 2026-12-06 | N-012d 第2段階 | 指示役 | 第2段階 | 差し戻し | 第1段階は通過（web762）。長いブランチ名で「削除」ボタンが2行に折れる → fix2 依頼。確認文の表示は OK |
 | 2026-12-06 | N-003 完了処理 merge/PR | Sonnet/Opus | 第1段階・最終レビュー | completed | fix2 の差分は指示役が確認（回帰テストは修正前に失敗）、3回目の Opus は省略。統合の衝突は repos.ts の型 import（両方残した）。server1026・3回連続0失敗。git 2.43 以上が必要。**残る既知のリスク**: $GIT_DIR/info/attributes・core.attributesFile・リモート設定を書き換えられる場合のコマンド実行（PR モードも同様）、PR モードの pre-push |
 | 2026-12-06 | 負荷依存テスト | - | - | - | media.test.ts の並行差し戻し（225行、sessions 3件）が1回だけ失敗（N-003 のワーカー）。再発したら調査 |
+| 2026-12-06 | N-004 削除の順序 | Sonnet/Opus | 第1段階・最終レビュー | completed | server1035 を3回0失敗。Opus: high なし。残り: **POST /api/worktrees/cleanup と孤児掃除が status.showUntrackedFiles=no だと未追跡ファイルごと消す（以前からの問題・再現済み）**、Play は停止タイムアウトを検知できない、locked/submodule は停止後に拒否 |
+| 2026-12-06 | N-012d 最終レビュー | Opus | 最終レビュー | 要修正（文言） | 削除ダイアログの注記を直す fix3 を依頼 |
