@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ProgressEntry } from '../../../lib/stores/progress.svelte'
+import type { ProgressEntry } from '../../lib/stores/progress.svelte'
 import { APPROVAL_RULES, approvalInput, resolveApprovalKeys } from './approval'
 
 const CLAUDE_QUESTION = 'Do you want to make this edit to src/a.ts?'

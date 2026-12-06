@@ -1,17 +1,18 @@
 <script lang="ts">
+  import TaskDetail from '../task/TaskDetail.svelte'
   import type { TaskPaneProps } from './pane-props'
 
-  // N-012a が状態ごとの中身を足す。それまでは見出しだけ出して、どのタスクを開いたかを示す
-  let { stores, taskId }: TaskPaneProps = $props()
+  let { stores, api, ws, taskId }: TaskPaneProps = $props()
 
   const task = $derived(stores.tasks.items.find((item) => item.id === taskId))
 </script>
 
 <section class="pane" aria-label="タスク">
   {#if task}
-    <header class="head">
-      <h2 data-testid="task-pane-title">{task.title}</h2>
-    </header>
+    <!-- 前のタスクのターミナル・入力中の内容・エラーを持ち越さないよう、タスクごとに作り直す -->
+    {#key task.id}
+      <TaskDetail {task} {stores} {api} {ws} />
+    {/key}
   {:else}
     <p class="guide" data-testid="task-pane-guide">タスクを選ぶと、ここに中身が出ます。</p>
   {/if}
@@ -27,17 +28,6 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--window-frame);
     overflow: auto;
-  }
-
-  .head {
-    padding: var(--space-3) var(--space-4);
-    border-bottom: var(--border-width) solid var(--color-border);
-  }
-
-  h2 {
-    margin: 0;
-    font-size: var(--font-size-lg);
-    overflow-wrap: anywhere;
   }
 
   .guide {
