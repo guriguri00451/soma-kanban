@@ -135,7 +135,7 @@ describe('task pane: delete', () => {
   })
 
   it.each([
-    ['a task with a worktree', 't-4', ['worktree のフォルダ', '/tmp/wt/title'], ['task/add-a-title-screen']],
+    ['a task with a worktree', 't-4', ['worktree はフォルダごと削除', 'git が無視しているファイルも消えます', '/tmp/wt/title'], ['task/add-a-title-screen']],
     ['a task without a worktree', 't-1', ['タスクと説明'], ['プロジェクトのフォルダの中のファイル']],
   ])('lists what is removed and kept for %s', async (_name, taskId, removed, kept) => {
     await open(taskId)
@@ -144,6 +144,15 @@ describe('task pane: delete', () => {
 
     for (const text of removed) expect(byTestId('delete-removed')!.textContent).toContain(text)
     for (const text of kept) expect(byTestId('delete-kept')!.textContent).toContain(text)
+  })
+
+  it('says that running sessions are stopped and that uncommitted changes refuse the whole delete', async () => {
+    await open('t-4')
+
+    await click('task-delete')
+
+    expect(dialog()!.textContent).toContain('実行中のセッションと Play は停止します（実行中でも削除できます）')
+    expect(dialog()!.textContent).toContain('未コミットの変更があると削除は拒否され、何も止めず、何も消しません')
   })
 
   it('counts the child tasks that stay', async () => {

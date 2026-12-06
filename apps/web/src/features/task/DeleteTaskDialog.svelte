@@ -48,7 +48,7 @@
   }
 </script>
 
-<!-- 内容はサーバの DELETE /api/tasks/:id の挙動。サーバを変えたらここも直す -->
+<!-- 内容はサーバの DELETE /api/tasks/:id の挙動（停止してから worktree を消す。N-004）。サーバを変えたらここも直す -->
 <div class="backdrop" role="presentation">
   <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-task-title" use:modal={{ onClose: close }}>
     <h2 id="delete-task-title">タスクを削除しますか？</h2>
@@ -60,7 +60,7 @@
       <li>セッションの履歴とログ、成果物と赤ペン指示の記録</li>
       {#if task.worktreePath}
         <li>
-          worktree のフォルダ（git が無視しているファイルも含む）
+          未コミットの変更が無ければ、worktree はフォルダごと削除します（git が無視しているファイルも消えます）
           <span class="path">{task.worktreePath}</span>
         </li>
       {/if}
@@ -68,7 +68,7 @@
 
     <h3>止まるもの</h3>
     <ul>
-      <li>このタスクの実行中のセッションと Play</li>
+      <li>このタスクの実行中のセッションと Play は停止します（実行中でも削除できます）</li>
     </ul>
 
     <h3>残るもの</h3>
@@ -87,7 +87,7 @@
 
     {#if task.worktreePath}
       <p class="note">
-        未コミットの変更があるなど worktree を削除できないときは、タスクを削除せず、セッションも止めません。管理フォルダの外にある worktree は残ります。
+        worktree に未コミットの変更があると削除は拒否され、何も止めず、何も消しません。管理フォルダの外にある worktree は残ります。
       </p>
     {/if}
 
