@@ -146,13 +146,14 @@ describe('task pane: delete', () => {
     for (const text of kept) expect(byTestId('delete-kept')!.textContent).toContain(text)
   })
 
-  it('says that running sessions are stopped and that uncommitted changes refuse the whole delete', async () => {
+  it('says that running sessions are stopped and when an aborted delete has already stopped them', async () => {
     await open('t-4')
 
     await click('task-delete')
 
     expect(dialog()!.textContent).toContain('実行中のセッションと Play は停止します（実行中でも削除できます）')
-    expect(dialog()!.textContent).toContain('未コミットの変更があると削除は拒否され、何も止めず、何も消しません')
+    expect(dialog()!.textContent).toContain('削除前に worktree に未コミットの変更があれば、何も止めずに削除を中止します')
+    expect(dialog()!.textContent).toContain('セッションと Play を止めたうえで削除を中止します（タスクと worktree は残ります）')
   })
 
   it('counts the child tasks that stay', async () => {
