@@ -8,6 +8,8 @@
   import DoneBody from './DoneBody.svelte'
   import { appendLogLine } from './progress-log'
   import PromptSection from './PromptSection.svelte'
+  import { reworkDraftFor } from './review/rework-draft.svelte'
+  import ReworkPanel from './review/ReworkPanel.svelte'
   import ReviewBody from './ReviewBody.svelte'
   import RunningBody from './RunningBody.svelte'
   import TerminalSection from './TerminalSection.svelte'
@@ -21,6 +23,9 @@
   const status = $derived(
     taskStatus(task, stores.sessions.forTask(task.id), stores.progress.entryFor(task.id)?.permission === true),
   )
+
+  // 差し戻しは 1 件届いた時点でレビュー待ちを抜ける。残りの失敗が画面から消えないようにする
+  const rework = $derived(reworkDraftFor(stores, task.id))
 
   // 状態が実行中⇔許可待ちを行き来しても消えないように、ログは中身の部品ではなくここで持つ
   let logLines = $state.raw<readonly string[]>([])
@@ -64,6 +69,10 @@
 <div class="body">
   <PromptSection {...services} />
 
+  {#if status !== 'review' && rework.error}
+    <ReworkPanel {...services} />
+  {/if}
+
   {#if status === 'todo'}
     <TodoBody {...services} />
   {:else if status === 'running'}
@@ -76,7 +85,7 @@
     <DoneBody {...services} />
   {/if}
 
-  {#if status === 'running' || status === 'waiting'}
+  {#if status !== 'todo'}
     <TerminalSection {...services} />
   {/if}
 </div>
