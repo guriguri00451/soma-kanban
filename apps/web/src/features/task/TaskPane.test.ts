@@ -95,7 +95,7 @@ describe('task pane: content per status', () => {
     ['t-1', { ...nothing, status: '未着手', run: true }],
     ['t-6', { ...nothing, status: '実行中', now: true, log: true, terminal: true }],
     ['t-5', { ...nothing, status: '許可待ち', approval: true, terminal: true }],
-    ['t-7', { ...nothing, status: 'レビュー待ち' }],
+    ['t-7', { ...nothing, status: 'レビュー待ち', terminal: true }],
     ['t-9', { ...nothing, status: '完了' }],
   ])('shows the parts of %s', async (taskId, expected) => {
     await open(taskId)

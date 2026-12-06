@@ -6,6 +6,7 @@ import {
   type CreateAnnotationRequest,
   type CreateAnnotationResponse,
   type ListMediaResponse,
+  type ListTaskAnnotationsResponse,
   type Stroke,
 } from '@soma-kanban/shared'
 import { openWithin, OutsideRootError } from '../../review/safe-open.js'
@@ -173,6 +174,11 @@ export function registerMediaRoutes(app: Hono<AppEnv>, services: AppServices): v
   app.get(API_PATHS.taskMedia(':id'), (c) => {
     const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
     return c.json<ListMediaResponse>({ media: store.media.list({ taskId: task.id }) })
+  })
+
+  app.get(API_PATHS.taskAnnotations(':id'), (c) => {
+    const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
+    return c.json<ListTaskAnnotationsResponse>({ annotations: store.annotations.listSentByTask(task.id) })
   })
 
   app.get(API_PATHS.mediaFile(':id'), (c) => serveMediaFile(c, services, pathId(c, 'メディア')))

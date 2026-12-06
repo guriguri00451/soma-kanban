@@ -317,6 +317,44 @@ describe('annotations (feedback)', () => {
   })
 })
 
+describe('annotation history', () => {
+  const sendTo = async (mediaId: string, comment: string, overrides: Record<string, unknown> = {}) =>
+    expect((await h.call('POST', API_PATHS.annotations, { body: annotationBody(mediaId, { comment, ...overrides }) })).status).toBe(201)
+
+  it('lists only the sent annotations of the task, oldest first, without server paths', async () => {
+    await startLongSession()
+    const media = await seedMedia()
+    await sendTo(media.id, '一回目')
+    await sendTo(media.id, '二回目', { frameMs: 1500 })
+    // 送信前（sent_at なし）の行は履歴に出さない
+    h.services.store.annotations.create({ mediaId: media.id, strokes: [], comment: '未送信', renderedPath: '/secret/x.png' })
+
+    const res = await h.call('GET', API_PATHS.taskAnnotations(taskId))
+
+    expect(res.status).toBe(200)
+    expect(res.body.annotations).toEqual([
+      { id: expect.any(String), mediaId: media.id, comment: '一回目', sentAt: expect.any(String) },
+      { id: expect.any(String), mediaId: media.id, frameMs: 1500, comment: '二回目', sentAt: expect.any(String) },
+    ])
+  })
+
+  it('does not include annotations of another task', async () => {
+    await startLongSession()
+    await sendTo((await seedMedia()).id, '指摘')
+    const otherId = (await h.call('POST', API_PATHS.tasks, { body: { projectId, title: 'other' } })).body.task.id
+
+    expect((await h.call('GET', API_PATHS.taskAnnotations(otherId))).body.annotations).toEqual([])
+  })
+
+  it('answers 404 for an unknown task', async () => {
+    expect((await h.call('GET', API_PATHS.taskAnnotations('nope'))).status).toBe(404)
+  })
+
+  it('requires authentication', async () => {
+    expect((await h.call('GET', API_PATHS.taskAnnotations(taskId), { token: null })).status).toBe(401)
+  })
+})
+
 describe('review lifecycle wiring', () => {
   it('imports a file the agent drops into SOMA_REVIEW_DIR and publishes media:added', async () => {
     const script = `require('fs').writeFileSync(require('path').join(process.env.SOMA_REVIEW_DIR, 'x.png'), Buffer.from('${PNG_BASE64}', 'base64')); setInterval(() => {}, 1000)`
