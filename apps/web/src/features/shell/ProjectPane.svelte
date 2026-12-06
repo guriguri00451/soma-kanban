@@ -12,14 +12,18 @@
 
   let { stores, api, ws, projectId, selectedTaskId, onSelectTask, tab, onSelectTab }: Props = $props()
 
-  const projectName = $derived(
-    projectId === null ? 'すべて' : (stores.projects.items.find((project) => project.id === projectId)?.name ?? projectId),
-  )
+  const project = $derived(stores.projects.items.find((candidate) => candidate.id === projectId))
+  const projectName = $derived(projectId === null ? 'すべて' : (project?.name ?? projectId))
 </script>
 
 <section class="pane" aria-label="プロジェクト">
   <header class="head">
-    <h2>{projectName}</h2>
+    <div class="title">
+      <h2>{projectName}</h2>
+      {#if project}
+        <span class="finish-mode" data-testid="project-finish-mode">完了処理: {project.finishMode === 'merge' ? 'merge' : 'PR'}</span>
+      {/if}
+    </div>
     <div role="tablist" class="tabs" aria-label="プロジェクトの表示">
       {#each PROJECT_TABS as entry (entry)}
         <button
@@ -68,8 +72,22 @@
     border-bottom: var(--border-width) solid var(--color-border);
   }
 
+  .title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    margin-bottom: var(--space-2);
+  }
+
+  .finish-mode {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
   h2 {
-    margin: 0 0 var(--space-2);
+    min-width: 0;
+    margin: 0;
     font-size: var(--font-size-lg);
     overflow-wrap: anywhere;
   }

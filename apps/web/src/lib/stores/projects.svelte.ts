@@ -1,4 +1,4 @@
-import type { Project } from '@soma-kanban/shared'
+import type { FinishMode, Project } from '@soma-kanban/shared'
 import type { ApiClient } from '../api/client'
 import type { ApiError } from '../api/client'
 import { toApiError } from './errors'
@@ -42,6 +42,16 @@ export class ProjectsStore {
       this.lastError = null
       // 隠したプロジェクトを選択したままだと、選択肢に無いのにボードだけ絞り込まれた状態になる
       if (!isActive && this.selectedProjectId === projectId) this.selectedProjectId = null
+    } catch (error) {
+      this.lastError = toApiError(error)
+    }
+  }
+
+  async setFinishMode(projectId: string, finishMode: FinishMode): Promise<void> {
+    try {
+      const updated = await this.#api.updateProject(projectId, { finishMode })
+      this.items = this.items.map((project) => (project.id === updated.id ? updated : project))
+      this.lastError = null
     } catch (error) {
       this.lastError = toApiError(error)
     }

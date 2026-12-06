@@ -28,9 +28,12 @@
   // svelte-ignore state_referenced_locally
   const stores = givenStores ?? createStores({ api, ws })
 
-  // ?mock&finish=ok|no-gh|mismatch|already-done|slow で 完了処理の各シナリオを確認する（dev のみ）。
+  // ?mock&finish=<シナリオ> で完了処理の各シナリオを確認する（dev のみ）。
   // main.ts は触らず、fetch の差し替えが済むまで 右の列を描かないことで、初回のプレビュー取得が素通りしないようにする
-  const FINISH_SCENARIOS = ['ok', 'no-gh', 'mismatch', 'already-done', 'slow'] as const
+  const FINISH_SCENARIOS = [
+    'ok', 'no-gh', 'mismatch', 'already-done', 'slow',
+    'merge', 'merge-pull', 'merge-mismatch', 'merge-blocked', 'merge-failed',
+  ] as const
   const finishScenario = (() => {
     if (!import.meta.env.DEV) return undefined
     const params = new URLSearchParams(location.search)
@@ -39,8 +42,9 @@
   })()
   let isFinishMockReady = $state(finishScenario === undefined)
   if (finishScenario !== undefined) {
-    void import('./dev/mock-api').then(({ installFinishMock }) => {
-      installFinishMock(finishScenario)
+    void import('./dev/mock-finish').then(async ({ installFinishMock }) => {
+      await installFinishMock(finishScenario)
+      await stores.projects.load()
       isFinishMockReady = true
     })
   }
