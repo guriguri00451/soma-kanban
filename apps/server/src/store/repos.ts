@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
+  Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource, TaskAnnotation,
   OrchestrationState, ProjectChatEntry, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskRole,
 } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
@@ -392,6 +392,21 @@ export function createAnnotationRepo(db: Db) {
     get(id: string): Annotation | undefined {
       const row = db.prepare('SELECT * FROM annotations WHERE id = ?').get(id) as Row | undefined
       return row && toAnnotation(row)
+    },
+    listSentByTask(taskId: string): TaskAnnotation[] {
+      const rows = db.prepare(`
+        SELECT a.id, a.media_id, a.frame_ms, a.comment, a.sent_at FROM annotations a
+        JOIN media m ON m.id = a.media_id
+        WHERE m.task_id = ? AND a.sent_at IS NOT NULL
+        ORDER BY a.sent_at, a.rowid
+      `).all(taskId) as Row[]
+      return rows.map((r) => ({
+        id: r.id as string,
+        mediaId: r.media_id as string,
+        ...(r.frame_ms !== null && { frameMs: r.frame_ms as number }),
+        comment: r.comment as string,
+        sentAt: r.sent_at as string,
+      }))
     },
     markSent(id: string): Annotation | undefined {
       db.prepare('UPDATE annotations SET sent_at = ? WHERE id = ?').run(now(), id)

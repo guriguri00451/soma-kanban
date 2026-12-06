@@ -61,6 +61,7 @@ export const API_PATHS = {
 
   mediaFile: (mediaId: string) => `/api/media/${mediaId}/file`,
   annotations: '/api/annotations',
+  taskAnnotations: (taskId: string) => `/api/tasks/${taskId}/annotations`,
 
   hook: (event: HookEvent) => `/api/hooks/${event}`,
 
@@ -263,6 +264,12 @@ export type CreateAnnotationResponse = {
   /** 実行中のセッションが無く、差し戻しのために新しく起動したセッションの ID。UI が「再起動した」と案内するための省略可能な情報 */
   startedSessionId?: string
 }
+
+/** 送った差し戻しの 1 件。renderedPath はサーバの絶対パスなので含めない */
+export type TaskAnnotation = Pick<Annotation, 'id' | 'mediaId' | 'frameMs' | 'comment'> & { sentAt: string }
+
+/** GET /api/tasks/:id/annotations（送信が古い順） */
+export type ListTaskAnnotationsResponse = { annotations: TaskAnnotation[] }
 
 // ---- AI（タスク作成チャット） ----
 
