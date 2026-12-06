@@ -36,6 +36,8 @@ export interface SessionManagerOptions {
   ringBufferBytes?: number
   /** DB に保存するログのセッションごとの上限。既定 16MB */
   logLimitBytes?: number
+  /** SIGHUP / SIGKILL の後に終了を待つ時間。テストで縮める */
+  killGraceMs?: number
 }
 
 export type SessionEvent = { type: 'data'; data: string } | { type: 'status'; session: Session }
@@ -45,6 +47,9 @@ export class SessionNotRunningError extends Error {
 }
 export class SessionStartError extends Error {
   override name = 'SessionStartError'
+}
+export class SessionStopError extends Error {
+  override name = 'SessionStopError'
 }
 
 interface LiveSession {
@@ -65,6 +70,8 @@ interface LiveSession {
   exited: Promise<void>
   markExited: () => void
   isFinished: boolean
+  /** PTY から終了通知が実際に届いた。isFinished はタイムアウトで打ち切った場合も true になる */
+  isExitConfirmed: boolean
 }
 
 export class SessionManager {
@@ -75,7 +82,11 @@ export class SessionManager {
   private readonly prepareWorkdir?: (cwd: string) => void
   private readonly ringBufferBytes: number
   private readonly logLimitBytes: number
+  private readonly killGraceMs: number
   private readonly live = new Map<string, LiveSession>()
+  /** 終了を確認できないまま打ち切ったもの。プロセスが残っている可能性がある */
+  private readonly unconfirmed = new Set<LiveSession>()
+  private readonly startBlockedTaskIds = new Set<string>()
   private readonly statusListeners = new Set<(session: Session) => void>()
   private readonly outputListeners = new Set<(sessionId: string, data: string) => void>()
   private isShutDown = false
@@ -88,6 +99,7 @@ export class SessionManager {
     this.prepareWorkdir = options.prepareWorkdir
     this.ringBufferBytes = options.ringBufferBytes ?? DEFAULT_RING_BUFFER_BYTES
     this.logLimitBytes = options.logLimitBytes ?? DEFAULT_LOG_LIMIT_BYTES
+    this.killGraceMs = options.killGraceMs ?? KILL_GRACE_MS
   }
 
   recoverOnStartup(): number {
@@ -107,6 +119,8 @@ export class SessionManager {
     if (this.isShutDown) throw new SessionStartError('session manager is shut down')
     // 呼び出し元の検証に頼らず、argv に入る直前でも必ず検証する。メッセージに値は含めない
     if (input.model !== undefined && !isValidModelName(input.model)) throw new SessionStartError('model name is invalid')
+    // 全ての起動経路（API・自動実行・差し戻し・親子）がここを通るので、削除中の起動はここで止める
+    if (this.startBlockedTaskIds.has(input.taskId)) throw new SessionStartError('タスクの削除中はセッションを起動できません')
     const task = this.store.tasks.get(input.taskId)
     if (!task) throw new SessionStartError(`task not found: ${input.taskId}`)
     const project = this.store.projects.get(task.projectId)
@@ -145,10 +159,15 @@ export class SessionManager {
     const entry: LiveSession = {
       session: running, pty, ring: new RingBuffer(this.ringBufferBytes), cols: INITIAL_COLS, rows: INITIAL_ROWS, listeners: new Set(),
       pendingLog: '', pendingLogBytes: 0, storedLogBytes: 0, isLogLimitReached: false, exited, markExited, isFinished: false,
+      isExitConfirmed: false,
     }
     this.live.set(running.id, entry)
     pty.onData((data) => this.handleData(entry, data))
-    pty.onExit((exit) => this.handleExit(entry, exit.signal ? SIGNAL_EXIT_CODE_BASE + exit.signal : exit.exitCode))
+    pty.onExit((exit) => {
+      entry.isExitConfirmed = true
+      this.unconfirmed.delete(entry)
+      this.handleExit(entry, exit.signal ? SIGNAL_EXIT_CODE_BASE + exit.signal : exit.exitCode)
+    })
     this.emitStatus(entry, running)
     return running
   }
@@ -157,6 +176,27 @@ export class SessionManager {
     const entry = this.requireLive(sessionId)
     await this.terminate(entry)
     return this.store.sessions.get(sessionId)!
+  }
+
+  /** 解除関数を返すまで、このタスクの起動を断る。すでに塞がれていれば undefined */
+  blockStarts(taskId: string): (() => void) | undefined {
+    if (this.startBlockedTaskIds.has(taskId)) return undefined
+    this.startBlockedTaskIds.add(taskId)
+    return () => void this.startBlockedTaskIds.delete(taskId)
+  }
+
+  /**
+   * タスクの全セッションを止め、終了を確認できなければ SessionStopError を投げる。
+   * stop() と違ってタイムアウトを成功扱いにしない（呼び出し側がこの後で作業フォルダを消すため）
+   */
+  async stopTaskSessions(taskId: string): Promise<void> {
+    const entries = [...this.live.values(), ...this.unconfirmed].filter((entry) => entry.session.taskId === taskId)
+    // 1 件が失敗しても、残りの停止が終わるまで待ってから返す
+    const results = await Promise.allSettled(entries.map((entry) => this.terminate(entry, { shouldGiveUp: false })))
+    const hasFailure = results.some((result) => result.status === 'rejected')
+    if (hasFailure || entries.some((entry) => !entry.isExitConfirmed)) {
+      throw new SessionStopError(`could not confirm session exit for task ${taskId}`)
+    }
   }
 
   write(sessionId: string, data: string): void {
@@ -336,15 +376,18 @@ export class SessionManager {
    * SIGHUP → 猶予 → SIGKILL。シグナルはプロセスグループ全体に届く（pty.ts）。
    * 親が SIGHUP で先に死んでも、SIGHUP を無視する孫が残るので、完了の前に必ずグループへ SIGKILL を送る。
    */
-  private async terminate(entry: LiveSession): Promise<void> {
+  private async terminate(entry: LiveSession, { shouldGiveUp = true } = {}): Promise<void> {
     if (entry.isFinished) return
     entry.pty.kill('SIGHUP')
-    if (await this.waitForExit(entry, KILL_GRACE_MS)) {
+    if (await this.waitForExit(entry, this.killGraceMs)) {
       entry.pty.kill('SIGKILL')
       return
     }
     entry.pty.kill('SIGKILL')
-    if (await this.waitForExit(entry, KILL_GRACE_MS)) return
+    if (await this.waitForExit(entry, this.killGraceMs)) return
+    // live に残しておき、後で終了通知が来れば通常どおり片付くようにする
+    if (!shouldGiveUp) return
+    this.unconfirmed.add(entry)
     // SIGKILL でも終了通知が来ない場合でも、呼び出し側を待たせ続けない
     this.handleExit(entry, SIGNAL_EXIT_CODE_BASE + SIGKILL_NUMBER)
   }
