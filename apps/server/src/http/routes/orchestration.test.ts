@@ -154,6 +154,16 @@ async function childWithCommit(title: string, file: string, content: string): Pr
   return child
 }
 
+describe('shared files for child worktrees', () => {
+  it('links .env from the main checkout into a child worktree', async () => {
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const res = await createChild(parentToken, parent.id, { createWorktree: true })
+    expect(res.status).toBe(201)
+    const child = res.body.task as Task
+    expect(fs.readlinkSync(path.join(child.worktreePath!, '.env'))).toBe(fs.realpathSync(path.join(repo, '.env')))
+  })
+})
+
 describe('merge into the integration branch', () => {
   it('merges children into orch/<name> and leaves main untouched', async () => {
     const mainBefore = git(repo, 'rev-parse', 'main')

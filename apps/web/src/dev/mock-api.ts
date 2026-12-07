@@ -20,6 +20,7 @@ import { addOrchestrationFixtures, createFixtures, type MockFixtures, type Orche
 import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
 import { installShellMock } from './mock-shell'
+import { applySharedFilesPatch } from './mock-shared-files'
 import { installTaskMock } from './mock-task'
 import { installTaskActionsMock } from './mock-task-actions'
 import { installTaskFeedbackMock } from './mock-task-feedback'
@@ -280,6 +281,7 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
           if (!project) return errorResponse('not_found', 'プロジェクトが見つかりません')
           if (typeof body.isActive === 'boolean') project.isActive = body.isActive
           if (isFinishMode(body.finishMode)) project.finishMode = body.finishMode
+          if (!applySharedFilesPatch(project, body)) return errorResponse('bad_request', 'sharedFiles が不正です')
           return json(200, { project })
         }
         break

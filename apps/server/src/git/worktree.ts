@@ -1,11 +1,13 @@
 import { constants as fsConstants } from 'node:fs'
 import fs, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { validateSharedFiles } from '@soma-kanban/shared'
 import { NO_FOLLOW_FLAGS } from '../review/safe-open.js'
 import { GitError, runGit } from './exec.js'
 
 export interface WorktreeService {
-  create(input: { projectPath: string; projectName: string; branch: string }): Promise<{ worktreePath: string; branch: string }>
+  /** sharedFiles はメインのチェックアウトから symlink で用意する相対パス。用意できなくても作成は失敗させない */
+  create(input: { projectPath: string; projectName: string; branch: string; sharedFiles?: readonly string[] }): Promise<{ worktreePath: string; branch: string }>
   /** assertClean と同じ確認を通ってから消す。dirty・確認できない worktree は消さない */
   remove(input: { projectPath: string; worktreePath: string }): Promise<void>
   /** 何も変えずに調べ、未コミットの変更か未追跡ファイルがあれば UncommittedChangesError、status を得られなければ WorktreeStatusError を投げる */
@@ -71,19 +73,23 @@ async function commonDirFromWorktree(realWorktree: string, dotGitFile: string): 
  * どちらの場合も、追記先の実パスが共通 git ディレクトリ配下であることを確かめてから開く。
  */
 export async function ensureSomaExcluded(repoOrWorktreePath: string, projectPath?: string): Promise<void> {
+  await appendExcludeLine(await resolveCommonDir(repoOrWorktreePath, projectPath), SOMA_EXCLUDE_LINE)
+}
+
+async function resolveCommonDir(repoOrWorktreePath: string, projectPath?: string): Promise<string> {
   const anchor = await fs.realpath(projectPath ?? repoOrWorktreePath)
   const dotGitPath = path.join(anchor, '.git')
   const dotGit = await fs.lstat(dotGitPath).catch(() => undefined)
-  let commonDir: string
   if (dotGit?.isDirectory()) {
     const out = (await runGit(['rev-parse', '--git-common-dir'], anchor)).trim()
-    commonDir = await fs.realpath(path.resolve(anchor, out))
-  } else if (dotGit?.isFile() && projectPath === undefined) {
-    commonDir = await commonDirFromWorktree(anchor, dotGitPath)
-  } else {
-    throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+    return fs.realpath(path.resolve(anchor, out))
   }
+  if (dotGit?.isFile() && projectPath === undefined) return commonDirFromWorktree(anchor, dotGitPath)
+  throw new RangeError(UNSAFE_EXCLUDE_MESSAGE)
+}
 
+/** 共有の info/exclude に1行足す（既にあれば何もしない）。追記先の実パスが共通 git ディレクトリ配下であることを確かめてから開く */
+async function appendExcludeLine(commonDir: string, line: string): Promise<void> {
   // info が symlink なら realpath が外を指す。mkdir / open の前に必ず確かめる
   const infoDir = path.join(commonDir, 'info')
   const realInfo = await fs.realpath(infoDir).catch((error: NodeJS.ErrnoException) => {
@@ -103,11 +109,63 @@ export async function ensureSomaExcluded(repoOrWorktreePath: string, projectPath
   }
   try {
     const current = await handle.readFile('utf8')
-    if (current.split('\n').some((line) => line.trim() === SOMA_EXCLUDE_LINE)) return
-    await handle.appendFile(`${current === '' || current.endsWith('\n') ? '' : '\n'}${SOMA_EXCLUDE_LINE}\n`)
+    if (current.split('\n').some((existing) => existing === line || existing.trim() === line)) return
+    await handle.appendFile(`${current === '' || current.endsWith('\n') ? '' : '\n'}${line}\n`)
   } finally {
     await handle.close()
   }
+}
+
+const SHARED_FILE_SKIPPED_MESSAGE = '[worktree] 共有ファイルのリンクを作りませんでした'
+
+/** gitignore の特殊文字を無効にし、ルート直下に固定した1行にする（他の階層の同名ファイルまで隠さないため） */
+function excludeLineFor(relativePath: string): string {
+  return '/' + relativePath.replace(/[\\*?[\]!#]/g, (char) => `\\${char}`).replace(/ $/, '\\ ')
+}
+
+/**
+ * メインのチェックアウトにある通常ファイルへの symlink を worktree の同じ場所に作る。
+ * 中身は読まない。外を指すもの・worktree に既にあるもの・親ディレクトリが無いものは作らない。
+ * 失敗しても worktree は使えるので、固定文言とパスだけログに残して続ける。
+ */
+async function linkSharedFiles(projectPath: string, worktreePath: string, sharedFiles: readonly string[]): Promise<void> {
+  const validation = validateSharedFiles(sharedFiles)
+  if (!validation.ok) {
+    console.warn(`${SHARED_FILE_SKIPPED_MESSAGE}: 設定が不正です`)
+    return
+  }
+  const realProject = await fs.realpath(projectPath)
+  const realWorktree = await fs.realpath(worktreePath)
+  for (const relativePath of validation.value) {
+    try {
+      const reason = await linkSharedFile(realProject, realWorktree, relativePath)
+      if (reason !== undefined) console.warn(`${SHARED_FILE_SKIPPED_MESSAGE}（${reason}）: ${relativePath}`)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown'
+      console.warn(`${SHARED_FILE_SKIPPED_MESSAGE}（${code}）: ${relativePath}`)
+    }
+  }
+}
+
+/** 作らなかった理由を返す。作れたら undefined */
+async function linkSharedFile(realProject: string, realWorktree: string, relativePath: string): Promise<string | undefined> {
+  const realSource = await fs.realpath(path.join(realProject, relativePath)).catch(() => undefined)
+  if (realSource === undefined) return undefined // メインに無いファイルは静かに飛ばす
+  if (!isInside(realProject, realSource) || isInside(path.join(realProject, '.git'), realSource)) return 'メインのチェックアウトの外を指しています'
+  if (!(await fs.lstat(realSource)).isFile()) return '通常ファイルではありません'
+
+  const destination = path.join(realWorktree, relativePath)
+  const realParent = await fs.realpath(path.dirname(destination)).catch(() => undefined)
+  if (realParent === undefined) return 'worktree に親ディレクトリがありません'
+  if (realParent !== realWorktree && !isInside(realWorktree, realParent)) return 'worktree の外を指しています'
+  const realDestination = path.join(realParent, path.basename(destination))
+  if (await pathExists(realDestination)) return 'worktree に同名のものがあります'
+
+  await fs.symlink(realSource, realDestination)
+  // 未追跡のままだと削除前の clean 確認で拒否されるので、ignore されていなければ共有の exclude に足す
+  const isIgnored = await runGit(['check-ignore', '-q', '--no-index', '--', relativePath], realWorktree).then(() => true, () => false)
+  if (!isIgnored) await appendExcludeLine(await resolveCommonDir(realWorktree, realProject), excludeLineFor(relativePath))
+  return undefined
 }
 
 async function assertValidBranch(branch: string): Promise<void> {
@@ -169,7 +227,7 @@ export interface WorktreeServiceOptions {
 
 export function createWorktreeService(options: WorktreeServiceOptions = {}): WorktreeService {
   return {
-    async create({ projectPath, projectName, branch }) {
+    async create({ projectPath, projectName, branch, sharedFiles = [] }) {
       await assertValidBranch(branch)
       const worktreePath = path.join(worktreeBaseDir(projectPath, projectName), branch.replace(/\//g, '-'))
 
@@ -183,6 +241,7 @@ export function createWorktreeService(options: WorktreeServiceOptions = {}): Wor
       await fs.mkdir(path.dirname(worktreePath), { recursive: true })
       await runGit(['worktree', 'add', '-b', branch, '--', worktreePath], projectPath)
       await ensureSomaExcluded(worktreePath, projectPath)
+      await linkSharedFiles(projectPath, worktreePath, sharedFiles)
       return { worktreePath, branch }
     },
 

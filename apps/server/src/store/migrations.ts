@@ -149,4 +149,9 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_task_instructions_task ON task_instructions(task_id);
     `,
   },
+  {
+    version: 8,
+    // JSON 配列の文字列。既存プロジェクトにも .env だけを配る（人間の決定: 既定は .env のみ）
+    sql: `ALTER TABLE projects ADD COLUMN shared_files TEXT NOT NULL DEFAULT '[".env"]';`,
+  },
 ]

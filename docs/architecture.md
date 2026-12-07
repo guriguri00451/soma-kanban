@@ -95,6 +95,8 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
 ## Worktree
 - 作成先: `<project>/../.soma-worktrees/<project>/<branch>`（リポジトリ内に作るとツールが誤検知しやすいため外に置く）
 - タスクがDoneになったら削除を提案する。勝手には消さない
+- 共有するファイル（`Project.sharedFiles`、既定 `['.env']`）: 新しく作る worktree にだけ、メインのチェックアウトの通常ファイルへの symlink を作る。外を指すもの・worktree に同名があるものは作らない。worktree を消してもリンクが消えるだけで元は残る
+- symlink が `.gitignore` で無視されないときは、共有の `info/exclude` に `/<path>` を足す（削除前の clean 確認で未追跡として拒否されないため。メインのチェックアウトでも同じパスが未追跡として出なくなる）
 
 ## セキュリティ
 - `127.0.0.1` のみでbindする。`Host`（`127.0.0.1:<port>` / `localhost:<port>`）と `Origin` を認証より先に検証する（DNS rebinding・CSRF対策）。CORSは許可しない

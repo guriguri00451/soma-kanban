@@ -114,6 +114,8 @@ export type CreateProjectResponse = { project: Project }
 export interface UpdateProjectRequest {
   isActive?: boolean
   finishMode?: FinishMode
+  /** 丸ごと置き換える。validateSharedFiles を通るものだけ受け付ける */
+  sharedFiles?: string[]
 }
 export type UpdateProjectResponse = { project: Project }
 
