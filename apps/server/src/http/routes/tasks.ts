@@ -14,7 +14,7 @@ import {
 } from '@soma-kanban/shared'
 import { removeAttachmentCopies } from '../../attachments/workdir.js'
 import { taskBranchName, worktreeBaseDir } from '../../git/index.js'
-import { UncommittedChangesError } from '../../git/worktree.js'
+import { UncommittedChangesError, WorktreeStatusError } from '../../git/worktree.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
@@ -33,6 +33,12 @@ export const DELETE_ERROR_MESSAGES = {
   uncommitted_after_stop: '停止後に未コミットの変更が見つかったため、worktree とタスクは削除していません（セッションは停止しました）',
   stop_failed: '実行中の処理を停止できなかったため、worktree とタスクは削除していません',
   remove_failed: 'worktree を削除できないためタスクを削除しませんでした',
+} as const
+
+// git の出力は絶対パスを含み得るので、確認で残した理由は固定文言にする
+export const CLEANUP_SKIP_REASONS = {
+  dirty: '未コミットの変更か未追跡のファイルがあるため残しました',
+  statusUnknown: 'worktree の状態を確認できないため残しました',
 } as const
 
 interface WorktreeTarget { projectPath: string; worktreePath: string }
@@ -169,7 +175,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
     }
   }
 
-  // 一括削除は戻せないので、Done だけを対象にし、dirty な worktree は git 側の拒否に任せて残す
+  // 一括削除は戻せないので、Done だけを対象にし、dirty や状態を確認できない worktree は worktrees.remove の確認で残す
   app.post(API_PATHS.worktreesCleanup, async (c) => {
     const body = await readJsonBody(c)
     const projectId = optionalStringField(body, 'projectId', { min: 1, max: 200 })
@@ -187,7 +193,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
       try {
         await worktrees.remove({ projectPath: project.path, worktreePath })
       } catch (error) {
-        response.skipped.push({ taskId: task.id, worktreePath, reason: describeGitError(error) })
+        response.skipped.push({ taskId: task.id, worktreePath, reason: cleanupSkipReason(error) })
         continue
       }
       // 削除に成功してから止める。dirty で残す worktree のセッションを巻き添えにしない
@@ -216,11 +222,17 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
           await worktrees.remove({ projectPath: project.path, worktreePath: entry.path })
           response.orphans.removed.push(entry.path)
         } catch (error) {
-          response.orphans.skipped.push({ worktreePath: entry.path, reason: describeGitError(error) })
+          response.orphans.skipped.push({ worktreePath: entry.path, reason: cleanupSkipReason(error) })
         }
       }
     }
   }
+}
+
+function cleanupSkipReason(error: unknown): string {
+  if (error instanceof UncommittedChangesError) return CLEANUP_SKIP_REASONS.dirty
+  if (error instanceof WorktreeStatusError) return CLEANUP_SKIP_REASONS.statusUnknown
+  return describeGitError(error)
 }
 
 const realPathOrSelf = (target: string): Promise<string> => fs.realpath(target).catch(() => path.resolve(target))
