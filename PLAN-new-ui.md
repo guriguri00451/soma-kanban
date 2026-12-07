@@ -67,7 +67,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 触ってよいファイル: `apps/server/src/http/routes/tasks.ts`・`apps/server/src/git/worktree.ts`・`apps/server/src/sessions/**` の最小限（＋テスト）
 - 完成の条件: 共通の条件。順序・未コミット時の拒否・停止に失敗した場合（worktree を消さない）のテスト。server のテストを3回連続で失敗0
 - 依存: なし
-- 状態: dispatched
+- 状態: completed
 
 ### N-005 サーバ: worktree 整理が未追跡ファイルを消す問題（2026-12-06 人間の決定で追加。Opus レビュー対象: データ削除）
 - 種類: logic
