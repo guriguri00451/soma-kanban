@@ -42,6 +42,25 @@ describe('Board', () => {
     expect(titlesIn('todo')).toEqual([second!.title, third!.title, first!.title])
   })
 
+  it('moves a Todo task to In Progress when its terminal button is pressed', async () => {
+    const { handlers } = await render()
+    const todoCard = column('todo').querySelector('article')!
+    const title = todoCard.getAttribute('aria-label')!
+    todoCard.querySelector<HTMLButtonElement>('button.primary')!.click()
+    await vi.waitFor(() => expect(titlesIn('in_progress')).toContain(title))
+    expect(handlers.onOpenTerminal).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not move an In Progress task when its terminal button is pressed', async () => {
+    const { handlers } = await render()
+    const card = column('in_progress').querySelector('article')!
+    const before = titlesIn('in_progress')
+    card.querySelector<HTMLButtonElement>('button.primary')!.click()
+    await tick()
+    expect(titlesIn('in_progress')).toEqual(before)
+    expect(handlers.onOpenTerminal).toHaveBeenCalledTimes(1)
+  })
+
   it('shows the task count in each column header', async () => {
     await render()
     expect(document.querySelector('[data-testid="count-todo"]')?.textContent).toBe('3')
