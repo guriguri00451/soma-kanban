@@ -125,3 +125,4 @@
 | 2026-12-07 | 人間の決定 | 人間 | - | - | #28: symlink で共有・既定は `.env` だけ・新しく作る worktree だけ。#29: 案 A・B・C を全部（C は Opus に先に設計させる） |
 | 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | - | dispatched | worktree issue-28-env-share。migration v8（作るだけ）。Opus レビュー対象（秘密情報・symlink） |
 | 2026-12-07 | I29 設計 | Opus | - | dispatched | worktree issue-29-dev-auth。A・B・C の方式と、C を安全に作れるかの判定。その後 Sonnet が実装→Opus レビュー |
+| 2026-12-07 | I28-01 の質問 | 指示役 | - | - | worktree.create の呼び出し元（tasks.ts・sessions/orchestration.ts）に sharedFiles を1行ずつ足すのを許可（範囲拡大・最小限） |
