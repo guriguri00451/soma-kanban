@@ -117,3 +117,4 @@
 | 2026-12-07 | N-005 worktree 整理の未追跡ファイル | Sonnet/Opus | 第1段階・最終レビュー | completed | fix1（-c status.showUntrackedFiles=normal、skipped は固定文言のみ）を指示役が差分確認。統合後 server1062 を3回連続0失敗（その前の1回は既知の runner.test.ts と auto-run.test.ts:117 が負荷で失敗）・web779・build 通過。**人間の判断待ち**: ignored ファイル（.env 等）は確認なしで消える／detached HEAD のコミット喪失／info/exclude ですり抜け |
 | 2026-12-07 | worktree 片付け | 指示役 | - | - | newui-n003・n004・n005 を削除（completed・マージ済み・クリーン）。ブランチは残す |
 | 2026-12-07 | 人間の決定 | 人間 | - | - | ignored ファイル（.env 等）は worktree 削除で消える仕様のまま。代わりにメインのチェックアウトから共有する仕組みを足す → Issue #28 |
+| 2026-12-07 | Issue 作成 | 指示役 | - | - | #28 .env の共有、#29 dev 再起動でタブが増える・401（自動で開く機能は既にあったので内容を直した） |
