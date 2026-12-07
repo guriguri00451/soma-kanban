@@ -154,6 +154,21 @@ describe('POST /api/worktrees/cleanup when git cannot report the status', () => 
   })
 })
 
+describe('POST /api/worktrees/cleanup when git refuses the removal', () => {
+  it('reports a fixed reason instead of the git stderr for a locked orphan worktree', async () => {
+    const { repo, project } = await addProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    git(repo, 'worktree', 'lock', '--reason', 'secret-lock-reason', orphan.worktreePath!)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.removeFailed }])
+  })
+})
+
 describe('authentication', () => {
   const ROUTES: Array<[string, string]> = [
     ['GET', API_PATHS.projects], ['POST', API_PATHS.projects], ['POST', API_PATHS.projectsRescan],

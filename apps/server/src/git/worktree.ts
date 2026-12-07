@@ -162,7 +162,12 @@ async function assertWorktreeClean(projectPath: string, worktreePath: string): P
 
 const DIRTY_PATTERN = /modified or untracked|contains modified|use --force|uncommitted/i
 
-export function createWorktreeService(): WorktreeService {
+export interface WorktreeServiceOptions {
+  /** テスト専用: 確認を通った後、git worktree remove の前に呼ぶ（その間に書かれる競合を再現するため） */
+  afterCleanCheck?: (worktreePath: string) => Promise<void>
+}
+
+export function createWorktreeService(options: WorktreeServiceOptions = {}): WorktreeService {
   return {
     async create({ projectPath, projectName, branch }) {
       await assertValidBranch(branch)
@@ -185,8 +190,10 @@ export function createWorktreeService(): WorktreeService {
       // git worktree remove 内部の status は --untracked-files を付けず showUntrackedFiles=no に従うので、
       // 未追跡ファイルを見落として消さないよう、どの経路から呼ばれても先に自前で確かめる
       await assertWorktreeClean(projectPath, worktreePath)
+      await options.afterCleanCheck?.(worktreePath)
       try {
-        await runGit(['worktree', 'remove', '--', worktreePath], projectPath)
+        // 確認の後に書かれた未追跡ファイルも、git 内部の再確認で拒否させる（-c は内部で呼ぶ status にも伝わる）
+        await runGit(['-c', 'status.showUntrackedFiles=normal', 'worktree', 'remove', '--', worktreePath], projectPath)
       } catch (error) {
         if (error instanceof GitError && DIRTY_PATTERN.test(error.stderr)) {
           throw new UncommittedChangesError(worktreePath, error.stderr, error.args)

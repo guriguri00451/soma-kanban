@@ -39,6 +39,7 @@ export const DELETE_ERROR_MESSAGES = {
 export const CLEANUP_SKIP_REASONS = {
   dirty: '未コミットの変更か未追跡のファイルがあるため残しました',
   statusUnknown: 'worktree の状態を確認できないため残しました',
+  removeFailed: 'worktree を削除できないため残しました',
 } as const
 
 interface WorktreeTarget { projectPath: string; worktreePath: string }
@@ -193,7 +194,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
       try {
         await worktrees.remove({ projectPath: project.path, worktreePath })
       } catch (error) {
-        response.skipped.push({ taskId: task.id, worktreePath, reason: cleanupSkipReason(error) })
+        response.skipped.push({ taskId: task.id, worktreePath, reason: cleanupSkipReason(error, worktreePath) })
         continue
       }
       // 削除に成功してから止める。dirty で残す worktree のセッションを巻き添えにしない
@@ -222,17 +223,19 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
           await worktrees.remove({ projectPath: project.path, worktreePath: entry.path })
           response.orphans.removed.push(entry.path)
         } catch (error) {
-          response.orphans.skipped.push({ worktreePath: entry.path, reason: cleanupSkipReason(error) })
+          response.orphans.skipped.push({ worktreePath: entry.path, reason: cleanupSkipReason(error, entry.path) })
         }
       }
     }
   }
 }
 
-function cleanupSkipReason(error: unknown): string {
+function cleanupSkipReason(error: unknown, worktreePath: string): string {
   if (error instanceof UncommittedChangesError) return CLEANUP_SKIP_REASONS.dirty
   if (error instanceof WorktreeStatusError) return CLEANUP_SKIP_REASONS.statusUnknown
-  return describeGitError(error)
+  // stderr には lock の理由など任意の文字列が入るので、応答には出さずログにだけ残す
+  console.error(`[tasks] cleanup could not remove worktree ${worktreePath}: ${describeGitError(error)}`)
+  return CLEANUP_SKIP_REASONS.removeFailed
 }
 
 const realPathOrSelf = (target: string): Promise<string> => fs.realpath(target).catch(() => path.resolve(target))
