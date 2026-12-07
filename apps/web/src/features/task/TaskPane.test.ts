@@ -181,6 +181,52 @@ describe('task pane: switching tasks', () => {
   })
 })
 
+describe('task pane: prompt inline editing', () => {
+  const editor = () => byTestId('task-prompt-editor') as HTMLTextAreaElement | null
+  const typeInto = (textarea: HTMLTextAreaElement, value: string) => {
+    textarea.value = value
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+  }
+  // 編集欄はタスクを取り直してから出るので、出るまで待つ
+  const startEditing = async () => {
+    await click(byTestId('task-prompt-edit'))
+    await vi.waitFor(() => expect(editor()).not.toBeNull())
+  }
+
+  it('renders the prompt as markdown', async () => {
+    const { server } = await open('t-1')
+    server.state.tasks.find((task) => task.id === 't-1')!.description = '## 目的\n- **太字**'
+    await startEditing()
+    await click(byTestId('task-prompt-save'))
+    await vi.waitFor(() => expect(byTestId('task-prompt-view')?.querySelector('h2 + ul strong')?.textContent).toBe('太字'))
+  })
+
+  it('saves the edited prompt to the server', async () => {
+    const { server } = await open('t-1')
+    await startEditing()
+    typeInto(editor()!, '新しいプロンプト')
+    await click(byTestId('task-prompt-save'))
+    await vi.waitFor(() => expect(server.state.tasks.find((task) => task.id === 't-1')!.description).toBe('新しいプロンプト'))
+  })
+
+  it('discards the draft on Escape', async () => {
+    const { server } = await open('t-1')
+    await startEditing()
+    typeInto(editor()!, '捨てる下書き')
+    editor()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    expect({ isEditing: editor() !== null, saved: server.state.tasks.find((task) => task.id === 't-1')!.description }).toEqual({ isEditing: false, saved: '' })
+  })
+
+  it('reloads the tasks before editing, so a plan written by the server is not lost', async () => {
+    const { server } = await open('t-1')
+    server.state.tasks.find((task) => task.id === 't-1')!.description = '親が書いた計画'
+    await click(byTestId('task-prompt-edit'))
+    await vi.waitFor(() => expect(editor()?.value).toBe('親が書いた計画'))
+  })
+})
+
 describe('task pane: approval keys', () => {
   it('sends exactly "1" to the waiting session when approve is clicked', async () => {
     const { ws } = await render({ sessions: [session('s1', 't-5')], line: QUESTION })

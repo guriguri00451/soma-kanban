@@ -333,6 +333,14 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
           state.tasks.push(created)
           return json(201, { task: created })
         }
+        if (id && !action && method === 'PATCH') {
+          const task = state.tasks.find((t) => t.id === id)
+          if (!task) return errorResponse('not_found', `タスク ${id} が見つかりません`)
+          if (typeof body.title === 'string') task.title = body.title
+          if (typeof body.description === 'string') task.description = body.description
+          task.updatedAt = new Date().toISOString()
+          return json(200, { task })
+        }
         if (id && action === 'move' && method === 'POST') {
           const moved = moveTask(state.tasks, id, body.column as TaskColumn, Number(body.order))
           return moved ? json(200, { task: moved }) : errorResponse('not_found', `タスク ${id} が見つかりません`)

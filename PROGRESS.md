@@ -118,3 +118,10 @@
 | 2026-12-07 | worktree 片付け | 指示役 | - | - | newui-n003・n004・n005 を削除（completed・マージ済み・クリーン）。ブランチは残す |
 | 2026-12-07 | 人間の決定 | 人間 | - | - | ignored ファイル（.env 等）は worktree 削除で消える仕様のまま。代わりにメインのチェックアウトから共有する仕組みを足す → Issue #28 |
 | 2026-12-07 | Issue 作成 | 指示役 | - | - | #28 .env の共有、#29 dev 再起動でタブが増える・401（自動で開く機能は既にあったので内容を直した） |
+
+## Issue #28 / #29（Issue 番号指定モード。統合ブランチは作らず Issue ごとのブランチ。土台は orch/new-ui）
+| 日時 | タスク | 担当 | 段階 | 結果 | メモ |
+|---|---|---|---|---|---|
+| 2026-12-07 | 人間の決定 | 人間 | - | - | #28: symlink で共有・既定は `.env` だけ・新しく作る worktree だけ。#29: 案 A・B・C を全部（C は Opus に先に設計させる） |
+| 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | - | dispatched | worktree issue-28-env-share。migration v8（作るだけ）。Opus レビュー対象（秘密情報・symlink） |
+| 2026-12-07 | I29 設計 | Opus | - | dispatched | worktree issue-29-dev-auth。A・B・C の方式と、C を安全に作れるかの判定。その後 Sonnet が実装→Opus レビュー |
