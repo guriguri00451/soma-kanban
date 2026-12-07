@@ -126,3 +126,6 @@
 | 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | - | dispatched | worktree issue-28-env-share。migration v8（作るだけ）。Opus レビュー対象（秘密情報・symlink） |
 | 2026-12-07 | I29 設計 | Opus | - | dispatched | worktree issue-29-dev-auth。A・B・C の方式と、C を安全に作れるかの判定。その後 Sonnet が実装→Opus レビュー |
 | 2026-12-07 | I28-01 の質問 | 指示役 | - | - | worktree.create の呼び出し元（tasks.ts・sessions/orchestration.ts）に sharedFiles を1行ずつ足すのを許可（範囲拡大・最小限） |
+| 2026-12-07 | I29 設計 | Opus | 設計 | 完了 | `docs/reviews/issue-29-dev-auth-design.md`（0264ae7）。A: dev スクリプトが乱数の run ID を渡し 2回目以降は open しない。B: トークン本体でなくダイジェストだけを `<home>/dev-auth/state.json`（0600・O_NOFOLLOW・所有者確認）に保存、run 変更と12時間で失効、本番は無効。C: 新しい経路は作らず、open で開いたタブが入れたトークンを古いタブが storage イベントで拾って reload（clear の競合修正が必須）。**範囲外**: 5173 を他プロセスが先に取ると起動コードがそこへ渡る |
+| 2026-12-07 | I29-S サーバ（A+B） | Sonnet | - | dispatched | worktree issue-29-dev-auth |
+| 2026-12-07 | I29-W web（C+案内文） | Sonnet | - | dispatched | worktree issue-29-dev-auth-web。終わったら指示役が issue-29-dev-auth へマージ→Opus レビュー |
