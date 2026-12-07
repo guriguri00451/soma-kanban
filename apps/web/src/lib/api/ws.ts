@@ -31,8 +31,6 @@ export interface WsClientOptions {
   WebSocketImpl?: typeof WebSocket
   /** 接続（再接続を含む）のたびに呼び、1 回限りのチケットを返す。省略時はチケットなしで接続する */
   issueTicket?: () => Promise<string>
-  /** チケット取得が 401 のとき（再接続は止める） */
-  onUnauthorized?: () => void
 }
 
 const isUnauthorized = (error: unknown): boolean => (error as { status?: unknown } | null)?.status === 401
@@ -132,10 +130,10 @@ export function createWsClient(options: WsClientOptions = {}): WsClient {
         if (epoch !== connectionEpoch) return
         isIssuingTicket = false
         setStatus('closed')
-        // 認証が切れているので何度試しても無駄。再開は connect() をやり直す
+        // 認証が切れているので何度試しても無駄。再開は connect() をやり直す。
+        // 認証の後始末はチケット取得 API 側の onUnauthorized に一本化している（二重に clear しない）
         if (isUnauthorized(error)) {
           isClosedByUser = true
-          options.onUnauthorized?.()
           return
         }
         scheduleReconnect()
