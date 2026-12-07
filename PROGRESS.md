@@ -129,3 +129,5 @@
 | 2026-12-07 | I29 設計 | Opus | 設計 | 完了 | `docs/reviews/issue-29-dev-auth-design.md`（0264ae7）。A: dev スクリプトが乱数の run ID を渡し 2回目以降は open しない。B: トークン本体でなくダイジェストだけを `<home>/dev-auth/state.json`（0600・O_NOFOLLOW・所有者確認）に保存、run 変更と12時間で失効、本番は無効。C: 新しい経路は作らず、open で開いたタブが入れたトークンを古いタブが storage イベントで拾って reload（clear の競合修正が必須）。**範囲外**: 5173 を他プロセスが先に取ると起動コードがそこへ渡る |
 | 2026-12-07 | I29-S サーバ（A+B） | Sonnet | - | dispatched | worktree issue-29-dev-auth |
 | 2026-12-07 | I29-W web（C+案内文） | Sonnet | - | dispatched | worktree issue-29-dev-auth-web。終わったら指示役が issue-29-dev-auth へマージ→Opus レビュー |
+| 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: shared326・web786・server1086・build 通過、server 3回連続0失敗（その前に既知の runner.test.ts が負荷で1回失敗）。`01877ab`。**気になる点**: git に worktree 専用の exclude が無いため、共有の .git/info/exclude に `/.env` などを追記する（メインのチェックアウトの status からも消える）→ レビューで確認 |
+| 2026-12-07 | I29-W web（C+案内文） | Sonnet | - | 報告あり | `fff43a6`。S の完了後に issue-29-dev-auth へマージして第1段階 |
