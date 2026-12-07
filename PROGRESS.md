@@ -109,3 +109,6 @@
 | 2026-12-06 | N-012d 最終レビュー | Opus | 最終レビュー | 要修正（文言） | 削除ダイアログの注記を直す fix3 を依頼 |
 | 2026-12-07 | N-012d Play・削除・停止/追加 | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | 文言修正後、N-004 統合で server1035・web762 通過。`#/p/p-game/tasks/t/t-6` 1280px で見出し・削除ダイアログを確認 |
 | 2026-12-07 | N-012c 完了処理 merge/PR・設定 | Sonnet | 第1段階→第2段階 | **needs-human-review** | 統合後 shared302・web775・server1035・build 通過（1回目は既知の不安定な runner.test.ts のタイムアウトで1件失敗、再実行で0）。`?mock&finish=ok/merge/merge-blocked/mismatch#/p/p-site/tasks/t/t-7` 1280px で横はみ出し・コンソールエラーなし。**制約**: PR URL・マージ結果はサーバに保存されず、再読み込み後は「完了しました」だけ。範囲外の最小変更: App.svelte（モックの import）・ProjectPane（見出しのモード表示）・DoneBody/ReviewBody |
+| 2026-12-07 | N-005 worktree 整理の未追跡ファイル | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: typecheck/test(shared302・web744・server1040)/build 通過、server 3回連続0失敗。`3422c8d`（未マージ） |
+| 2026-12-07 | N-012e 文章だけの差し戻し | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: shared302・web748・server1046・build 通過、server 3回連続0失敗。client.ts に1メソッド追加（範囲外の最小変更）。`1dc601d`（未マージ）。両ワーカーとも途中で ENOTFOUND（ネットワーク断）で一度停止→再開 |
+| 備考 | | | | | 指示役のセッションが Run に結び付いておらず worker_done で起こされなかった → `run-use --id run_3798f07154ba` で復旧 |
