@@ -112,3 +112,4 @@
 | 2026-12-07 | N-005 worktree 整理の未追跡ファイル | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: typecheck/test(shared302・web744・server1040)/build 通過、server 3回連続0失敗。`3422c8d`（未マージ） |
 | 2026-12-07 | N-012e 文章だけの差し戻し | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: shared302・web748・server1046・build 通過、server 3回連続0失敗。client.ts に1メソッド追加（範囲外の最小変更）。`1dc601d`（未マージ）。両ワーカーとも途中で ENOTFOUND（ネットワーク断）で一度停止→再開 |
 | 備考 | | | | | 指示役のセッションが Run に結び付いておらず worker_done で起こされなかった → `run-use --id run_3798f07154ba` で復旧 |
+| 2026-12-07 | N-005 最終レビュー | Opus | 最終レビュー | OK（high なし、medium 2） | ①確認〜削除の間に作られた未追跡ファイルが消える→fix1（-c status.showUntrackedFiles=normal）②ignored（.env など）は確認なしで消える＝**人間の判断待ち**。low: detached HEAD のコミット喪失・info/exclude ですり抜け（人間の判断待ち）、skipped に git の stderr が出る→fix1 |
