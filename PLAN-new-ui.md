@@ -75,7 +75,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 触ってよいファイル: `apps/server/src/http/routes/tasks.ts`、`apps/server/src/git/worktree.ts`（＋テスト）
 - 完成の条件: 共通の条件。showUntrackedFiles=no の使い捨てリポジトリで、未追跡ファイルのある worktree が整理・孤児掃除のどちらでも消えず skipped に理由つきで入るテスト。server のテストを3回連続で失敗0
 - 依存: N-004
-- 状態: dispatched
+- 状態: completed
 
 ### N-010 web: 3列の土台と画面遷移
 - 種類: ui
