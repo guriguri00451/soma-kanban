@@ -135,3 +135,4 @@
 | 2026-12-07 | I29-S + I29-W | Sonnet | 第1段階 | 通過→Opus レビュー中 | W を issue-29-dev-auth へマージ（衝突なし）。shared302・web799・server1103（3回連続0失敗）・build 通過 |
 | 2026-12-07 | I29 dev 認証の引き継ぎ（A+B+C） | Sonnet/Opus | 第1段階・最終レビュー | **needs-human-review** | Opus: OK（high/medium なし）。low: L1 run ID がエージェントの PTY に引き継がれる（manager.ts の buildEnv で落とすのを推奨）／L2 同じ home で dev を2つ同時に動かすと state.json を奪い合う／L3 removeItem だけ失敗する環境での理論上の reload ループ／L4 dev 中のメモリ上のセッションに期限なし／L5 初回起動が失敗すると次の再起動でブラウザが開かない／L6 テスト不足（ディレクトリの symlink・main.ts の分岐）。ブランチ guriguri00451/issue-29-dev-auth。実機確認は人間 |
 | 2026-12-07 | 人間の決定 | 人間 | - | - | #28 は Opus 案（exclude をやめ、削除直前に一致する symlink だけ外す）へ → I28-01-fix1。#29 の L1（run ID を PTY に渡さない）を直す → I29-S-fix1。5173 の件は Issue 化 |
+| 2026-12-07 | I28-01-fix1 | Sonnet | 第1段階 | 実行中 | 72f0d3f。完成コマンドは通るが load 57（並行ワーカー）で runner.test.ts・watcher.test.ts が失敗。単体では3回とも通過。負荷が下がってから3回連続を取り直す。Opus 再レビューを依頼 |

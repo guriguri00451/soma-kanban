@@ -18,6 +18,7 @@ import {
 import { SECURITY_HEADERS } from './security/headers.js'
 import { loadStaticFile } from './security/static.js'
 import type { AppServices } from '../services.js'
+import { DEV_ORIGIN_PROBE_HEADER, DEV_ORIGIN_PROBE_PATH, type DevOriginProbe } from '../dev-origin-probe.js'
 import { registerRoutes } from './routes/index.js'
 
 export interface AppEnv {
@@ -41,6 +42,8 @@ export interface AppOptions {
   auth?: AuthContext
   /** 省略時は API ルートを足さない（認証まわりだけを試すテスト用） */
   services?: AppServices
+  /** dev（Vite 経由）のときだけ渡す。渡したときだけ probe 用の公開ルートができる（Issue #30） */
+  devOriginProbe?: DevOriginProbe
 }
 
 // 認証なしで通してよい API はここだけ（既定は拒否）。追加するときは必ずレビューを通すこと。
@@ -100,6 +103,7 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   const { port, webDistDir } = options
   const auth = options.auth ?? createAuthContext({ token: options.token, port, devOrigins: options.devOrigins })
   const app = new Hono<AppEnv>()
+  const { devOriginProbe } = options
 
   app.use('*', async (c, next) => {
     await next()
@@ -149,7 +153,9 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     const method = c.req.method
     const pathname = new URL(c.req.url).pathname
     const isReadMethod = method === 'GET' || method === 'HEAD'
-    const isPublicApi = method === 'POST' && PUBLIC_API_PATHS.has(pathname)
+    const isPublicApi =
+      method === 'POST' &&
+      (PUBLIC_API_PATHS.has(pathname) || (devOriginProbe !== undefined && pathname === DEV_ORIGIN_PROBE_PATH))
     const isPublicStatic = isReadMethod && !isApiLikePath(pathname)
     if (!isPublicApi && !isPublicStatic) {
       const bearer = extractBearerToken(c.req.header('authorization'))
@@ -183,6 +189,14 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     const response: WsTicketResponse = { ticket: auth.issueWsTicket() }
     return c.json(response)
   })
+
+  if (devOriginProbe) {
+    // 受け取りを記録するだけ。応答は一定にして、nonce の正否を外へ知らせない
+    app.post(DEV_ORIGIN_PROBE_PATH, (c) => {
+      devOriginProbe.receive(c.req.header(DEV_ORIGIN_PROBE_HEADER))
+      return c.body(null, 204)
+    })
+  }
 
   if (options.services) registerRoutes(app, options.services)
 

@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
 import { refreshStaleOverviews } from './ai/startup.js'
+import { announceLaunchUrl } from './announce-launch-url.js'
+import { createDevOriginProbe, verifyDevOrigin } from './dev-origin-probe.js'
 import { createApp } from './http/app.js'
 import { createAuthContext } from './http/security/auth.js'
 import { DEV_ORIGINS_ENV, parseDevOrigins } from './http/security/guard.js'
@@ -44,6 +46,8 @@ if (isProduction) {
   }
 }
 const auth = createAuthContext({ token, port, devOrigins })
+// devOrigins が無い（本番・Vite を使わない起動）ときは probe のルート自体を作らない
+const devOriginProbe = devOrigins.length > 0 ? createDevOriginProbe() : undefined
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
 // SOMA_KANBAN_HOME は openStore が見る
 const store = openStore()
@@ -54,25 +58,33 @@ const app = createApp({
   auth,
   services,
   webDistDir: existsSync(webDistDir) ? webDistDir : undefined,
+  devOriginProbe,
 })
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   // フラグメントはサーバにも Referer にも送られない（アクセスログに残らない）。ただしブラウザの履歴・セッション復元には残るので、web 側が読んだ直後に history.replaceState で消す
   // 開発時は Vite の画面（dev 許可オリジン）を開く。その画面が proxy 経由でこのサーバへ繋ぐ
-  const baseUrl = devOrigins[0] ?? `http://${HOST}:${port}`
+  const devOrigin = devOrigins[0]
+  const baseUrl = devOrigin ?? `http://${HOST}:${port}`
   const url = `${baseUrl}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
-  // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
-  console.log(`soma-kanban server listening. Open: ${url}`)
   // 概要の生成は数分かかり得る。待つとサーバの起動が遅れるので、結果を待たずに裏で走らせる
   refreshStaleOverviews({ store, contextStore: services.ai.contextStore, runAgent: services.ai.runAgent }).catch(() => {
     console.warn('プロジェクト概要の自動生成に失敗しました')
   })
-  if (process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin') {
-    execFile('open', [url], (error) => {
-      // error.message にはコマンド引数（= 起動コード）が含まれるので出さない
-      if (error) console.error('Could not open the browser automatically; use the URL above.')
-    })
-  }
+  void announceLaunchUrl({
+    url,
+    devOrigin,
+    shouldOpenBrowser: process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin',
+    verifyDevOrigin: (origin) =>
+      devOriginProbe ? verifyDevOrigin({ origin, probe: devOriginProbe }) : Promise.resolve('unreachable'),
+    openBrowser: (target) =>
+      execFile('open', [target], (error) => {
+        // error.message にはコマンド引数（= 起動コード）が含まれるので出さない
+        if (error) console.error('Could not open the browser automatically; use the URL above.')
+      }),
+    log: (message) => console.log(message),
+    logError: (message) => console.error(message),
+  })
 })
 
 // serve() の戻り値は http.Server | Http2Server の union だが、createServer を渡していないので実体は http.Server
