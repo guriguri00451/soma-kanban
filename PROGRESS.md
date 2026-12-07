@@ -107,3 +107,4 @@
 | 2026-12-06 | 負荷依存テスト | - | - | - | media.test.ts の並行差し戻し（225行、sessions 3件）が1回だけ失敗（N-003 のワーカー）。再発したら調査 |
 | 2026-12-06 | N-004 削除の順序 | Sonnet/Opus | 第1段階・最終レビュー | completed | server1035 を3回0失敗。Opus: high なし。残り: **POST /api/worktrees/cleanup と孤児掃除が status.showUntrackedFiles=no だと未追跡ファイルごと消す（以前からの問題・再現済み）**、Play は停止タイムアウトを検知できない、locked/submodule は停止後に拒否 |
 | 2026-12-06 | N-012d 最終レビュー | Opus | 最終レビュー | 要修正（文言） | 削除ダイアログの注記を直す fix3 を依頼 |
+| 2026-12-07 | N-012d Play・削除・停止/追加 | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | 文言修正後、N-004 統合で server1035・web762 通過。`#/p/p-game/tasks/t/t-6` 1280px で見出し・削除ダイアログを確認 |
