@@ -1,4 +1,4 @@
-export { SessionManager, SessionNotRunningError, SessionStartError } from './manager.js'
+export { SessionManager, SessionNotRunningError, SessionStartError, SessionStopError } from './manager.js'
 export type { SessionEvent, SessionManagerOptions } from './manager.js'
 export { buildClaudeHooksSettings } from './hooks.js'
 export { seedDefaultPresets } from './presets.js'

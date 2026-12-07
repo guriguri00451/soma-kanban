@@ -7,11 +7,19 @@ import { GitError, runGit } from './exec.js'
 export interface WorktreeService {
   create(input: { projectPath: string; projectName: string; branch: string }): Promise<{ worktreePath: string; branch: string }>
   remove(input: { projectPath: string; worktreePath: string }): Promise<void>
+  /** 何も変えずに調べ、未コミットの変更があれば UncommittedChangesError を投げる */
+  assertClean(input: { projectPath: string; worktreePath: string }): Promise<void>
   list(projectPath: string): Promise<Array<{ path: string; branch?: string }>>
 }
 
 const SLUG_MAX_LENGTH = 40
 const TASK_ID_PREFIX_LENGTH = 8
+
+export class UncommittedChangesError extends GitError {
+  constructor(worktreePath: string, stderr: string, args: string[]) {
+    super(`未コミットの変更があるため削除しません: ${worktreePath}`, stderr, args)
+  }
+}
 
 export function worktreeBaseDir(projectPath: string, projectName: string): string {
   return path.join(projectPath, '..', '.soma-worktrees', projectName)
@@ -159,10 +167,18 @@ export function createWorktreeService(): WorktreeService {
         await runGit(['worktree', 'remove', '--', worktreePath], projectPath)
       } catch (error) {
         if (error instanceof GitError && DIRTY_PATTERN.test(error.stderr)) {
-          throw new GitError(`未コミットの変更があるため削除しません: ${worktreePath}`, error.stderr, error.args)
+          throw new UncommittedChangesError(worktreePath, error.stderr, error.args)
         }
         throw error
       }
+    },
+
+    async assertClean({ projectPath, worktreePath }) {
+      await assertInsideBaseDir(projectPath, worktreePath)
+      // status.showUntrackedFiles=no の設定だと未追跡ファイルを見落として消してしまうので、明示する
+      const args = ['status', '--porcelain', '--ignore-submodules=none', '--untracked-files=normal']
+      const out = await runGit(args, worktreePath)
+      if (out !== '') throw new UncommittedChangesError(worktreePath, 'contains modified or untracked files', args)
     },
 
     async list(projectPath) {
