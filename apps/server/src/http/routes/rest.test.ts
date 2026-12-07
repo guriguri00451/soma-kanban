@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_PATHS } from '@soma-kanban/shared'
 import { GitError } from '../../git/index.js'
+import { CLEANUP_SKIP_REASONS } from './tasks.js'
 import { createHarness, git, initRepo, useIsolatedGit, TOKEN, type Harness } from './test-harness.js'
 
 beforeAll(useIsolatedGit)
@@ -98,6 +99,73 @@ describe('POST /api/worktrees/cleanup orphans', () => {
     expect(res.body.orphans.removed).toEqual([])
     expect(res.body.orphans.skipped).toHaveLength(1)
     expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+  })
+})
+
+// git worktree remove は内部の status で未追跡ファイルを見ない設定に従うため、整理でも消してしまっていた
+describe('POST /api/worktrees/cleanup with status.showUntrackedFiles=no', () => {
+  async function hideUntrackedProject() {
+    const added = await addProject()
+    git(added.repo, 'config', 'status.showUntrackedFiles', 'no')
+    return added
+  }
+
+  it('keeps a done task worktree that has only untracked files and reports a fixed reason', async () => {
+    const { project } = await hideUntrackedProject()
+    const task = await addTask(project.id, { title: 'untracked', createWorktree: true })
+    await h.call('POST', API_PATHS.taskMove(task.id), { body: { column: 'done', order: 0 } })
+    fs.writeFileSync(path.join(task.worktreePath!, 'new.txt'), 'wip')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(path.join(task.worktreePath!, 'new.txt'))).toBe(true)
+    expect(res.body.removed).toEqual([])
+    expect(res.body.skipped).toEqual([{ taskId: task.id, worktreePath: task.worktreePath, reason: CLEANUP_SKIP_REASONS.dirty }])
+    expect(h.services.store.tasks.get(task.id)?.worktreePath).toBe(task.worktreePath)
+  })
+
+  it('keeps an orphan worktree that has only untracked files and reports a fixed reason', async () => {
+    const { project } = await hideUntrackedProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    fs.writeFileSync(path.join(orphan.worktreePath!, 'new.txt'), 'wip')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(path.join(orphan.worktreePath!, 'new.txt'))).toBe(true)
+    expect(res.body.orphans.removed).toEqual([])
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.dirty }])
+  })
+})
+
+describe('POST /api/worktrees/cleanup when git cannot report the status', () => {
+  it('keeps an orphan worktree whose status check fails', async () => {
+    const { project } = await addProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    const indexPath = path.resolve(orphan.worktreePath!, git(orphan.worktreePath!, 'rev-parse', '--git-path', 'index'))
+    fs.writeFileSync(indexPath, 'not an index')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+    expect(res.body.orphans.removed).toEqual([])
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.statusUnknown }])
+  })
+})
+
+describe('POST /api/worktrees/cleanup when git refuses the removal', () => {
+  it('reports a fixed reason instead of the git stderr for a locked orphan worktree', async () => {
+    const { repo, project } = await addProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    git(repo, 'worktree', 'lock', '--reason', 'secret-lock-reason', orphan.worktreePath!)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.removeFailed }])
   })
 })
 

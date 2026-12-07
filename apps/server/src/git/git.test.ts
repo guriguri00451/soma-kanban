@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { openStore, type Store } from '../store/index.js'
+import { UncommittedChangesError, WorktreeStatusError } from './worktree.js'
 import {
   GitError, createWorktreeService, ensureSomaExcluded, resolveManualProject, scanRoot, syncScanRoot,
   taskBranchName, worktreeBaseDir,
@@ -168,6 +169,31 @@ describe('worktree service', () => {
     const { worktreePath } = await create('feat-x')
     await fs.writeFile(path.join(worktreePath, 'a.txt'), 'changed\n')
     await expect(service.remove({ projectPath: repo, worktreePath })).rejects.toThrow('未コミットの変更があるため削除しません')
+    expect(await exists(worktreePath)).toBe(true)
+  })
+
+  it('refuses to remove a worktree with only untracked files even when status.showUntrackedFiles=no', async () => {
+    git(repo, 'config', 'status.showUntrackedFiles', 'no')
+    const { worktreePath } = await create('feat-x')
+    await fs.writeFile(path.join(worktreePath, 'new.txt'), 'wip\n')
+    await expect(service.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+    expect(await exists(path.join(worktreePath, 'new.txt'))).toBe(true)
+  })
+
+  it('keeps untracked files created after the clean check even when status.showUntrackedFiles=no', async () => {
+    git(repo, 'config', 'status.showUntrackedFiles', 'no')
+    const { worktreePath } = await create('feat-x')
+    const lateFile = path.join(worktreePath, 'late.txt')
+    const racingService = createWorktreeService({ afterCleanCheck: () => fs.writeFile(lateFile, 'wip\n') })
+    await expect(racingService.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+    expect(await exists(lateFile)).toBe(true)
+  })
+
+  it('refuses to remove a worktree whose status cannot be read', async () => {
+    const { worktreePath } = await create('feat-x')
+    const indexPath = path.resolve(worktreePath, git(worktreePath, 'rev-parse', '--git-path', 'index'))
+    await fs.writeFile(indexPath, 'not an index')
+    await expect(service.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(WorktreeStatusError)
     expect(await exists(worktreePath)).toBe(true)
   })
 
