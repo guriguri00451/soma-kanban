@@ -462,6 +462,26 @@ describe('tasks', () => {
     expect(fs.lstatSync(path.join(repo, '.env')).isFile()).toBe(true)
   })
 
+  it('deletes a task whose shared link path was later dropped from the project settings', async () => {
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const task = await addTask(project.id, { createWorktree: true })
+    await h.call('PATCH', API_PATHS.project(project.id), { body: { sharedFiles: [] } })
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(204)
+    expect(fs.existsSync(task.worktreePath!)).toBe(false)
+    expect(fs.lstatSync(path.join(repo, '.env')).isFile()).toBe(true)
+  })
+
+  it('refuses to delete a task whose shared link was replaced by a regular file', async () => {
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const task = await addTask(project.id, { createWorktree: true })
+    fs.unlinkSync(path.join(task.worktreePath!, '.env'))
+    fs.writeFileSync(path.join(task.worktreePath!, '.env'), 'DUMMY=2\n')
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(422)
+    expect(fs.lstatSync(path.join(task.worktreePath!, '.env')).isFile()).toBe(true)
+  })
+
   it('still refuses to delete a task with an untracked file besides the shared link', async () => {
     const { repo, project } = await addProject()
     fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')

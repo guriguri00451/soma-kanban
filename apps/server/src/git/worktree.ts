@@ -8,9 +8,9 @@ import { GitError, runGit } from './exec.js'
 export interface WorktreeService {
   /** sharedFiles はメインのチェックアウトから symlink で用意する相対パス。用意できなくても作成は失敗させない */
   create(input: { projectPath: string; projectName: string; branch: string; sharedFiles?: readonly string[] }): Promise<{ worktreePath: string; branch: string }>
-  /** assertClean と同じ確認を通ってから消す。dirty・確認できない worktree は消さない */
+  /** assertClean と同じ確認を通ってから、共有リンクを外して消す。dirty・確認できない worktree は消さない */
   remove(input: { projectPath: string; worktreePath: string }): Promise<void>
-  /** 何も変えずに調べ、未コミットの変更か未追跡ファイルがあれば UncommittedChangesError、status を得られなければ WorktreeStatusError を投げる */
+  /** 何も変えずに調べ、未コミットの変更か未追跡ファイル（create が作った共有リンクは除く）があれば UncommittedChangesError、status を得られなければ WorktreeStatusError を投げる */
   assertClean(input: { projectPath: string; worktreePath: string }): Promise<void>
   list(projectPath: string): Promise<Array<{ path: string; branch?: string }>>
 }
@@ -118,11 +118,6 @@ async function appendExcludeLine(commonDir: string, line: string): Promise<void>
 
 const SHARED_FILE_SKIPPED_MESSAGE = '[worktree] 共有ファイルのリンクを作りませんでした'
 
-/** gitignore の特殊文字を無効にし、ルート直下に固定した1行にする（他の階層の同名ファイルまで隠さないため） */
-function excludeLineFor(relativePath: string): string {
-  return '/' + relativePath.replace(/[\\*?[\]!#]/g, (char) => `\\${char}`).replace(/ $/, '\\ ')
-}
-
 /**
  * メインのチェックアウトにある通常ファイルへの symlink を worktree の同じ場所に作る。
  * 中身は読まない。外を指すもの・worktree に既にあるもの・親ディレクトリが無いものは作らない。
@@ -149,10 +144,11 @@ async function linkSharedFiles(projectPath: string, worktreePath: string, shared
 
 /** 作らなかった理由を返す。作れたら undefined */
 async function linkSharedFile(realProject: string, realWorktree: string, relativePath: string): Promise<string | undefined> {
-  const realSource = await fs.realpath(path.join(realProject, relativePath)).catch(() => undefined)
-  if (realSource === undefined) return undefined // メインに無いファイルは静かに飛ばす
-  if (!isInside(realProject, realSource) || isInside(path.join(realProject, '.git'), realSource)) return 'メインのチェックアウトの外を指しています'
-  if (!(await fs.lstat(realSource)).isFile()) return '通常ファイルではありません'
+  const source = await resolveMainFile(realProject, relativePath)
+  if (source === 'missing') return undefined // メインに無いファイルは静かに飛ばす
+  if (source === 'outside') return 'メインのチェックアウトの外を指しています'
+  if (source === 'not-file') return '通常ファイルではありません'
+  const realSource = source.realPath
 
   const destination = path.join(realWorktree, relativePath)
   const realParent = await fs.realpath(path.dirname(destination)).catch(() => undefined)
@@ -161,11 +157,34 @@ async function linkSharedFile(realProject: string, realWorktree: string, relativ
   const realDestination = path.join(realParent, path.basename(destination))
   if (await pathExists(realDestination)) return 'worktree に同名のものがあります'
 
+  // 未追跡のリンクは exclude に書かず、削除の確認で isSharedLink により見分ける（共有の info/exclude を汚さないため）
   await fs.symlink(realSource, realDestination)
-  // 未追跡のままだと削除前の clean 確認で拒否されるので、ignore されていなければ共有の exclude に足す
-  const isIgnored = await runGit(['check-ignore', '-q', '--no-index', '--', relativePath], realWorktree).then(() => true, () => false)
-  if (!isIgnored) await appendExcludeLine(await resolveCommonDir(realWorktree, realProject), excludeLineFor(relativePath))
   return undefined
+}
+
+type MainFile = { realPath: string } | 'missing' | 'outside' | 'not-file'
+
+/** メインのチェックアウトの相対パスを、中にある通常ファイルの実パスに解決する。中身は読まない */
+async function resolveMainFile(realProject: string, relativePath: string): Promise<MainFile> {
+  const realSource = await fs.realpath(path.join(realProject, relativePath)).catch(() => undefined)
+  if (realSource === undefined) return 'missing'
+  if (!isInside(realProject, realSource) || isInside(path.join(realProject, '.git'), realSource)) return 'outside'
+  if (!(await fs.lstat(realSource)).isFile()) return 'not-file'
+  return { realPath: realSource }
+}
+
+/**
+ * create が作った共有リンクかを判定する。今の sharedFiles には依存せず、
+ * 「symlink で、リンク先がメインの同じ相対パスの通常ファイルの実パスと一致する」ことだけで見る。
+ * そのため設定から外したパスの古いリンクも消せ、通常ファイルへの置き換えや別の場所を指すリンクは対象外になる。
+ */
+async function isSharedLink(realProject: string, realWorktree: string, relativePath: string): Promise<boolean> {
+  const linkPath = path.join(realWorktree, relativePath)
+  const stat = await fs.lstat(linkPath).catch(() => undefined)
+  if (!stat?.isSymbolicLink()) return false
+  const source = await resolveMainFile(realProject, relativePath)
+  if (typeof source === 'string') return false
+  return (await fs.readlink(linkPath).catch(() => undefined)) === source.realPath
 }
 
 async function assertValidBranch(branch: string): Promise<void> {
@@ -205,9 +224,24 @@ async function assertInsideBaseDir(projectPath: string, worktreePath: string): P
   }
 }
 
-const CLEAN_CHECK_ARGS = ['status', '--porcelain', '--ignore-submodules=none', '--untracked-files=normal']
+const CLEAN_CHECK_ARGS = ['status', '--porcelain', '-z', '--ignore-submodules=none', '--untracked-files=normal']
 
-async function assertWorktreeClean(projectPath: string, worktreePath: string): Promise<void> {
+interface StatusEntry { code: string; path: string }
+
+/** `status --porcelain -z` を分解する。名前変更・コピーは元のパスが次の要素に続くので読み飛ばす */
+function parseStatus(out: string): StatusEntry[] {
+  const tokens = out.split('\0').filter((token) => token !== '')
+  const entries: StatusEntry[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const code = tokens[i]!.slice(0, 2)
+    entries.push({ code, path: tokens[i]!.slice(3) })
+    if (code.includes('R') || code.includes('C')) i++
+  }
+  return entries
+}
+
+/** 未コミット・未追跡を調べ、共有リンクだけなら、そのリンクの相対パスを返す。それ以外があれば投げる */
+async function checkWorktreeClean(projectPath: string, worktreePath: string): Promise<string[]> {
   await assertInsideBaseDir(projectPath, worktreePath)
   let out: string
   try {
@@ -215,7 +249,31 @@ async function assertWorktreeClean(projectPath: string, worktreePath: string): P
   } catch (error) {
     throw new WorktreeStatusError(worktreePath, error, CLEAN_CHECK_ARGS)
   }
-  if (out !== '') throw new UncommittedChangesError(worktreePath, 'contains modified or untracked files', CLEAN_CHECK_ARGS)
+  const entries = parseStatus(out)
+  if (entries.length === 0) return []
+  const realProject = await fs.realpath(projectPath)
+  const realWorktree = await fs.realpath(worktreePath)
+  const sharedLinks: string[] = []
+  for (const entry of entries) {
+    // 未追跡のディレクトリ（末尾 /）は中身を見ずに未追跡として扱う
+    const isLink = entry.code === '??' && !entry.path.endsWith('/') && await isSharedLink(realProject, realWorktree, entry.path)
+    if (!isLink) throw new UncommittedChangesError(worktreePath, 'contains modified or untracked files', CLEAN_CHECK_ARGS)
+    sharedLinks.push(entry.path)
+  }
+  return sharedLinks
+}
+
+async function assertWorktreeClean(projectPath: string, worktreePath: string): Promise<void> {
+  await checkWorktreeClean(projectPath, worktreePath)
+}
+
+/** git worktree remove が失敗したときに、外した共有リンクを戻す（worktree は残るので使えるままにする） */
+async function restoreSharedLinks(worktreePath: string, links: Array<{ path: string; target: string }>): Promise<void> {
+  for (const link of links) {
+    await fs.symlink(link.target, path.join(worktreePath, link.path)).catch((error: NodeJS.ErrnoException) => {
+      console.warn(`[worktree] 共有ファイルのリンクを戻せませんでした（${error.code ?? 'unknown'}）: ${link.path}`)
+    })
+  }
 }
 
 const DIRTY_PATTERN = /modified or untracked|contains modified|use --force|uncommitted/i
@@ -248,12 +306,27 @@ export function createWorktreeService(options: WorktreeServiceOptions = {}): Wor
     async remove({ projectPath, worktreePath }) {
       // git worktree remove 内部の status は --untracked-files を付けず showUntrackedFiles=no に従うので、
       // 未追跡ファイルを見落として消さないよう、どの経路から呼ばれても先に自前で確かめる
-      await assertWorktreeClean(projectPath, worktreePath)
+      const sharedLinkPaths = await checkWorktreeClean(projectPath, worktreePath)
+      // 共有リンクは未追跡なので、git worktree remove の前に外す。確認を通った後に外すので、拒否する worktree のリンクは残る
+      const realWorktree = await fs.realpath(worktreePath)
+      const realProject = await fs.realpath(projectPath)
+      const removedLinks: Array<{ path: string; target: string }> = []
+      for (const linkPath of sharedLinkPaths) {
+        // 確認から時間が空くので、消す直前にもう一度同じ条件で確かめる（置き換えられた通常ファイルを消さないため）
+        if (!await isSharedLink(realProject, realWorktree, linkPath)) {
+          await restoreSharedLinks(realWorktree, removedLinks)
+          throw new UncommittedChangesError(worktreePath, 'contains modified or untracked files', CLEAN_CHECK_ARGS)
+        }
+        const target = await fs.readlink(path.join(realWorktree, linkPath))
+        await fs.unlink(path.join(realWorktree, linkPath))
+        removedLinks.push({ path: linkPath, target })
+      }
       await options.afterCleanCheck?.(worktreePath)
       try {
         // 確認の後に書かれた未追跡ファイルも、git 内部の再確認で拒否させる（-c は内部で呼ぶ status にも伝わる）
         await runGit(['-c', 'status.showUntrackedFiles=normal', 'worktree', 'remove', '--', worktreePath], projectPath)
       } catch (error) {
+        await restoreSharedLinks(realWorktree, removedLinks)
         if (error instanceof GitError && DIRTY_PATTERN.test(error.stderr)) {
           throw new UncommittedChangesError(worktreePath, error.stderr, error.args)
         }
