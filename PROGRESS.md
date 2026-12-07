@@ -132,3 +132,4 @@
 | 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: shared326・web786・server1086・build 通過、server 3回連続0失敗（その前に既知の runner.test.ts が負荷で1回失敗）。`01877ab`。**気になる点**: git に worktree 専用の exclude が無いため、共有の .git/info/exclude に `/.env` などを追記する（メインのチェックアウトの status からも消える）→ レビューで確認 |
 | 2026-12-07 | I29-W web（C+案内文） | Sonnet | - | 報告あり | `fff43a6`。S の完了後に issue-29-dev-auth へマージして第1段階 |
 | 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | Opus: OK（high/medium なし、low 4: exclude したパスの通常ファイルは確認をすり抜けて消える／共有 exclude の行がメインの status からも隠して後で消されない／代案: exclude に書かず remove 直前に readlink が一致する symlink だけ unlink／exclude 追記に失敗すると worktree を消せなくなる）。設定画面 `/?mock`→設定 1280px で追加・表示を確認。ブランチ guriguri00451/issue-28-env-share（01877ab）。push・PR はしない |
+| 2026-12-07 | I29-S + I29-W | Sonnet | 第1段階 | 通過→Opus レビュー中 | W を issue-29-dev-auth へマージ（衝突なし）。shared302・web799・server1103（3回連続0失敗）・build 通過 |
