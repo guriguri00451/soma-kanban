@@ -4,6 +4,7 @@
   import MediaThumb from '../review/MediaThumb.svelte'
   import { createMediaUrlLoader } from '../review/media-url.svelte'
   import type { TaskBodyProps } from './body-props'
+  import { finishRunFor } from './finish/finish-run.svelte'
   import FinishSection from './finish/FinishSection.svelte'
   import MediaDialog from './review/MediaDialog.svelte'
   import { reworkDraftFor } from './review/rework-draft.svelte'
@@ -17,7 +18,9 @@
   onDestroy(() => loader.dispose())
 
   let isLoading = $state(true)
-  let isFinishing = $state(false)
+  // 送信中に別のタスクから戻ったときは完了処理を出し続け、その間に差し戻せないようにする
+  // svelte-ignore state_referenced_locally
+  let isFinishing = $state(finishRunFor(stores, task.id).isSubmitting)
   let openedId = $state<string | undefined>()
 
   const draft = $derived(reworkDraftFor(stores, task.id))

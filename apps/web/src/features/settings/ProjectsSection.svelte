@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FINISH_MODES, type FinishMode, type Project } from '@soma-kanban/shared'
   import type { ApiClient } from '../../lib/api/client'
   import type { Stores } from '../../lib/stores'
 
@@ -12,6 +13,16 @@
   let pathInput = $state('')
   let isBusy = $state(false)
   let errorMessage = $state<string | null>(null)
+
+  const FINISH_MODE_OPTION_LABELS: Record<FinishMode, string> = { pr: 'PR を作る', merge: 'base にマージして push' }
+
+  async function changeFinishMode(project: Project, select: HTMLSelectElement): Promise<void> {
+    errorMessage = null
+    await stores.projects.setFinishMode(project.id, select.value as FinishMode)
+    errorMessage = stores.projects.lastError?.message ?? null
+    // 保存に失敗したときに、選んだままの見た目を残さない
+    select.value = stores.projects.items.find((item) => item.id === project.id)?.finishMode ?? 'pr'
+  }
 
   async function add(event: Event): Promise<void> {
     event.preventDefault()
@@ -53,6 +64,14 @@
           <span class="name">{project.name}</span>
           <span class="badge source-{project.source}">{project.source === 'scan' ? '自動検出' : '手動'}</span>
           <code>{project.path}</code>
+          <label class="finish-mode">
+            完了処理
+            <select value={project.finishMode ?? 'pr'} onchange={(event) => void changeFinishMode(project, event.currentTarget)}>
+              {#each FINISH_MODES as mode (mode)}
+                <option value={mode}>{FINISH_MODE_OPTION_LABELS[mode]}</option>
+              {/each}
+            </select>
+          </label>
           <label class="active-toggle">
             <input
               type="checkbox"
@@ -66,3 +85,27 @@
     </ul>
   {/if}
 </section>
+
+<style>
+  .finish-mode {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  select {
+    min-height: 2rem;
+    padding: var(--space-1) var(--space-2);
+    color: var(--color-text);
+    background: var(--color-bg);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font: inherit;
+    font-size: var(--font-size-sm);
+  }
+
+  select:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+</style>
