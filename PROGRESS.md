@@ -116,3 +116,4 @@
 | 2026-12-07 | N-012e 文章だけの差し戻し | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | Opus: OK（high なし）。medium 1 は既存と同じ挙動（許可ダイアログ待ちのセッションにも送るので末尾の CR で既定の選択肢が確定しうる。画像つき経路も同じ）。low: DB の文章と送った文章の差・記録失敗時の二重送信・履歴の並び順。統合の衝突は mock-api.ts の登録行（両方残した）。統合後 server1055（3回0失敗）・web779・shared302・build 通過。`#/p/p-site/tasks/t/t-7` 1280px で文章だけ送信→実行中に戻るのを確認 |
 | 2026-12-07 | N-005 worktree 整理の未追跡ファイル | Sonnet/Opus | 第1段階・最終レビュー | completed | fix1（-c status.showUntrackedFiles=normal、skipped は固定文言のみ）を指示役が差分確認。統合後 server1062 を3回連続0失敗（その前の1回は既知の runner.test.ts と auto-run.test.ts:117 が負荷で失敗）・web779・build 通過。**人間の判断待ち**: ignored ファイル（.env 等）は確認なしで消える／detached HEAD のコミット喪失／info/exclude ですり抜け |
 | 2026-12-07 | worktree 片付け | 指示役 | - | - | newui-n003・n004・n005 を削除（completed・マージ済み・クリーン）。ブランチは残す |
+| 2026-12-07 | 人間の決定 | 人間 | - | - | ignored ファイル（.env 等）は worktree 削除で消える仕様のまま。代わりにメインのチェックアウトから共有する仕組みを足す → Issue #28 |
