@@ -21,6 +21,7 @@ import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
 import { installShellMock } from './mock-shell'
 import { installTaskMock } from './mock-task'
+import { installTaskActionsMock } from './mock-task-actions'
 import { installTaskReviewMock } from './mock-task-review'
 import { installTasksMock } from './mock-tasks'
 import { createMockTerminal } from './mock-terminal'
@@ -452,6 +453,7 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   installTasksMock(server)
   installTaskMock(server)
   installTaskReviewMock(server)
+  installTaskActionsMock(server)
   return server
 }
 

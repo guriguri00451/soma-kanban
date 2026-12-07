@@ -69,6 +69,14 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 依存: なし
 - 状態: dispatched
 
+### N-005 サーバ: worktree 整理が未追跡ファイルを消す問題（2026-12-06 人間の決定で追加。Opus レビュー対象: データ削除）
+- 種類: logic
+- やること: `POST /api/worktrees/cleanup` と孤児 worktree の掃除でも、`git worktree remove` の前に、タスク削除と同じ未コミット・未追跡の確認（`assertClean`）を通す。`status.showUntrackedFiles=no` の設定でも未追跡ファイルを検出する
+- 触ってよいファイル: `apps/server/src/http/routes/tasks.ts`、`apps/server/src/git/worktree.ts`（＋テスト）
+- 完成の条件: 共通の条件。showUntrackedFiles=no の使い捨てリポジトリで、未追跡ファイルのある worktree が整理・孤児掃除のどちらでも消えず skipped に理由つきで入るテスト。server のテストを3回連続で失敗0
+- 依存: N-004
+- 状態: dispatched
+
 ### N-010 web: 3列の土台と画面遷移
 - 種類: ui
 - やること: `App.svelte` を3列（左: プロジェクトの縦タブ / 中: プロジェクト / 右: タスク）に作り直す。URL ハッシュ `#/p/<projectId|all>/<tasks|chat>[/t/<taskId>]` と状態を同期する純粋関数（`features/shell/nav.ts`）とテスト。中と右は、この後のタスクが差し込む空の部品（`ProjectPane.svelte` のタブ、`TaskPane.svelte`）を置く。ヘッダー（設定・通知センター・テーマ）は上に残す。通知のクリックで、そのタスクのプロジェクトとタスクを開く。**App から Flow・Board・Battle・横パネルの描画を外す**（ファイルの削除は N-020）
