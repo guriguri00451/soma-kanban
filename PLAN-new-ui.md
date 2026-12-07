@@ -123,7 +123,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 触ってよいファイル: `packages/shared/src/**`、`apps/server/src/review/feedback.ts`・`http/routes/media.ts`・`store/**`（＋テスト）、`apps/web/src/features/task/review/**` と必要最小限の dev モック
 - 完成の条件: 共通の条件。server のテストを3回連続で失敗0
 - 依存: N-012b、N-003（migration の番号のため）
-- 状態: dispatched
+- 状態: needs-human-review
 
 ### N-012c web: 完了処理（merge / PR）とプロジェクト設定
 - 種類: ui
