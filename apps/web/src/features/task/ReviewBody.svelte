@@ -45,7 +45,7 @@
     {#if stores.media.lastError}
       <p class="task-error" role="alert">成果物を読み込めませんでした</p>
     {:else if !isLoading && items.length === 0}
-      <p class="task-muted">画像も動画もありません。赤ペンの差し戻しはできないので、直す場合はターミナルから伝えてください。</p>
+      <p class="task-muted">画像も動画もありません。直す場合は「差し戻し」から文章で伝えてください。</p>
     {/if}
     <ul class="media">
       {#each items as item (item.id)}

@@ -19,6 +19,8 @@ import {
   type CreateProjectResponse,
   type CreateScanRootRequest,
   type CreateScanRootResponse,
+  type CreateTaskFeedbackRequest,
+  type CreateTaskFeedbackResponse,
   type CreateTaskRequest,
   type CreateTaskResponse,
   type FinishPreview,
@@ -132,6 +134,8 @@ export interface ApiClient {
 
   listMedia(taskId: string): Promise<Media[]>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
+  /** 画像なしの文章だけの差し戻し */
+  createTaskFeedback(taskId: string, request: CreateTaskFeedbackRequest): Promise<CreateTaskFeedbackResponse>
 
   listAttachments(taskId: string): Promise<TaskAttachment[]>
   /** 生の本文で送る（multipart ではない）。fileName は表示用 */
@@ -304,6 +308,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
     createAnnotation: async (req) =>
       (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
+    createTaskFeedback: (taskId, req) =>
+      request<CreateTaskFeedbackResponse>('POST', API_PATHS.taskFeedback(encodeId(taskId)), req),
 
     listAttachments: async (taskId) =>
       (await request<ListAttachmentsResponse>('GET', API_PATHS.taskAttachments(encodeId(taskId)))).attachments,

@@ -22,6 +22,7 @@ import { createMockPlay } from './mock-play'
 import { installShellMock } from './mock-shell'
 import { installTaskMock } from './mock-task'
 import { installTaskActionsMock } from './mock-task-actions'
+import { installTaskFeedbackMock } from './mock-task-feedback'
 import { installTaskReviewMock } from './mock-task-review'
 import { installTasksMock } from './mock-tasks'
 import { createMockTerminal } from './mock-terminal'
@@ -454,6 +455,7 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   installTaskMock(server)
   installTaskReviewMock(server)
   installTaskActionsMock(server)
+  installTaskFeedbackMock(server)
   return server
 }
 

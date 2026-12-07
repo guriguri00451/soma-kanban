@@ -35,14 +35,22 @@ export class ReworkDraft {
     if (this.attachments.length === 0) this.error = undefined
   }
 
-  /** 差し戻し API は画像 1 枚ずつなので順に送る。送れた分は外し、再送で同じ指示が重ならないようにする */
-  async send(api: Pick<ApiClient, 'createAnnotation'>): Promise<void> {
+  get hasContent(): boolean {
+    return this.attachments.length > 0 || this.comment.trim() !== ''
+  }
+
+  /** 画像つきの差し戻し API は 1 枚ずつなので順に送る。送れた分は外し、再送で同じ指示が重ならないようにする */
+  async send(api: Pick<ApiClient, 'createAnnotation' | 'createTaskFeedback'>, taskId: string): Promise<void> {
     // await の前に立てる。Cmd+Enter の連打で 2 回送らないため
-    if (this.isSending || this.attachments.length === 0) return
+    if (this.isSending || !this.hasContent) return
     this.isSending = true
     this.error = undefined
     const comment = this.comment.trim()
     try {
+      if (this.attachments.length === 0) {
+        await api.createTaskFeedback(taskId, { comment })
+        this.sentCount++
+      }
       for (const { key, mediaId, frameMs, png, strokes } of this.attachments) {
         await api.createAnnotation({
           mediaId,

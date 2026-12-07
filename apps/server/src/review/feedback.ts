@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import type { Annotation, CreateAnnotationRequest, Project, Task, TaskColumn } from '@soma-kanban/shared'
+import type { Annotation, CreateAnnotationRequest, Project, Task, TaskAnnotation, TaskColumn } from '@soma-kanban/shared'
 import { ensureSomaExcluded } from '../git/index.js'
 import { flattenForTerminal, SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming, type SessionManager } from '../sessions/index.js'
 import type { Store } from '../store/index.js'
@@ -125,27 +125,15 @@ export class FeedbackService {
     const fileId = randomUUID()
     const renderedPath = await this.writePng(task.worktreePath ?? project.path, fileId, png)
 
-    // 実行中のセッションが無ければ、直前と同じプリセット・cwd で起動して入力待ちを待つ。失敗したら PNG も消す
+    // ③ 端末へ送る。送れなければ PNG も残さない
+    const frame = media.kind === 'video' && input.frameMs !== undefined ? formatFrame(input.frameMs) : ''
+    const text = `レビュー指摘: ${sanitizeComment(input.comment)}。画像: .soma/feedback/${fileId}.png を確認して修正して${frame}`
     let target: { sessionId: string; startedSessionId?: string }
     try {
-      target = await this.ensureSession(task, project)
+      target = await this.deliver(task, project, text)
     } catch (error) {
       await fsp.rm(renderedPath, { force: true })
       throw error
-    }
-    const { sessionId } = target
-
-    // ③ 端末へ送る。送れなければ PNG も残さない。末尾の \r はここで付ける 1 つだけで、
-    // ユーザー由来の文字列は無害化済みのため追加の入力や Enter を含められない
-    const frame = media.kind === 'video' && input.frameMs !== undefined ? formatFrame(input.frameMs) : ''
-    const text = `レビュー指摘: ${sanitizeComment(input.comment)}。画像: .soma/feedback/${fileId}.png を確認して修正して${frame}\r`
-    try {
-      this.sessions.write(sessionId, text)
-      this.noteUserInput?.(sessionId)
-    } catch (error) {
-      console.error('[review] failed to write feedback to session:', error)
-      await fsp.rm(renderedPath, { force: true })
-      throw new FeedbackError('session_not_running', 'セッションへ送信できませんでした')
     }
 
     // ④ 送れたあとに記録する。失敗しても端末には届いているので、画像は残す
@@ -165,9 +153,45 @@ export class FeedbackService {
     }
   }
 
+  /** 画像なしの差し戻し。送信の経路と無害化は send と同じ */
+  async sendText(taskId: string, comment: string): Promise<{ instruction: TaskAnnotation; startedSessionId?: string }> {
+    const task = this.store.tasks.get(taskId)
+    const project = task && this.store.projects.get(task.projectId)
+    if (!task || !project) throw new FeedbackError('not_found', 'タスクが見つかりません')
+    // 無害化の後で空かを見る。制御文字だけの入力で、中身の無い指示を送らないため
+    const instructionText = flattenForTerminal(comment, MAX_COMMENT_CHARS)
+    if (!instructionText) throw new FeedbackError('bad_request', '指示の文章を入力してください')
+
+    const target = await this.deliver(task, project, `レビュー指摘: ${instructionText}`)
+    try {
+      const instruction = this.store.annotations.createSentInstruction(task.id, comment)
+      this.moveToInProgress(task.id)
+      return { instruction, ...(target.startedSessionId && { startedSessionId: target.startedSessionId }) }
+    } catch (error) {
+      console.error('[review] feedback was sent but could not be recorded:', error)
+      throw new Error('差し戻しは送信しましたが、記録に失敗しました')
+    }
+  }
+
   onTaskMoved(listener: (event: TaskMovedEvent) => void): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  /**
+   * 実行中のセッションが無ければ、直前と同じプリセット・cwd で起動して入力待ちを待ってから送る。
+   * 末尾の \r はここで付ける 1 つだけ。text のユーザー由来の部分は無害化済みで、追加の入力や Enter を含められない
+   */
+  private async deliver(task: Task, project: Project, text: string): Promise<{ sessionId: string; startedSessionId?: string }> {
+    const target = await this.ensureSession(task, project)
+    try {
+      this.sessions.write(target.sessionId, `${text}\r`)
+      this.noteUserInput?.(target.sessionId)
+    } catch (error) {
+      console.error('[review] failed to write feedback to session:', error)
+      throw new FeedbackError('session_not_running', 'セッションへ送信できませんでした')
+    }
+    return target
   }
 
   private findTargetSession(taskId: string): string | undefined {

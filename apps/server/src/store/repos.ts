@@ -398,18 +398,27 @@ export function createAnnotationRepo(db: Db) {
     },
     listSentByTask(taskId: string): TaskAnnotation[] {
       const rows = db.prepare(`
-        SELECT a.id, a.media_id, a.frame_ms, a.comment, a.sent_at FROM annotations a
+        SELECT a.id, a.media_id, a.frame_ms, a.comment, a.sent_at, a.rowid AS seq FROM annotations a
         JOIN media m ON m.id = a.media_id
         WHERE m.task_id = ? AND a.sent_at IS NOT NULL
-        ORDER BY a.sent_at, a.rowid
-      `).all(taskId) as Row[]
+        UNION ALL
+        SELECT id, NULL, NULL, comment, sent_at, rowid FROM task_instructions WHERE task_id = ?
+        ORDER BY sent_at, seq
+      `).all(taskId, taskId) as Row[]
       return rows.map((r) => ({
         id: r.id as string,
-        mediaId: r.media_id as string,
+        ...(r.media_id !== null && { mediaId: r.media_id as string }),
         ...(r.frame_ms !== null && { frameMs: r.frame_ms as number }),
         comment: r.comment as string,
         sentAt: r.sent_at as string,
       }))
+    },
+    /** 送信できた文章だけの差し戻しを残す。未送信の状態は持たない */
+    createSentInstruction(taskId: string, comment: string): TaskAnnotation {
+      const instruction = { id: randomUUID(), comment, sentAt: now() }
+      db.prepare('INSERT INTO task_instructions (id, task_id, comment, sent_at) VALUES (?, ?, ?, ?)')
+        .run(instruction.id, taskId, instruction.comment, instruction.sentAt)
+      return instruction
     },
     markSent(id: string): Annotation | undefined {
       db.prepare('UPDATE annotations SET sent_at = ? WHERE id = ?').run(now(), id)

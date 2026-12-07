@@ -53,6 +53,17 @@ describe('ApiClient', () => {
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '{"expectedHead":"abc"}' })
   })
 
+  it('posts text-only feedback to an encoded task id', async () => {
+    const response = { instruction: { id: 'i-1', comment: 'fix', sentAt: '2026-01-01T00:00:00.000Z' } }
+    const fetchMock = vi.fn().mockResolvedValue(json(response, 201))
+    const api = createApiClient({ fetch: fetchMock })
+
+    await expect(api.createTaskFeedback('t/1', { comment: 'fix' })).resolves.toEqual(response)
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(API_PATHS.taskFeedback('t%2F1'))
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: '{"comment":"fix"}' })
+  })
+
   it('resolves to undefined on 204', async () => {
     const api = createApiClient({ fetch: vi.fn().mockResolvedValue(new Response(null, { status: 204 })) })
 
