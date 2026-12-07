@@ -115,7 +115,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 触ってよいファイル: `apps/web/src/features/task/**`、`apps/web/src/features/play/**` の流用に必要な最小限、`apps/web/src/dev/` の新規モックと登録1行
 - 完成の条件: 共通の条件。削除の確認・停止・追加・Play の起動停止のテスト
 - 依存: N-012b
-- 状態: pending
+- 状態: needs-human-review
 
 ### N-012e 文章だけの差し戻し（2026-12-06 人間の決定で追加。Opus レビュー対象: 外部入力を PTY へ流す）
 - 種類: ui
@@ -123,7 +123,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 触ってよいファイル: `packages/shared/src/**`、`apps/server/src/review/feedback.ts`・`http/routes/media.ts`・`store/**`（＋テスト）、`apps/web/src/features/task/review/**` と必要最小限の dev モック
 - 完成の条件: 共通の条件。server のテストを3回連続で失敗0
 - 依存: N-012b、N-003（migration の番号のため）
-- 状態: pending
+- 状態: dispatched
 
 ### N-012c web: 完了処理（merge / PR）とプロジェクト設定
 - 種類: ui
@@ -132,6 +132,7 @@ web の dev モック（`?mock`）は、各タスクが `apps/web/src/dev/mock-<
 - 完成の条件: 共通の条件。mode ごとの表示・HEAD 不一致・`blockedReason` のテスト
 - 見た目の条件: `?mock&finish=ok` と merge の各シナリオを 1280px
 - 依存: N-012b、N-003
+- 状態: needs-human-review
 
 ### N-013 web: 相談 AI（中のタブ2）
 - 種類: ui
