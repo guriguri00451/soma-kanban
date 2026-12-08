@@ -50,6 +50,11 @@ export interface Project {
   isActive: boolean
   /** 未設定は `pr` として扱う */
   finishMode?: FinishMode
+  /**
+   * 新しく作るタスクの worktree に、メインのチェックアウトから symlink で用意するファイル（ルートからの相対パス）。
+   * サーバは常に返す。省略可能なのは、この項目より前に作ったモック・テストのデータをそのまま使えるようにするため
+   */
+  sharedFiles?: string[]
 }
 
 export interface ScanRoot {

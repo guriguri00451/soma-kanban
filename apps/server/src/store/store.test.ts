@@ -40,6 +40,22 @@ describe('projects / scanRoots', () => {
     expect(store.projects.findByPath('/code/a')).toBeUndefined()
   })
 
+  it('defaults sharedFiles to .env for a new project', () => {
+    expect(seedProject().sharedFiles).toEqual(['.env'])
+  })
+
+  it('replaces sharedFiles on update and keeps them when other fields change', () => {
+    const project = seedProject()
+    store.projects.update(project.id, { sharedFiles: ['.env.local', 'apps/web/.env'] })
+    store.projects.update(project.id, { isActive: false })
+    expect(store.projects.get(project.id)?.sharedFiles).toEqual(['.env.local', 'apps/web/.env'])
+  })
+
+  it('stores an empty sharedFiles list', () => {
+    const project = seedProject()
+    expect(store.projects.update(project.id, { sharedFiles: [] })?.sharedFiles).toEqual([])
+  })
+
   it('rejects a duplicate project path', () => {
     seedProject('a', '/x')
     expect(() => seedProject('b', '/x')).toThrow()
@@ -420,6 +436,21 @@ describe('migrations', () => {
       ])
       upgraded.tasks.delete('t')
       expect(upgraded.annotations.listSentByTask('t')).toEqual([])
+    } finally {
+      upgraded.close()
+    }
+    store = openStore({ home })
+  })
+
+  it('upgrades a v7 database giving existing projects the default shared files', () => {
+    store.close()
+    const upgradeHome = path.join(home, 'upgrade-v7')
+    const v7 = openDatabase(upgradeHome, migrations.filter((m) => m.version <= 7))
+    v7.exec(`INSERT INTO projects (id, name, path, source) VALUES ('p', 'p', '/p', 'manual')`)
+    v7.close()
+    const upgraded = openStore({ home: upgradeHome })
+    try {
+      expect(upgraded.projects.get('p')?.sharedFiles).toEqual(['.env'])
     } finally {
       upgraded.close()
     }

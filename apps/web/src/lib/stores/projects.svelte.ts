@@ -57,6 +57,16 @@ export class ProjectsStore {
     }
   }
 
+  async setSharedFiles(projectId: string, sharedFiles: string[]): Promise<void> {
+    try {
+      const updated = await this.#api.updateProject(projectId, { sharedFiles })
+      this.items = this.items.map((project) => (project.id === updated.id ? updated : project))
+      this.lastError = null
+    } catch (error) {
+      this.lastError = toApiError(error)
+    }
+  }
+
   async rescan(): Promise<void> {
     try {
       this.items = await this.#api.rescanProjects()
