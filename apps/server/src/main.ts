@@ -7,6 +7,7 @@ import { serve } from '@hono/node-server'
 import { refreshStaleOverviews } from './ai/startup.js'
 import { createApp } from './http/app.js'
 import { openDevAuthState, resolveDevRun } from './dev-auth.js'
+import { createDevProxyProbe, describeUnverifiedDevProxy, verifyDevProxy } from './dev-proxy-probe.js'
 import { createAuthContext } from './http/security/auth.js'
 import { DEV_ORIGINS_ENV, parseDevOrigins } from './http/security/guard.js'
 import { openInBrowser, shouldOpenBrowser } from './launch-browser.js'
@@ -56,6 +57,8 @@ const auth = createAuthContext({
   restoredSessions: devAuthState?.restoredSessions,
   onSessionIssued: devAuthState ? (digest, expiresAt) => devAuthState.recordSession(digest, expiresAt) : undefined,
 })
+// dev の画面オリジンを別のプロセスが先に取っていると、起動コードがそのページに渡る。開く前に proxy がここへ届くか確かめる
+const devProxyProbe = devOrigins.length > 0 ? createDevProxyProbe() : undefined
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
 const services = createServices({ store, auth, serverUrl: `http://${HOST}:${port}` })
 const app = createApp({
@@ -64,19 +67,23 @@ const app = createApp({
   auth,
   services,
   webDistDir: existsSync(webDistDir) ? webDistDir : undefined,
+  devProxyProbe,
 })
 
-const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
+async function announceLaunchUrl(): Promise<void> {
   // フラグメントはサーバにも Referer にも送られない（アクセスログに残らない）。ただしブラウザの履歴・セッション復元には残るので、web 側が読んだ直後に history.replaceState で消す
   // 開発時は Vite の画面（dev 許可オリジン）を開く。その画面が proxy 経由でこのサーバへ繋ぐ
   const baseUrl = devOrigins[0] ?? `http://${HOST}:${port}`
+  if (devProxyProbe) {
+    const verdict = await verifyDevProxy({ origin: baseUrl, probe: devProxyProbe })
+    if (verdict !== 'verified') {
+      console.error(describeUnverifiedDevProxy(verdict, baseUrl))
+      return
+    }
+  }
   const url = `${baseUrl}/#${LAUNCH_CODE_FRAGMENT_KEY}=${auth.launchCode}`
   // 起動コード付き URL を出すのはここ 1 回だけ（ブラウザが開けない場合に手で開くため）
   console.log(`soma-kanban server listening. Open: ${url}`)
-  // 概要の生成は数分かかり得る。待つとサーバの起動が遅れるので、結果を待たずに裏で走らせる
-  refreshStaleOverviews({ store, contextStore: services.ai.contextStore, runAgent: services.ai.runAgent }).catch(() => {
-    console.warn('プロジェクト概要の自動生成に失敗しました')
-  })
   const isBrowserToOpen = shouldOpenBrowser({
     platform: process.platform,
     noOpen: process.env.SOMA_KANBAN_NO_OPEN,
@@ -84,6 +91,15 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
     isFirstLaunchOfRun: devAuthState?.isFirstLaunchOfRun ?? true,
   })
   if (isBrowserToOpen) openInBrowser(url)
+}
+
+const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
+  // 概要の生成は数分かかり得る。待つとサーバの起動が遅れるので、結果を待たずに裏で走らせる
+  refreshStaleOverviews({ store, contextStore: services.ai.contextStore, runAgent: services.ai.runAgent }).catch(() => {
+    console.warn('プロジェクト概要の自動生成に失敗しました')
+  })
+  // dev では Vite の起動を待つことがある。サーバの起動は止めない
+  void announceLaunchUrl()
 })
 
 // serve() の戻り値は http.Server | Http2Server の union だが、createServer を渡していないので実体は http.Server

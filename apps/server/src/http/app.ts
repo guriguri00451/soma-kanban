@@ -18,6 +18,7 @@ import {
 import { SECURITY_HEADERS } from './security/headers.js'
 import { loadStaticFile } from './security/static.js'
 import type { AppServices } from '../services.js'
+import { DEV_PROBE_HEADER, type DevProxyProbe } from '../dev-proxy-probe.js'
 import { registerRoutes } from './routes/index.js'
 
 export interface AppEnv {
@@ -41,6 +42,8 @@ export interface AppOptions {
   auth?: AuthContext
   /** 省略時は API ルートを足さない（認証まわりだけを試すテスト用） */
   services?: AppServices
+  /** dev のときだけ。画面オリジンの proxy がこのサーバに届くかを確かめる目印を受け取る */
+  devProxyProbe?: DevProxyProbe
 }
 
 // 認証なしで通してよい API はここだけ（既定は拒否）。追加するときは必ずレビューを通すこと。
@@ -105,6 +108,15 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     await next()
     applySecurityHeaders(c)
   })
+
+  // 目印を覚えるだけで応答は変えない（この後の Host 検証・認証でいつも通り扱われる）
+  const { devProxyProbe } = options
+  if (devProxyProbe) {
+    app.use('*', async (c, next) => {
+      devProxyProbe.observe(new URL(c.req.url).pathname, c.req.header(DEV_PROBE_HEADER))
+      await next()
+    })
+  }
 
   // 認証より先に Host / Origin を検証する（DNS rebinding・CSRF 対策）
   app.use('*', async (c, next) => {
