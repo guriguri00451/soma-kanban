@@ -123,7 +123,7 @@ describe('TaskList', () => {
     titleInput().closest('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
     await vi.waitFor(() => expect(dialog()).toBeNull())
     const created = server.state.tasks.find((task) => task.title === '画像つき')!
-    expect(uploadMany).toHaveBeenCalledWith(created.id, [file])
+    expect(uploadMany).toHaveBeenCalledWith(created.id, [{ original: file }])
   })
 
   it('keeps the dialog open with the error and input when creation fails', async () => {

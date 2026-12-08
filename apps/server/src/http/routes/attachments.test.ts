@@ -140,3 +140,93 @@ describe('attachment get and delete', () => {
     expect((await h.call('DELETE', API_PATHS.taskAttachment(taskId, id), { token: null })).status).toBe(401)
   })
 })
+
+describe('replacing an attachment with the red-pen edit', () => {
+  const edit = (id: string, body: Buffer, target = taskId) =>
+    h.call('PUT', API_PATHS.taskAttachmentEdited(target, id), { body, contentType: 'application/octet-stream' })
+  const revert = (id: string, target = taskId) => h.call('DELETE', API_PATHS.taskAttachmentEdited(target, id))
+  const EDITED_PNG = Buffer.concat([PNG, Buffer.alloc(4)])
+
+  it('serves the edited image without adding an attachment', async () => {
+    const id = (await upload(taskId, PNG)).body.attachment.id
+    const res = await edit(id, EDITED_PNG)
+    expect(res.status).toBe(200)
+    expect(res.body.attachment.edited).toMatchObject({ mime: 'image/png', sizeBytes: EDITED_PNG.length, revision: 1 })
+    expect((await h.call('GET', API_PATHS.taskAttachments(taskId))).body.attachments).toHaveLength(1)
+    expect((await h.call('GET', API_PATHS.taskAttachment(taskId, id))).bytes.equals(EDITED_PNG)).toBe(true)
+  })
+
+  it('accepts an edit even when the task is at the attachment limit', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < MAX_ATTACHMENTS_PER_TASK; i++) ids.push((await upload(taskId, PNG)).body.attachment.id)
+    expect((await edit(ids[0]!, EDITED_PNG)).status).toBe(200)
+  })
+
+  it('overwrites the previous edit and bumps the revision on a second edit', async () => {
+    const id = (await upload(taskId, PNG)).body.attachment.id
+    await edit(id, EDITED_PNG)
+    const second = Buffer.concat([PNG, Buffer.alloc(9)])
+    expect((await edit(id, second)).body.attachment.edited.revision).toBe(2)
+    expect((await h.call('GET', API_PATHS.taskAttachment(taskId, id))).bytes.equals(second)).toBe(true)
+  })
+
+  it('removes the old edited file when the edit changes from png to jpeg', async () => {
+    const attachment = (await upload(taskId, PNG)).body.attachment
+    const firstEdit = (await edit(attachment.id, EDITED_PNG)).body.attachment
+    const pngPath = h.services.attachments.filePath(firstEdit)
+    const res = await edit(attachment.id, JPEG)
+    expect(res.body.attachment.edited.mime).toBe('image/jpeg')
+    expect(fs.existsSync(pngPath)).toBe(false)
+    const served = await h.call('GET', API_PATHS.taskAttachment(taskId, attachment.id))
+    expect(served.headers.get('content-type')).toBe('image/jpeg')
+  })
+
+  it('reverts to the original and keeps the original file throughout', async () => {
+    const attachment = (await upload(taskId, PNG)).body.attachment
+    const edited = (await edit(attachment.id, EDITED_PNG)).body.attachment
+    const editedPath = h.services.attachments.filePath(edited)
+    const res = await revert(attachment.id)
+    expect(res.status).toBe(200)
+    expect(res.body.attachment.edited).toBeUndefined()
+    expect(fs.existsSync(editedPath)).toBe(false)
+    expect((await h.call('GET', API_PATHS.taskAttachment(taskId, attachment.id))).bytes.equals(PNG)).toBe(true)
+  })
+
+  it('answers revert on an unedited attachment with the attachment unchanged', async () => {
+    const attachment = (await upload(taskId, PNG)).body.attachment
+    const res = await revert(attachment.id)
+    expect(res.status).toBe(200)
+    expect(res.body.attachment).toEqual(attachment)
+  })
+
+  it('rejects a non-image edit with 400 and keeps the original', async () => {
+    const id = (await upload(taskId, PNG)).body.attachment.id
+    expect((await edit(id, Buffer.from('<svg/>'))).status).toBe(400)
+    expect((await h.call('GET', API_PATHS.taskAttachment(taskId, id))).bytes.equals(PNG)).toBe(true)
+  })
+
+  it('rejects an oversize edit with 413', async () => {
+    const id = (await upload(taskId, PNG)).body.attachment.id
+    expect((await edit(id, Buffer.concat([PNG, Buffer.alloc(MAX_ATTACHMENT_BYTES)]))).status).toBe(413)
+  })
+
+  it('does not edit or revert an attachment through another task', async () => {
+    const id = (await upload(taskId, PNG)).body.attachment.id
+    expect((await edit(id, EDITED_PNG, otherTaskId)).status).toBe(404)
+    expect((await revert(id, otherTaskId)).status).toBe(404)
+  })
+
+  it('answers 401 without a token', async () => {
+    const id = (await upload(taskId, PNG)).body.attachment.id
+    const res = await h.call('PUT', API_PATHS.taskAttachmentEdited(taskId, id), { body: EDITED_PNG, contentType: 'application/octet-stream', token: null })
+    expect(res.status).toBe(401)
+  })
+
+  it('deletes both the original and the edited file with the attachment', async () => {
+    const attachment = (await upload(taskId, PNG)).body.attachment
+    const edited = (await edit(attachment.id, EDITED_PNG)).body.attachment
+    const paths = [h.services.attachments.originalFilePath(attachment), h.services.attachments.filePath(edited)]
+    expect((await h.call('DELETE', API_PATHS.taskAttachment(taskId, attachment.id))).status).toBe(204)
+    expect(paths.map((p) => fs.existsSync(p))).toEqual([false, false])
+  })
+})

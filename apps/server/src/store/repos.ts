@@ -43,6 +43,9 @@ const toMedia = (r: Row): Media => ({
 })
 const toAttachment = (r: Row): TaskAttachment => ({
   id: r.id, taskId: r.task_id, fileName: r.file_name, mime: r.mime, sizeBytes: r.size_bytes, createdAt: r.created_at,
+  ...(r.edited_mime !== null && {
+    edited: { mime: r.edited_mime, sizeBytes: r.edited_size_bytes, revision: r.edited_revision, editedAt: r.edited_at },
+  }),
 })
 const toAnnotation = (r: Row): Annotation => ({
   id: r.id, mediaId: r.media_id, ...(r.frame_ms !== null && { frameMs: r.frame_ms }),
@@ -367,6 +370,15 @@ export function createAttachmentRepo(db: Db) {
     get(id: string): TaskAttachment | undefined {
       const row = db.prepare('SELECT * FROM task_attachments WHERE id = ?').get(id) as Row | undefined
       return row && toAttachment(row)
+    },
+    setEdited(id: string, edited: { mime: AttachmentMime; sizeBytes: number }): TaskAttachment | undefined {
+      db.prepare('UPDATE task_attachments SET edited_mime = ?, edited_size_bytes = ?, edited_at = ?, edited_revision = edited_revision + 1 WHERE id = ?')
+        .run(edited.mime, edited.sizeBytes, now(), id)
+      return this.get(id)
+    },
+    clearEdited(id: string): TaskAttachment | undefined {
+      db.prepare('UPDATE task_attachments SET edited_mime = NULL, edited_size_bytes = NULL, edited_at = NULL WHERE id = ?').run(id)
+      return this.get(id)
     },
     delete(id: string): boolean {
       return Number(db.prepare('DELETE FROM task_attachments WHERE id = ?').run(id).changes) > 0

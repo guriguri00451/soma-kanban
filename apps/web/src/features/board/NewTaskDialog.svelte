@@ -2,7 +2,7 @@
   import type { CreateTaskRequest, Project } from '@soma-kanban/shared'
   import type { ApiClient } from '../../lib/api/client'
   import type { AiStore } from '../../lib/stores/ai.svelte'
-  import type { AttachmentsStore } from '../../lib/stores/attachments.svelte'
+  import type { AttachmentsStore, PendingAttachment } from '../../lib/stores/attachments.svelte'
   import AttachmentField from './attachments/AttachmentField.svelte'
   import ChatPanel from './chat/ChatPanel.svelte'
   import type { DraftCreator } from './chat/task-chat.svelte'
@@ -15,7 +15,7 @@
     /** 絞り込み中ならそのプロジェクト。無ければ先頭のプロジェクトを選ぶ */
     initialProjectId: string | null
     /** files は添付する画像。タスク ID が要るので、作成後に親が送る（添付が無いときは渡さない） */
-    onSubmit: (request: CreateTaskRequest, files?: File[]) => Promise<SubmitResult>
+    onSubmit: (request: CreateTaskRequest, files?: PendingAttachment[]) => Promise<SubmitResult>
     /** 渡されたときだけ画像の添付欄を出す */
     attachments?: { api: ApiClient; store: AttachmentsStore }
     /** 渡されたときだけ「AIと相談」を出す。手入力だけでも使える */
@@ -33,7 +33,7 @@
   let title = $state('')
   let description = $state('')
   let createWorktree = $state(true)
-  let attachedFiles = $state<File[]>([])
+  let attachedFiles = $state<PendingAttachment[]>([])
   let isSubmitting = $state(false)
   let errorMessage = $state<string | null>(null)
 

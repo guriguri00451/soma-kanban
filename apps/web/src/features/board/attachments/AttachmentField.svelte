@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { ATTACHMENT_MIME_TYPES, API_PATHS, MAX_ATTACHMENTS_PER_TASK, type TaskAttachment } from '@soma-kanban/shared'
+  import { ATTACHMENT_MIME_TYPES, MAX_ATTACHMENTS_PER_TASK, type TaskAttachment } from '@soma-kanban/shared'
   import { untrack } from 'svelte'
   import type { ApiClient } from '../../../lib/api/client'
-  import type { AttachmentsStore } from '../../../lib/stores/attachments.svelte'
+  import type { AttachmentsStore, PendingAttachment } from '../../../lib/stores/attachments.svelte'
   import BlobImage from './BlobImage.svelte'
   import AttachmentEditor from './AttachmentEditor.svelte'
   import ImageLightbox from './ImageLightbox.svelte'
+  import { attachmentImagePath as pathOf } from './paths'
   import { checkAttachmentFiles } from './validate'
 
   interface Props {
@@ -13,14 +14,14 @@
     store: AttachmentsStore
     /** 編集時のタスク。無いとき（新規作成）は送らず `files` に溜め、作成後に親がアップロードする */
     taskId?: string
-    files?: File[]
+    files?: PendingAttachment[]
   }
 
   let { api, store, taskId, files = $bindable([]) }: Props = $props()
 
   type Entry =
     | { key: string; kind: 'saved'; attachment: TaskAttachment }
-    | { key: string; kind: 'pending'; file: File }
+    | { key: string; kind: 'pending'; pending: PendingAttachment }
     | { key: string; kind: 'uploading'; file: File }
 
   let uploadingFiles = $state<File[]>([])
@@ -45,7 +46,7 @@
           ...store.forTask(taskId).map((attachment): Entry => ({ key: attachment.id, kind: 'saved', attachment })),
           ...uploadingFiles.map((file): Entry => ({ key: keyOf(file), kind: 'uploading', file })),
         ]
-      : files.map((file): Entry => ({ key: keyOf(file), kind: 'pending', file })),
+      : files.map((pending): Entry => ({ key: keyOf(pending.original), kind: 'pending', pending })),
   )
   const isFull = $derived(entries.length >= MAX_ATTACHMENTS_PER_TASK)
 
@@ -59,7 +60,7 @@
     errors = rejected
     if (accepted.length === 0) return
     if (!taskId) {
-      files = [...files, ...accepted]
+      files = [...files, ...accepted.map((original) => ({ original }))]
       return
     }
     // 先に全部「送信中」に並べる。1 枚ずつ待つ間も枠（上限）を押さえるため
@@ -74,7 +75,7 @@
   async function remove(entry: Entry): Promise<void> {
     errors = []
     if (entry.kind === 'pending') {
-      files = files.filter((file) => file !== entry.file)
+      files = files.filter((pending) => pending !== entry.pending)
     } else if (entry.kind === 'saved' && taskId) {
       const result = await store.remove(taskId, entry.attachment.id)
       if (!result.ok) errors = [`「${entry.attachment.fileName}」を削除できませんでした: ${result.message}`]
@@ -116,26 +117,40 @@
     void addFiles(selected)
   }
 
-  const fullReason = `添付が上限の ${MAX_ATTACHMENTS_PER_TASK} 枚に達しているため追加できません。不要な画像を削除してから保存してください`
+  const replacePending = (target: PendingAttachment, next: PendingAttachment) => {
+    files = files.map((pending) => (pending === target ? next : pending))
+  }
 
-  /** 元画像は残し、編集後の PNG を別の添付として足す。上書きはしない */
+  /** 添付の画像を編集後に置き換える（枚数は増えない）。元画像は残り、「元に戻す」で戻せる */
   async function saveEdited(entry: Entry, png: Blob): Promise<void> {
-    const original = nameOf(entry)
-    const file = new File([png], `${original.replace(/\.[^.]+$/, '')}-edited.png`, { type: 'image/png' })
-    const { accepted, errors: rejected } = checkAttachmentFiles([file], entries.length)
+    const file = new File([png], `${nameOf(entry).replace(/\.[^.]+$/, '')}-edited.png`, { type: 'image/png' })
+    // 置き換えなので自分の枠は数えない（上限ちょうどでも編集できる）
+    const { accepted, errors: rejected } = checkAttachmentFiles([file], entries.length - 1)
     if (accepted.length === 0) throw new Error(rejected.join(' / '))
-    if (!taskId) {
-      files = [...files, file]
-    } else {
-      const result = await store.upload(taskId, file)
-      if (!result.ok) throw new Error(`添付できませんでした: ${result.message}`)
+    if (entry.kind === 'pending') {
+      replacePending(entry.pending, { ...entry.pending, edited: file })
+    } else if (entry.kind === 'saved' && taskId) {
+      const result = await store.replaceImage(taskId, entry.attachment.id, file)
+      if (!result.ok) throw new Error(`画像を置き換えられませんでした: ${result.message}`)
     }
     editing = undefined
     zoomed = undefined
   }
 
-  const pathOf = (attachment: TaskAttachment) => API_PATHS.taskAttachment(encodeURIComponent(attachment.taskId), encodeURIComponent(attachment.id))
-  const nameOf = (entry: Entry) => (entry.kind === 'saved' ? entry.attachment.fileName : entry.file.name)
+  async function revert(entry: Entry): Promise<void> {
+    errors = []
+    if (entry.kind === 'pending') {
+      replacePending(entry.pending, { original: entry.pending.original })
+    } else if (entry.kind === 'saved' && taskId) {
+      const result = await store.revertImage(taskId, entry.attachment.id)
+      if (!result.ok) errors = [`「${entry.attachment.fileName}」を元に戻せませんでした: ${result.message}`]
+    }
+  }
+
+  const nameOf = (entry: Entry) => (entry.kind === 'saved' ? entry.attachment.fileName : entry.kind === 'pending' ? entry.pending.original.name : entry.file.name)
+  const isEdited = (entry: Entry) => (entry.kind === 'saved' ? entry.attachment.edited !== undefined : entry.kind === 'pending' && entry.pending.edited !== undefined)
+  /** 未保存の添付で、いま見せる画像（編集後があればそちら） */
+  const localFileOf = (entry: Exclude<Entry, { kind: 'saved' }>) => (entry.kind === 'pending' ? (entry.pending.edited ?? entry.pending.original) : entry.file)
 </script>
 
 <svelte:window onpaste={onPaste} ondragover={onDragOver} ondrop={onDrop} ondragleave={() => (isDragging = false)} />
@@ -154,13 +169,17 @@
             {#if entry.kind === 'saved'}
               <BlobImage {api} path={pathOf(entry.attachment)} alt={entry.attachment.fileName} />
             {:else}
-              <BlobImage file={entry.file} alt={entry.file.name} />
+              <BlobImage file={localFileOf(entry)} alt={nameOf(entry)} />
             {/if}
           </button>
           {#if entry.kind === 'uploading'}
             <span class="uploading" role="status">送信中…</span>
           {:else}
             <button type="button" class="remove" aria-label="削除: {nameOf(entry)}" title="削除" onclick={() => remove(entry)}>×</button>
+          {/if}
+          {#if isEdited(entry)}
+            <span class="edited-mark">編集済み</span>
+            <button type="button" class="revert" aria-label="元に戻す: {nameOf(entry)}" onclick={() => revert(entry)}>元に戻す</button>
           {/if}
         </li>
       {/each}
@@ -198,17 +217,17 @@
   {#if current.kind === 'saved'}
     <ImageLightbox {api} path={pathOf(current.attachment)} alt={current.attachment.fileName} {onEdit} onClose={() => (zoomed = undefined)} />
   {:else}
-    <ImageLightbox file={current.file} alt={current.file.name} {onEdit} onClose={() => (zoomed = undefined)} />
+    <ImageLightbox file={localFileOf(current)} alt={nameOf(current)} {onEdit} onClose={() => (zoomed = undefined)} />
   {/if}
 {/if}
 
 {#if editing}
   {@const current = editing}
-  {@const blockedReason = isFull ? fullReason : undefined}
+  <!-- 編集済みなら編集後の画像に重ねて描く（人間の決定）。描き直したいときは先に「元に戻す」 -->
   {#if current.kind === 'saved'}
-    <AttachmentEditor {api} path={pathOf(current.attachment)} {blockedReason} onSave={(png) => saveEdited(current, png)} onClose={() => (editing = undefined)} />
+    <AttachmentEditor {api} path={pathOf(current.attachment)} onSave={(png) => saveEdited(current, png)} onClose={() => (editing = undefined)} />
   {:else}
-    <AttachmentEditor file={current.file} {blockedReason} onSave={(png) => saveEdited(current, png)} onClose={() => (editing = undefined)} />
+    <AttachmentEditor file={localFileOf(current)} onSave={(png) => saveEdited(current, png)} onClose={() => (editing = undefined)} />
   {/if}
 {/if}
 
@@ -276,6 +295,31 @@
     cursor: pointer;
   }
 
+  .edited-mark {
+    position: absolute;
+    top: var(--space-1);
+    left: var(--space-1);
+    padding: 0 var(--space-1);
+    color: var(--color-text);
+    background: var(--color-surface);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-xs);
+    pointer-events: none;
+  }
+
+  .revert {
+    position: absolute;
+    inset: auto 0 0 0;
+    padding: var(--space-1);
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 0;
+    border-top: var(--border-width) solid var(--color-border);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+  }
+
   .uploading {
     position: absolute;
     inset: auto 0 0 0;
@@ -335,6 +379,7 @@
 
   .open:focus-visible,
   .remove:focus-visible,
+  .revert:focus-visible,
   .pick:focus-visible {
     outline: var(--focus-ring-width) solid var(--color-focus-ring);
     outline-offset: var(--focus-ring-offset);

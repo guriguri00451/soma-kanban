@@ -96,6 +96,38 @@ describe('POST /api/sessions/:id/attachments', () => {
     expect(fs.existsSync(copied)).toBe(false)
   })
 
+  it('swaps the delivered workdir copy for the edited version without writing to the session', async () => {
+    const { sessionId, written } = seedRunningSession('claude')
+    const attachment = (await upload()).body.attachment
+    await h.call('POST', API_PATHS.sessionAttachments(sessionId))
+    const dir = path.join(fs.realpathSync(repo), '.soma', 'attachments')
+    const writesBefore = written.length
+
+    const edited = Buffer.concat([PNG, Buffer.alloc(4)])
+    await h.call('PUT', API_PATHS.taskAttachmentEdited(taskId, attachment.id), { body: edited, contentType: 'application/octet-stream' })
+
+    expect(fs.readdirSync(dir)).toEqual([`${attachment.id}-edited-1.png`])
+    expect(fs.readFileSync(path.join(dir, `${attachment.id}-edited-1.png`)).equals(edited)).toBe(true)
+    expect(written).toHaveLength(writesBefore)
+
+    await h.call('DELETE', API_PATHS.taskAttachmentEdited(taskId, attachment.id))
+    expect(fs.readdirSync(dir)).toEqual([`${attachment.id}.png`])
+  })
+
+  it('does not copy into the workdir on edit when the image was never delivered', async () => {
+    const attachment = (await upload()).body.attachment
+    await h.call('PUT', API_PATHS.taskAttachmentEdited(taskId, attachment.id), { body: PNG, contentType: 'application/octet-stream' })
+    expect(fs.existsSync(path.join(repo, '.soma', 'attachments'))).toBe(false)
+  })
+
+  it('delivers the edited version when sent after an edit', async () => {
+    const { sessionId, written } = seedRunningSession('claude')
+    const attachment = (await upload()).body.attachment
+    await h.call('PUT', API_PATHS.taskAttachmentEdited(taskId, attachment.id), { body: PNG, contentType: 'application/octet-stream' })
+    await h.call('POST', API_PATHS.sessionAttachments(sessionId))
+    expect(written[0]).toContain(`${attachment.id}-edited-1.png`)
+  })
+
   it('removes the workdir copies when the task is deleted', async () => {
     const { sessionId } = seedRunningSession('claude')
     const attachment = (await upload()).body.attachment

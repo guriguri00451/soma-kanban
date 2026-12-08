@@ -14,6 +14,7 @@ import {
   type Session,
   type OrchestrationSettings,
   type Task,
+  type TaskAttachment,
   type TaskColumn,
 } from '@soma-kanban/shared'
 import { addOrchestrationFixtures, createFixtures, type MockFixtures, type OrchestrationMockMode } from './fixtures'
@@ -163,7 +164,33 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
 
   const uploadedImages = new Map<string, Blob>()
 
-  async function handleAttachments(method: string, taskId: string, attachmentId: string | undefined, url: URL, init?: RequestInit): Promise<Response> {
+  const editedImages = new Map<string, Blob>()
+  // 元に戻すと attachment.edited が消えるので、版の数は別に覚える（サーバと同じく戻しても減らさない）
+  const editRevisions = new Map<string, number>()
+
+  function handleAttachmentEdit(method: string, attachment: TaskAttachment, init?: RequestInit): Response {
+    const index = state.attachments.indexOf(attachment)
+    if (method === 'PUT') {
+      const content = init?.body instanceof Blob ? init.body : new Blob()
+      const revision = (editRevisions.get(attachment.id) ?? 0) + 1
+      editRevisions.set(attachment.id, revision)
+      editedImages.set(attachment.id, content)
+      const mime = content.type === 'image/jpeg' ? ('image/jpeg' as const) : ('image/png' as const)
+      state.attachments[index] = { ...attachment, edited: { mime, sizeBytes: content.size, revision, editedAt: new Date().toISOString() } }
+      return json(200, { attachment: state.attachments[index] })
+    }
+    if (method === 'DELETE') {
+      editedImages.delete(attachment.id)
+      const { edited: _removed, ...original } = attachment
+      state.attachments[index] = original
+      return json(200, { attachment: original })
+    }
+    return errorResponse('not_found', `モック未対応: ${method} edited`)
+  }
+
+  async function handleAttachments(
+    method: string, taskId: string, attachmentId: string | undefined, sub: string | undefined, url: URL, init?: RequestInit,
+  ): Promise<Response> {
     const ofTask = () => state.attachments.filter((a) => a.taskId === taskId)
     if (!state.tasks.some((t) => t.id === taskId)) return errorResponse('not_found', 'タスクが見つかりません')
     if (!attachmentId) {
@@ -188,9 +215,11 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
     }
     const attachment = ofTask().find((a) => a.id === attachmentId)
     if (!attachment) return errorResponse('not_found', '添付画像が見つかりません')
+    if (sub === 'edited') return handleAttachmentEdit(method, attachment, init)
     if (method === 'GET') {
       const index = state.attachments.indexOf(attachment)
-      return new Response(uploadedImages.get(attachment.id) ?? placeholderImage(index), { status: 200 })
+      const image = (attachment.edited && editedImages.get(attachment.id)) || uploadedImages.get(attachment.id)
+      return new Response(image ?? placeholderImage(index), { status: 200 })
     }
     if (method === 'DELETE') {
       state.attachments = state.attachments.filter((a) => a.id !== attachment.id)
@@ -308,7 +337,7 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
         break
       }
       case 'tasks': {
-        if (id && action === 'attachments') return handleAttachments(method, id, subAction, url, init)
+        if (id && action === 'attachments') return handleAttachments(method, id, subAction, segments[4] && decodeURIComponent(segments[4]), url, init)
         if (!id && method === 'GET') {
           const projectId = url.searchParams.get('projectId')
           return json(200, { tasks: state.tasks.filter((t) => projectId === null || t.projectId === projectId) })

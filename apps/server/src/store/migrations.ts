@@ -149,4 +149,15 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_task_instructions_task ON task_instructions(task_id);
     `,
   },
+  {
+    // 8 は Issue #28（projects.shared_files）が使う。先にそちらをマージする前提で 9 にしている
+    version: 9,
+    // 赤ペンで置き換えた画像。edited_mime が NULL なら未編集。revision は元に戻しても戻さない（コピー名の重複を避ける）
+    sql: `
+      ALTER TABLE task_attachments ADD COLUMN edited_mime TEXT CHECK (edited_mime IN ('image/png','image/jpeg'));
+      ALTER TABLE task_attachments ADD COLUMN edited_size_bytes INTEGER;
+      ALTER TABLE task_attachments ADD COLUMN edited_at TEXT;
+      ALTER TABLE task_attachments ADD COLUMN edited_revision INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ]

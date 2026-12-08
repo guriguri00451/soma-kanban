@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { API_PATHS, type TaskAttachment } from '@soma-kanban/shared'
+  import type { TaskAttachment } from '@soma-kanban/shared'
   import { onMount, tick } from 'svelte'
   import MarkdownView from '../../lib/MarkdownView.svelte'
   import BlobImage from '../board/attachments/BlobImage.svelte'
   import ImageLightbox from '../board/attachments/ImageLightbox.svelte'
+  import { attachmentImagePath as pathOf } from '../board/attachments/paths'
   import type { TaskBodyProps } from './body-props'
 
   let { task, stores, api }: TaskBodyProps = $props()
@@ -26,8 +27,6 @@
     void stores.attachments.load(task.id)
   })
 
-  const pathOf = (attachment: TaskAttachment) =>
-    API_PATHS.taskAttachment(encodeURIComponent(attachment.taskId), encodeURIComponent(attachment.id))
 
   // 親の AI が概要に計画を書いても画面のストアには届かないので、取り直してから下書きにする。古い概要のまま保存すると計画が消えるため
   async function startEditing(): Promise<void> {

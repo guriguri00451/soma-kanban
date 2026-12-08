@@ -21,6 +21,8 @@ export function seedAttachments(): TaskAttachment[] {
       mime: 'image/png',
       sizeBytes: 120_000,
       createdAt: '2026-01-01T09:00:00.000Z',
+      // 「編集済み」「元に戻す」の見た目を確かめられるよう、2 枚あるタスクの 1 枚目だけ赤ペン編集済みにする
+      ...(taskId === 't-4' && index === 0 && { edited: { mime: 'image/png' as const, sizeBytes: 130_000, revision: 1, editedAt: '2026-01-01T10:00:00.000Z' } }),
     })),
   )
 }
