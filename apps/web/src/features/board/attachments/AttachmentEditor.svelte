@@ -7,14 +7,12 @@
     api?: ApiClient
     path?: string
     file?: Blob
-    /** 編集後の PNG を別の添付として保存する。失敗は throw（Annotator が理由を出し、書き込みは残る） */
+    /** 編集後の PNG でその添付の画像を置き換える。失敗は throw（Annotator が理由を出し、書き込みは残る） */
     onSave: (png: Blob) => Promise<void>
-    /** あるあいだは保存を止めて、この理由を見せる（枚数上限など） */
-    blockedReason?: string
     onClose: () => void
   }
 
-  let { api, path, file, onSave, blockedReason, onClose }: Props = $props()
+  let { api, path, file, onSave, onClose }: Props = $props()
 
   let target = $state<AnnotationTarget | undefined>()
   let loadError = $state<string | undefined>()
@@ -63,7 +61,7 @@
     <Annotator
       {target}
       {onClose}
-      saver={{ label: '編集後の画像を追加', blockedReason, save: onSave }}
+      saver={{ label: '編集後の画像に置き換え', save: onSave }}
     />
   {:else if loadError}
     <div class="failure" role="alert">

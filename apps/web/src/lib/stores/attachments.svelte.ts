@@ -4,6 +4,12 @@ import { toApiError } from './errors'
 
 export type AttachmentResult<T = void> = { ok: true; value: T } | { ok: false; message: string }
 
+/** タスク作成前の添付。赤ペンで置き換えても元画像を持っておき、「元に戻す」と作成後のアップロードに使う */
+export interface PendingAttachment {
+  original: File
+  edited?: File
+}
+
 const MAX_CONCURRENT_LOADS = 4
 
 export class AttachmentsStore {
@@ -73,15 +79,43 @@ export class AttachmentsStore {
   }
 
   /** タスク作成後の一括アップロード。1 枚の失敗で残りを止めず、失敗は lastError にまとめて残す */
-  async uploadMany(taskId: string, files: readonly File[]): Promise<void> {
+  async uploadMany(taskId: string, pendings: readonly PendingAttachment[]): Promise<void> {
     const failures: string[] = []
-    for (const file of files) {
-      const result = await this.upload(taskId, file)
-      if (!result.ok) failures.push(`「${file.name}」: ${result.message}`)
+    for (const { original, edited } of pendings) {
+      const uploaded = await this.upload(taskId, original)
+      if (!uploaded.ok) {
+        failures.push(`「${original.name}」: ${uploaded.message}`)
+        continue
+      }
+      if (!edited) continue
+      const replaced = await this.replaceImage(taskId, uploaded.value.id, edited)
+      if (!replaced.ok) failures.push(`「${original.name}」の赤ペン編集: ${replaced.message}`)
     }
     if (failures.length > 0) {
       this.lastError = toApiError(new Error(`タスクは作成しましたが、${failures.length} 枚の画像を添付できませんでした（${failures.join(' / ')}）。タスクの編集から追加してください`))
     }
+  }
+
+  async replaceImage(taskId: string, attachmentId: string, image: Blob): Promise<AttachmentResult<TaskAttachment>> {
+    try {
+      return { ok: true, value: this.#put(await this.#api.replaceAttachmentImage(taskId, attachmentId, image)) }
+    } catch (error) {
+      return { ok: false, message: toApiError(error).message }
+    }
+  }
+
+  async revertImage(taskId: string, attachmentId: string): Promise<AttachmentResult<TaskAttachment>> {
+    try {
+      return { ok: true, value: this.#put(await this.#api.revertAttachmentImage(taskId, attachmentId)) }
+    } catch (error) {
+      return { ok: false, message: toApiError(error).message }
+    }
+  }
+
+  #put(attachment: TaskAttachment): TaskAttachment {
+    const list = this.forTask(attachment.taskId).map((item) => (item.id === attachment.id ? attachment : item))
+    this.byTask = { ...this.byTask, [attachment.taskId]: list }
+    return attachment
   }
 
   async remove(taskId: string, attachmentId: string): Promise<AttachmentResult> {

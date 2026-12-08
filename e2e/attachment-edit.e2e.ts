@@ -26,7 +26,7 @@ afterAll(async () => {
   fs.rmSync(workDir, { recursive: true, force: true })
 })
 
-test('添付した画像を赤ペンで編集すると、元画像を残したまま別の添付として増え、削除できる', async () => {
+test('添付した画像を赤ペンで編集すると同じ添付が置き換わり、元に戻してから削除できる', async () => {
   const context = await browser!.newContext({ viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()
   try {
@@ -61,7 +61,7 @@ test('添付した画像を赤ペンで編集すると、元画像を残した�
     // 375px でも枠に収まり、保存ボタンに届く
     await page.setViewportSize({ width: 375, height: 700 })
     await expect.poll(async () => (await canvas.boundingBox())?.width ?? 9999, WAIT).toBeLessThanOrEqual(375)
-    await page.getByRole('button', { name: '編集後の画像を追加' }).waitFor({ state: 'visible', ...WAIT })
+    await page.getByRole('button', { name: '編集後の画像に置き換え' }).waitFor({ state: 'visible', ...WAIT })
     await page.setViewportSize({ width: 1280, height: 800 })
 
     const box = (await canvas.boundingBox())!
@@ -70,16 +70,17 @@ test('添付した画像を赤ペンで編集すると、元画像を残した�
     await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6, { steps: 10 })
     await page.mouse.up()
     await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="取り消し"]')?.disabled, undefined, WAIT)
-    await page.getByRole('button', { name: '編集後の画像を追加' }).click()
+    await page.getByRole('button', { name: '編集後の画像に置き換え' }).click()
 
-    // 元画像は残り、編集後が別の添付として増える
+    // 添付は増えず、その添付が編集済みになる
     await canvas.waitFor({ state: 'hidden', ...WAIT })
-    await expect.poll(() => items.count(), WAIT).toBe(2)
-    await dialog.getByRole('button', { name: '削除: shot-edited.png' }).waitFor(WAIT)
-    await dialog.getByRole('button', { name: '削除: shot.png' }).waitFor(WAIT)
+    const revert = dialog.getByRole('button', { name: '元に戻す: shot.png' })
+    await revert.waitFor(WAIT)
+    await expect.poll(() => items.count(), WAIT).toBe(1)
 
-    // 削除（編集後 → 元画像）
-    await dialog.getByRole('button', { name: '削除: shot-edited.png' }).click()
+    // 元に戻す → 削除
+    await revert.click()
+    await revert.waitFor({ state: 'hidden', ...WAIT })
     await expect.poll(() => items.count(), WAIT).toBe(1)
     await dialog.getByRole('button', { name: '削除: shot.png' }).click()
     await expect.poll(() => items.count(), WAIT).toBe(0)

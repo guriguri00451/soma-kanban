@@ -37,6 +37,7 @@ import {
   type GetSessionLogsResponse,
   type ListAiRolesResponse,
   type ListChildTasksResponse,
+  type EditAttachmentResponse,
   type ListAttachmentsResponse,
   type ListMediaResponse,
   type ListPresetsResponse,
@@ -141,6 +142,10 @@ export interface ApiClient {
   /** 生の本文で送る（multipart ではない）。fileName は表示用 */
   uploadAttachment(taskId: string, file: Blob, fileName: string): Promise<TaskAttachment>
   deleteAttachment(taskId: string, attachmentId: string): Promise<void>
+  /** 赤ペン後の画像で置き換える（添付は増えない） */
+  replaceAttachmentImage(taskId: string, attachmentId: string, image: Blob): Promise<TaskAttachment>
+  /** 置き換えた画像を消して元画像に戻す */
+  revertAttachmentImage(taskId: string, attachmentId: string): Promise<TaskAttachment>
 
   taskChat(projectId: string, request: TaskChatRequest): Promise<TaskChatResponse>
   getProjectChat(projectId: string): Promise<GetProjectChatResponse>
@@ -317,6 +322,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       (await request<UploadAttachmentResponse>('POST', withQuery(API_PATHS.taskAttachments(encodeId(taskId)), { fileName }), file)).attachment,
     deleteAttachment: (taskId, attachmentId) =>
       request<void>('DELETE', API_PATHS.taskAttachment(encodeId(taskId), encodeId(attachmentId))),
+    replaceAttachmentImage: async (taskId, attachmentId, image) =>
+      (await request<EditAttachmentResponse>('PUT', API_PATHS.taskAttachmentEdited(encodeId(taskId), encodeId(attachmentId)), image)).attachment,
+    revertAttachmentImage: async (taskId, attachmentId) =>
+      (await request<EditAttachmentResponse>('DELETE', API_PATHS.taskAttachmentEdited(encodeId(taskId), encodeId(attachmentId)))).attachment,
 
     taskChat: (projectId, req) => request<TaskChatResponse>('POST', API_PATHS.projectTaskChat(encodeId(projectId)), req),
     getProjectChat: (projectId) => request<GetProjectChatResponse>('GET', API_PATHS.projectChat(encodeId(projectId))),

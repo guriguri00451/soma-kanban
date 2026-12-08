@@ -154,4 +154,14 @@ export const migrations: Migration[] = [
     // JSON 配列の文字列。既存プロジェクトにも .env だけを配る（人間の決定: 既定は .env のみ）
     sql: `ALTER TABLE projects ADD COLUMN shared_files TEXT NOT NULL DEFAULT '[".env"]';`,
   },
+  {
+    version: 9,
+    // 赤ペンで置き換えた画像。edited_mime が NULL なら未編集。revision は元に戻しても戻さない（コピー名の重複を避ける）
+    sql: `
+      ALTER TABLE task_attachments ADD COLUMN edited_mime TEXT CHECK (edited_mime IN ('image/png','image/jpeg'));
+      ALTER TABLE task_attachments ADD COLUMN edited_size_bytes INTEGER;
+      ALTER TABLE task_attachments ADD COLUMN edited_at TEXT;
+      ALTER TABLE task_attachments ADD COLUMN edited_revision INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ]

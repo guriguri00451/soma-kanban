@@ -30,6 +30,8 @@ export const API_PATHS = {
   taskMedia: (taskId: string) => `/api/tasks/${taskId}/media`,
   taskAttachments: (taskId: string) => `/api/tasks/${taskId}/attachments`,
   taskAttachment: (taskId: string, attachmentId: string) => `/api/tasks/${taskId}/attachments/${attachmentId}`,
+  /** PUT で赤ペン後の画像に置き換え、DELETE で元画像に戻す */
+  taskAttachmentEdited: (taskId: string, attachmentId: string) => `/api/tasks/${taskId}/attachments/${attachmentId}/edited`,
 
   taskChildren: (parentId: string) => `/api/tasks/${parentId}/children`,
   taskChildFeedback: (parentId: string, childId: string) => `/api/tasks/${parentId}/children/${childId}/feedback`,
@@ -248,6 +250,7 @@ export type UpdatePlayConfigResponse = { config: PlayConfig }
 
 export type ListAttachmentsResponse = { attachments: TaskAttachment[] }
 export type UploadAttachmentResponse = { attachment: TaskAttachment }
+export type EditAttachmentResponse = { attachment: TaskAttachment }
 
 // ---- Media / 差し戻し ----
 

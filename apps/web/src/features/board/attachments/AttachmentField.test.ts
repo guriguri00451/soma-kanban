@@ -2,7 +2,7 @@ import type { TaskAttachment } from '@soma-kanban/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushSync, mount, unmount } from 'svelte'
 import { createApiClient } from '../../../lib/api/client'
-import { AttachmentsStore } from '../../../lib/stores/attachments.svelte'
+import { AttachmentsStore, type PendingAttachment } from '../../../lib/stores/attachments.svelte'
 import { createMockServer } from '../../../dev/mock-api'
 import { createFixtures } from '../../../dev/fixtures'
 import AttachmentField from './AttachmentField.svelte'
@@ -39,7 +39,7 @@ function setup(options: { taskId?: string; attachments?: TaskAttachment[]; uploa
   const api = createApiClient({ fetch: server.fetch })
   const store = new AttachmentsStore(api)
   const box = createFilesBox()
-  component = mount(AttachmentField, { target: document.body, props: { api, store, taskId: options.taskId, get files() { return box.files }, set files(v: File[]) { box.files = v } } })
+  component = mount(AttachmentField, { target: document.body, props: { api, store, taskId: options.taskId, get files() { return box.files }, set files(v: PendingAttachment[]) { box.files = v } } })
   flushSync()
   return { server, store, props: box }
 }
@@ -63,7 +63,7 @@ describe('AttachmentField (new task: files are held until the task exists)', () 
     const { server, props } = setup()
     await choose(png('shot.png'))
     expect(items()).toHaveLength(1)
-    expect(props.files.map((f) => f.name)).toEqual(['shot.png'])
+    expect(props.files.map((f) => f.original.name)).toEqual(['shot.png'])
     expect(server.requests.filter((r) => r.includes('attachments'))).toEqual([])
   })
 

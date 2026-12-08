@@ -2,9 +2,9 @@ import fsp from 'node:fs/promises'
 import type { Context, Hono } from 'hono'
 import {
   API_PATHS, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES,
-  type ListAttachmentsResponse, type UploadAttachmentResponse,
+  type EditAttachmentResponse, type ListAttachmentsResponse, type TaskAttachment, type UploadAttachmentResponse,
 } from '@soma-kanban/shared'
-import { removeAttachmentCopies } from '../../attachments/workdir.js'
+import { removeAttachmentCopies, replaceAttachmentCopy } from '../../attachments/workdir.js'
 import { AttachmentRejectedError } from '../../attachments/storage.js'
 import { AttachmentLimitError } from '../../store/repos.js'
 import type { AppServices } from '../../services.js'
@@ -48,8 +48,19 @@ function findOwned(services: AppServices, taskId: string, attachmentId: string) 
   return attachment
 }
 
+function rejectedImage(error: AttachmentRejectedError): ApiRequestError {
+  if (error.reason === 'too-large') return tooLarge()
+  return badRequest(error.reason === 'empty' ? '画像が空です' : 'PNG か JPEG の画像だけ添付できます')
+}
+
 export function registerAttachmentRoutes(app: Hono<AppEnv>, services: AppServices): void {
   const { store, attachments } = services
+  const workdirOf = (taskId: string) => {
+    const task = found(store.tasks.get(taskId), 'タスク')
+    return task.worktreePath ?? store.projects.get(task.projectId)?.path
+  }
+  const syncWorkdirCopy = (previous: TaskAttachment, next: TaskAttachment) =>
+    replaceAttachmentCopy(workdirOf(next.taskId), previous, next, (a) => attachments.filePath({ ...a, taskId: next.taskId }))
 
   app.get(API_PATHS.taskAttachments(':id'), (c) => {
     const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
@@ -68,12 +79,34 @@ export function registerAttachmentRoutes(app: Hono<AppEnv>, services: AppService
       return created<UploadAttachmentResponse>(c, { attachment })
     } catch (error) {
       if (error instanceof AttachmentLimitError) throw attachmentLimit()
-      if (error instanceof AttachmentRejectedError) {
-        if (error.reason === 'too-large') throw tooLarge()
-        throw badRequest(error.reason === 'empty' ? '画像が空です' : 'PNG か JPEG の画像だけ添付できます')
-      }
+      if (error instanceof AttachmentRejectedError) throw rejectedImage(error)
       throw error
     }
+  })
+
+  // 赤ペン後の画像で置き換える。本文は POST と同じく生の画像。添付の枚数は変わらないので上限は見ない
+  app.put(API_PATHS.taskAttachmentEdited(':id', ':attachmentId'), async (c) => {
+    const previous = findOwned(services, pathId(c, 'タスク'), pathId(c, '添付画像', 'attachmentId'))
+    const content = await readBodyWithLimit(c, MAX_ATTACHMENT_BYTES)
+    let attachment: TaskAttachment | undefined
+    try {
+      attachment = await attachments.saveEdited(previous.id, content)
+    } catch (error) {
+      if (error instanceof AttachmentRejectedError) throw rejectedImage(error)
+      throw error
+    }
+    if (!attachment) throw notFound('添付画像')
+    await syncWorkdirCopy(previous, attachment)
+    return c.json<EditAttachmentResponse>({ attachment })
+  })
+
+  app.delete(API_PATHS.taskAttachmentEdited(':id', ':attachmentId'), async (c) => {
+    const previous = findOwned(services, pathId(c, 'タスク'), pathId(c, '添付画像', 'attachmentId'))
+    if (!previous.edited) return c.json<EditAttachmentResponse>({ attachment: previous })
+    const attachment = await attachments.revertEdited(previous.id)
+    if (!attachment) throw notFound('添付画像')
+    await syncWorkdirCopy(previous, attachment)
+    return c.json<EditAttachmentResponse>({ attachment })
   })
 
   app.get(API_PATHS.taskAttachment(':id', ':attachmentId'), async (c) => {
@@ -88,7 +121,7 @@ export function registerAttachmentRoutes(app: Hono<AppEnv>, services: AppService
     return new Response(new Uint8Array(content), {
       headers: {
         // mime は保存時にマジックバイトで確定済みの値
-        'Content-Type': attachment.mime,
+        'Content-Type': attachment.edited?.mime ?? attachment.mime,
         'Content-Length': String(content.length),
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': 'sandbox',
@@ -99,8 +132,7 @@ export function registerAttachmentRoutes(app: Hono<AppEnv>, services: AppService
 
   app.delete(API_PATHS.taskAttachment(':id', ':attachmentId'), async (c) => {
     const attachment = findOwned(services, pathId(c, 'タスク'), pathId(c, '添付画像', 'attachmentId'))
-    const task = found(store.tasks.get(attachment.taskId), 'タスク')
-    await removeAttachmentCopies(task.worktreePath ?? store.projects.get(task.projectId)?.path, [attachment])
+    await removeAttachmentCopies(workdirOf(attachment.taskId), [attachment])
     await attachments.remove(attachment.id)
     return noContent(c)
   })

@@ -137,6 +137,16 @@ export interface TaskAttachment {
   mime: AttachmentMime
   sizeBytes: number
   createdAt: string
+  /** 赤ペンで置き換えた画像。あれば表示・エージェントへの受け渡しはこちら。元画像は消さずに残し、「元に戻す」でこれを消す */
+  edited?: AttachmentEdit
+}
+
+export interface AttachmentEdit {
+  mime: AttachmentMime
+  sizeBytes: number
+  /** 置き換えのたびに増える（元に戻しても戻らない）。作業ディレクトリへのコピー名と画面の再取得の目印に使う */
+  revision: number
+  editedAt: string
 }
 
 /** 赤ペンの 1 本の線・図形。座標は元画像のピクセル基準 */

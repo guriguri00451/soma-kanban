@@ -2,6 +2,7 @@
   import type { CreateTaskRequest, Task } from '@soma-kanban/shared'
   import NewTaskDialog, { type SubmitResult } from '../board/NewTaskDialog.svelte'
   import { projectColor } from '../board/project-color'
+  import type { PendingAttachment } from '../../lib/stores/attachments.svelte'
   import type { TaskListSlotProps } from '../shell/pane-props'
   import { groupTasks, type TaskGroup } from './task-groups'
   import { taskHint } from './task-hint'
@@ -47,7 +48,7 @@
     }
   })
 
-  async function createTask(request: CreateTaskRequest, files: File[] = []): Promise<SubmitResult> {
+  async function createTask(request: CreateTaskRequest, files: PendingAttachment[] = []): Promise<SubmitResult> {
     const task = await stores.tasks.create(request)
     if (task) {
       isNewTaskOpen = false

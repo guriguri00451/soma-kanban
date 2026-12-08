@@ -14,9 +14,15 @@ export class WorkdirCopyError extends Error {
   override name = 'WorkdirCopyError'
 }
 
-/** コピー先ファイル名。ユーザー入力（元のファイル名）は使わず、サーバ発行の UUID と mime の拡張子だけで作る */
-export function workdirFileName(attachment: Pick<TaskAttachment, 'id' | 'mime'>): string {
-  return `${attachment.id}${EXTENSION_BY_MIME[attachment.mime]}`
+type CopyTarget = Pick<TaskAttachment, 'id' | 'mime' | 'edited'>
+
+/**
+ * コピー先ファイル名。ユーザー入力（元のファイル名）は使わず、サーバ発行の UUID・版・mime の拡張子だけで作る。
+ * 置き換えのたびに版で名前を変えるのは、copyOne が「同じ名前なら中身も同じ」としてコピー済みを流用するため
+ */
+export function workdirFileName(attachment: CopyTarget): string {
+  if (!attachment.edited) return `${attachment.id}${EXTENSION_BY_MIME[attachment.mime]}`
+  return `${attachment.id}-edited-${attachment.edited.revision}${EXTENSION_BY_MIME[attachment.edited.mime]}`
 }
 
 /**
@@ -26,8 +32,8 @@ export function workdirFileName(attachment: Pick<TaskAttachment, 'id' | 'mime'>)
  */
 export async function copyAttachmentsToWorkdir(
   workdir: string,
-  attachments: ReadonlyArray<Pick<TaskAttachment, 'id' | 'mime'>>,
-  sourcePathOf: (attachment: Pick<TaskAttachment, 'id' | 'mime'>) => string,
+  attachments: ReadonlyArray<CopyTarget>,
+  sourcePathOf: (attachment: CopyTarget) => string,
 ): Promise<string[]> {
   let realDir: string
   let realWorkdir: string
@@ -84,7 +90,7 @@ async function copyOne(source: string, destination: string, realWorkdir: string)
  */
 export async function removeAttachmentCopies(
   workdir: string | undefined,
-  attachments: ReadonlyArray<Pick<TaskAttachment, 'id' | 'mime'>>,
+  attachments: ReadonlyArray<CopyTarget>,
 ): Promise<void> {
   if (workdir === undefined) return
   const realDir = await resolveExistingAttachmentDir(workdir)
@@ -97,6 +103,33 @@ export async function removeAttachmentCopies(
       console.warn(`[attachments] could not remove workdir copy of ${attachment.id}: ${errorCode(error)}`)
     }
   }
+}
+
+/**
+ * 赤ペンでの置き換え・元に戻しに合わせて、作業ディレクトリのコピーを差し替える。
+ * 前の版をまだ渡していない（コピーが無い）なら何もしない: 次に画像を送るときに新しい版がコピーされる。
+ * エージェントへ送り直しはしない（人間の決定。勝手に PTY へ書くと入力中・許可待ちに割り込むため）。例外は投げない
+ */
+export async function replaceAttachmentCopy(
+  workdir: string | undefined,
+  previous: CopyTarget,
+  next: CopyTarget,
+  sourcePathOf: (attachment: CopyTarget) => string,
+): Promise<void> {
+  if (workdir === undefined) return
+  const realDir = await resolveExistingAttachmentDir(workdir)
+  if (realDir === undefined) return
+  const previousPath = path.join(realDir, workdirFileName(previous))
+  const wasDelivered = await fsp.lstat(previousPath).then((stat) => stat.isFile(), () => false)
+  if (!wasDelivered) return
+  try {
+    await copyAttachmentsToWorkdir(workdir, [next], sourcePathOf)
+  } catch (error) {
+    // 新しい版を置けないなら古い版も残す（何も無いよりは、前に渡した画像が読める方がよい）
+    console.warn(`[attachments] could not copy the new version of ${next.id} to the workdir: ${errorCode(error)}`)
+    return
+  }
+  if (workdirFileName(previous) !== workdirFileName(next)) await removeAttachmentCopies(workdir, [previous])
 }
 
 /** `.soma/attachments` が実在し、symlink を含まず作業ディレクトリ内にある場合だけ realpath を返す。何も作らない */
