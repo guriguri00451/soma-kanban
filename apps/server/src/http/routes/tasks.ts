@@ -69,6 +69,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
         projectPath: project.path,
         projectName: project.name,
         branch: taskBranchName(title, task.id),
+        sharedFiles: project.sharedFiles,
       })
       const updated = store.tasks.update(task.id, { branch: worktree.branch, worktreePath: worktree.worktreePath })
       return created(c, { task: found(updated, 'タスク') } satisfies CreateTaskResponse)

@@ -15,6 +15,7 @@ const ORPHANABLE: SessionStatus[] = ['starting', 'running', 'waiting']
 
 const toProject = (r: Row): Project => ({
   id: r.id, name: r.name, path: r.path, source: r.source, isActive: r.is_active === 1, finishMode: r.finish_mode,
+  sharedFiles: JSON.parse(r.shared_files),
   ...(r.root_id !== null && { rootId: r.root_id }),
 })
 const toPreset = (r: Row): AgentPreset => ({
@@ -102,10 +103,12 @@ export function createProjectRepo(db: Db) {
       return this.get(id)!
     },
     /** 指定した項目だけを変える */
-    update(id: string, changes: { isActive?: boolean; finishMode?: FinishMode }): Project | undefined {
+    update(id: string, changes: { isActive?: boolean; finishMode?: FinishMode; sharedFiles?: string[] }): Project | undefined {
       const isActive = changes.isActive === undefined ? null : Number(changes.isActive)
-      db.prepare('UPDATE projects SET is_active = COALESCE(?, is_active), finish_mode = COALESCE(?, finish_mode) WHERE id = ?')
-        .run(isActive, nul(changes.finishMode), id)
+      const sharedFiles = changes.sharedFiles === undefined ? null : JSON.stringify(changes.sharedFiles)
+      db.prepare(`UPDATE projects SET is_active = COALESCE(?, is_active), finish_mode = COALESCE(?, finish_mode),
+        shared_files = COALESCE(?, shared_files) WHERE id = ?`)
+        .run(isActive, nul(changes.finishMode), sharedFiles, id)
       return this.get(id)
     },
     delete(id: string): boolean {

@@ -97,7 +97,7 @@ export class OrchestrationService {
       let current = task
       if (input.createWorktree ?? true) {
         try {
-          const worktree = await worktrees.create({ projectPath: project.path, projectName: project.name, branch: taskBranchName(input.title, task.id) })
+          const worktree = await worktrees.create({ projectPath: project.path, projectName: project.name, branch: taskBranchName(input.title, task.id), sharedFiles: project.sharedFiles })
           current = store.tasks.update(task.id, { branch: worktree.branch, worktreePath: worktree.worktreePath }) ?? task
         } catch (error) {
           store.tasks.delete(task.id)

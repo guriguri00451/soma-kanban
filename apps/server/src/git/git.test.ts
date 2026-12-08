@@ -208,6 +208,123 @@ describe('worktree service', () => {
     expect(await exists(worktreePath)).toBe(true)
   })
 
+  describe('shared files', () => {
+    // 中身は使い捨てのダミー。テストは中身を読まず、リンク先と存在だけを見る
+    const writeMain = (relativePath: string) => fs.writeFile(path.join(repo, relativePath), 'DUMMY=1\n')
+    const createShared = (sharedFiles: string[]) => service.create({ projectPath: repo, projectName: 'proj', branch: 'feat-x', sharedFiles })
+    const isLink = (p: string) => fs.lstat(p).then((stat) => stat.isSymbolicLink(), () => false)
+
+    it('links .env in the new worktree to the main checkout file', async () => {
+      await writeMain('.env')
+      const { worktreePath } = await createShared(['.env'])
+      expect(await fs.readlink(path.join(worktreePath, '.env'))).toBe(await fs.realpath(path.join(repo, '.env')))
+    })
+
+    it('links a file in a nested tracked directory', async () => {
+      await fs.mkdir(path.join(repo, 'web'))
+      await fs.writeFile(path.join(repo, 'web/keep.txt'), '')
+      git(repo, 'add', 'web/keep.txt')
+      git(repo, 'commit', '-q', '-m', 'web')
+      await writeMain('web/.env.local')
+      const { worktreePath } = await createShared(['web/.env.local'])
+      expect(await isLink(path.join(worktreePath, 'web/.env.local'))).toBe(true)
+    })
+
+    it('skips files that do not exist in the main checkout', async () => {
+      const { worktreePath } = await createShared(['.env'])
+      expect(await exists(path.join(worktreePath, '.env'))).toBe(false)
+    })
+
+    it('skips a main checkout symlink that resolves outside the checkout', async () => {
+      const outside = path.join(tmp, 'outside.env')
+      await fs.writeFile(outside, 'DUMMY=1\n')
+      await fs.symlink(outside, path.join(repo, '.env'))
+      const { worktreePath } = await createShared(['.env'])
+      expect(await exists(path.join(worktreePath, '.env'))).toBe(false)
+    })
+
+    it('skips a main checkout symlink that resolves into .git', async () => {
+      await fs.symlink(path.join(repo, '.git', 'config'), path.join(repo, '.env'))
+      const { worktreePath } = await createShared(['.env'])
+      expect(await exists(path.join(worktreePath, '.env'))).toBe(false)
+    })
+
+    it('skips directories', async () => {
+      await fs.mkdir(path.join(repo, 'secrets'))
+      const { worktreePath } = await createShared(['secrets'])
+      expect(await exists(path.join(worktreePath, 'secrets'))).toBe(false)
+    })
+
+    it('does not replace a tracked file of the same name in the worktree', async () => {
+      const { worktreePath } = await createShared(['a.txt'])
+      expect(await isLink(path.join(worktreePath, 'a.txt'))).toBe(false)
+      expect(git(worktreePath, 'status', '--porcelain')).toBe('')
+    })
+
+    it('ignores an invalid list without failing the worktree creation', async () => {
+      await writeMain('.env')
+      const { worktreePath } = await createShared(['../proj/.env'])
+      expect(git(worktreePath, 'branch', '--show-current')).toBe('feat-x')
+    })
+
+    const excludeOf = (dir: string) => fs.readFile(path.join(dir, '.git', 'info', 'exclude'), 'utf8').catch(() => '')
+
+    it('removes a worktree that only holds a shared link without a .gitignore entry and keeps the main file', async () => {
+      await writeMain('.env')
+      const { worktreePath } = await createShared(['.env'])
+      await service.assertClean({ projectPath: repo, worktreePath })
+      await service.remove({ projectPath: repo, worktreePath })
+      expect(await exists(worktreePath)).toBe(false)
+      expect((await fs.lstat(path.join(repo, '.env'))).isFile()).toBe(true)
+    })
+
+    it('does not change the main checkout .git/info/exclude', async () => {
+      await writeMain('.env')
+      await service.create({ projectPath: repo, projectName: 'proj', branch: 'warmup' }) // .soma/ の追記を先に済ませる
+      const before = await excludeOf(repo)
+      const { worktreePath } = await createShared(['.env'])
+      await service.remove({ projectPath: repo, worktreePath })
+      expect(await excludeOf(repo)).toBe(before)
+    })
+
+    it('refuses removal when the shared link was replaced by a regular file and keeps it', async () => {
+      await writeMain('.env')
+      const { worktreePath } = await createShared(['.env'])
+      await fs.unlink(path.join(worktreePath, '.env'))
+      await fs.writeFile(path.join(worktreePath, '.env'), 'DUMMY=2\n')
+      await expect(service.assertClean({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+      await expect(service.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+      expect((await fs.lstat(path.join(worktreePath, '.env'))).isFile()).toBe(true)
+    })
+
+    it('refuses removal and keeps a same-name link that points elsewhere', async () => {
+      await writeMain('.env')
+      const elsewhere = path.join(tmp, 'elsewhere.env')
+      await fs.writeFile(elsewhere, 'DUMMY=3\n')
+      const { worktreePath } = await createShared([])
+      await fs.symlink(elsewhere, path.join(worktreePath, '.env'))
+      await expect(service.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+      expect(await fs.readlink(path.join(worktreePath, '.env'))).toBe(elsewhere)
+      expect(await exists(elsewhere)).toBe(true)
+    })
+
+    it('restores the shared link when git refuses after the clean check', async () => {
+      await writeMain('.env')
+      const { worktreePath } = await createShared(['.env'])
+      const racingService = createWorktreeService({ afterCleanCheck: (wt) => fs.writeFile(path.join(wt, 'late.txt'), 'wip\n') })
+      await expect(racingService.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+      expect(await isLink(path.join(worktreePath, '.env'))).toBe(true)
+    })
+
+    it('still refuses removal when another untracked file exists', async () => {
+      await writeMain('.env')
+      const { worktreePath } = await createShared(['.env'])
+      await fs.writeFile(path.join(worktreePath, 'new.txt'), 'wip\n')
+      await expect(service.remove({ projectPath: repo, worktreePath })).rejects.toBeInstanceOf(UncommittedChangesError)
+      expect(await isLink(path.join(worktreePath, '.env'))).toBe(true)
+    })
+  })
+
   it('lists created worktrees', async () => {
     const { worktreePath } = await create('feat-x')
     const list = await service.list(repo)

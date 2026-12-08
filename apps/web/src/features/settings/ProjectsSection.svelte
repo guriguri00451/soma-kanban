@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FINISH_MODES, type FinishMode, type Project } from '@soma-kanban/shared'
+  import { DEFAULT_SHARED_FILES, FINISH_MODES, validateSharedFiles, type FinishMode, type Project } from '@soma-kanban/shared'
   import type { ApiClient } from '../../lib/api/client'
   import type { Stores } from '../../lib/stores'
 
@@ -22,6 +22,34 @@
     errorMessage = stores.projects.lastError?.message ?? null
     // 保存に失敗したときに、選んだままの見た目を残さない
     select.value = stores.projects.items.find((item) => item.id === project.id)?.finishMode ?? 'pr'
+  }
+
+  let sharedFileInputs = $state<Record<string, string>>({})
+
+  const sharedFilesOf = (project: Project): readonly string[] => project.sharedFiles ?? DEFAULT_SHARED_FILES
+
+  async function saveSharedFiles(project: Project, sharedFiles: string[]): Promise<boolean> {
+    // サーバと同じ検証を先にかけ、理由をその場で見せる
+    const result = validateSharedFiles(sharedFiles)
+    if (!result.ok) {
+      errorMessage = result.reason
+      return false
+    }
+    errorMessage = null
+    await stores.projects.setSharedFiles(project.id, result.value)
+    errorMessage = stores.projects.lastError?.message ?? null
+    return errorMessage === null
+  }
+
+  async function addSharedFile(event: Event, project: Project): Promise<void> {
+    event.preventDefault()
+    const relativePath = (sharedFileInputs[project.id] ?? '').trim()
+    if (relativePath === '') return
+    if (await saveSharedFiles(project, [...sharedFilesOf(project), relativePath])) sharedFileInputs[project.id] = ''
+  }
+
+  function removeSharedFile(project: Project, relativePath: string): Promise<boolean> {
+    return saveSharedFiles(project, sharedFilesOf(project).filter((entry) => entry !== relativePath))
   }
 
   async function add(event: Event): Promise<void> {
@@ -80,6 +108,33 @@
             />
             Active
           </label>
+          <div class="shared-files">
+            <span>共有するファイル</span>
+            <p class="hint">新しく作るタスクの worktree に、メインのチェックアウトのファイルへのリンクを作ります。worktree を消しても元のファイルは残ります</p>
+            {#if sharedFilesOf(project).length === 0}
+              <p class="empty">共有するファイルはありません。</p>
+            {:else}
+              <ul class="shared-file-list" aria-label="{project.name} の共有するファイル">
+                {#each sharedFilesOf(project) as relativePath (relativePath)}
+                  <li>
+                    <code>{relativePath}</code>
+                    <button type="button" aria-label="{relativePath} を共有から外す" onclick={() => void removeSharedFile(project, relativePath)}>削除</button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            <form onsubmit={(event) => void addSharedFile(event, project)}>
+              <input
+                type="text"
+                value={sharedFileInputs[project.id] ?? ''}
+                oninput={(event) => (sharedFileInputs[project.id] = event.currentTarget.value)}
+                placeholder=".env.local"
+                aria-label="{project.name} に共有するファイルのパス"
+                autocomplete="off"
+              />
+              <button type="submit">追加</button>
+            </form>
+          </div>
         </li>
       {/each}
     </ul>
@@ -87,6 +142,13 @@
 </section>
 
 <style>
+  .shared-files {
+    display: flex;
+    flex-direction: column;
+    flex-basis: 100%;
+    gap: var(--space-2);
+  }
+
   .finish-mode {
     display: flex;
     align-items: center;

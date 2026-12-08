@@ -150,7 +150,11 @@ export const migrations: Migration[] = [
     `,
   },
   {
-    // 8 は Issue #28（projects.shared_files）が使う。先にそちらをマージする前提で 9 にしている
+    version: 8,
+    // JSON 配列の文字列。既存プロジェクトにも .env だけを配る（人間の決定: 既定は .env のみ）
+    sql: `ALTER TABLE projects ADD COLUMN shared_files TEXT NOT NULL DEFAULT '[".env"]';`,
+  },
+  {
     version: 9,
     // 赤ペンで置き換えた画像。edited_mime が NULL なら未編集。revision は元に戻しても戻さない（コピー名の重複を避ける）
     sql: `
