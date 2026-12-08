@@ -152,6 +152,21 @@ describe('ApiClient auth', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
 
+  it('passes the token that the rejected request was sent with to onUnauthorized', async () => {
+    const onUnauthorized = vi.fn()
+    let current = 'old'
+    let release!: (response: Response) => void
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (release = resolve)))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => current, onUnauthorized })
+
+    const pending = api.listProjects()
+    current = 'new'
+    release(json({ error: { code: 'unauthorized', message: 'no' } }, 401))
+
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(onUnauthorized).toHaveBeenCalledWith('old')
+  })
+
   it('does not call onUnauthorized on a 401 from exchange, and sends no Bearer', async () => {
     const onUnauthorized = vi.fn()
     const fetchMock = vi.fn().mockResolvedValue(json({ error: { code: 'unauthorized', message: 'used' } }, 401))

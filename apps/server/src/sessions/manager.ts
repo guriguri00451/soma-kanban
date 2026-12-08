@@ -1,12 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { PTY_SIZE_MAX, PTY_SIZE_MIN, applyModelToArgs, isValidModelName, supportsModelOverride, type AgentPreset, type Session } from '@soma-kanban/shared'
+import { DEV_RUN_ID_ENV } from '../dev-auth.js'
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
 import { nodePtyFactory, reapOrphanedProcessGroup, type PtyFactory, type PtyProcess } from './pty.js'
 import { ensureReviewDirSync } from './review-dir.js'
 import { RingBuffer } from './ring-buffer.js'
 import type { HookTokenIssuer } from './types.js'
+
+// エージェントが自分で server を dev 起動すると、引き継いだ run ID で同じ home の dev-auth/state.json を
+// 「同じ run の再起動」と見なし、人間のセッションを復元・上書きしてしまうため渡さない
+const ENV_KEYS_NOT_INHERITED = new Set([DEV_RUN_ID_ENV])
 
 const DEFAULT_RING_BUFFER_BYTES = 256 * 1024
 const INITIAL_COLS = 120
@@ -297,7 +302,9 @@ export class SessionManager {
 
   private buildEnv(preset: AgentPreset, sessionId: string, reviewDir: string): Record<string, string> {
     const inherited = Object.fromEntries(
-      Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined),
+      Object.entries(process.env).filter(
+        (pair): pair is [string, string] => pair[1] !== undefined && !ENV_KEYS_NOT_INHERITED.has(pair[0]),
+      ),
     )
     return {
       ...inherited,

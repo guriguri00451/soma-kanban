@@ -67,6 +67,8 @@ async function boot(app: ReturnType<typeof createApp>, target: HTMLElement): Pro
   await app.start()
   if (app.auth.status === 'ready') {
     mount(App, { target, props: { api: app.api, ws: app.ws, stores: app.stores } })
+    // App はマウントしたまま上に重ねる。別タブで認証されたら auth 側が reload して復帰する
+    mount(AuthNotice, { target, props: { session: app.auth } })
     return
   }
   // 'checking' のまま返るのは、起動コードの交換が一時的に失敗したとき。リロードすると

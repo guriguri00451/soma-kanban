@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type { Server as HttpServer } from 'node:http'
@@ -7,8 +6,10 @@ import { LAUNCH_CODE_FRAGMENT_KEY } from '@soma-kanban/shared'
 import { serve } from '@hono/node-server'
 import { refreshStaleOverviews } from './ai/startup.js'
 import { createApp } from './http/app.js'
+import { openDevAuthState, resolveDevRun } from './dev-auth.js'
 import { createAuthContext } from './http/security/auth.js'
 import { DEV_ORIGINS_ENV, parseDevOrigins } from './http/security/guard.js'
+import { openInBrowser, shouldOpenBrowser } from './launch-browser.js'
 import { importLoginShellPath } from './login-shell-path.js'
 import { createServices } from './services.js'
 import { openStore } from './store/index.js'
@@ -43,10 +44,19 @@ if (isProduction) {
     process.exit(1)
   }
 }
-const auth = createAuthContext({ token, port, devOrigins })
-const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
-// SOMA_KANBAN_HOME は openStore が見る
+// SOMA_KANBAN_HOME は openStore が見る。dev-auth の保存先も同じ home を使う
 const store = openStore()
+const devRun = resolveDevRun(process.env)
+// 本番（devRun === null）では dev-auth の関数を一切呼ばない＝復元も保存もしない
+const devAuthState = devRun === null ? null : openDevAuthState({ home: store.home, runId: devRun.runId })
+const auth = createAuthContext({
+  token,
+  port,
+  devOrigins,
+  restoredSessions: devAuthState?.restoredSessions,
+  onSessionIssued: devAuthState ? (digest, expiresAt) => devAuthState.recordSession(digest, expiresAt) : undefined,
+})
+const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url))
 const services = createServices({ store, auth, serverUrl: `http://${HOST}:${port}` })
 const app = createApp({
   token,
@@ -67,12 +77,13 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   refreshStaleOverviews({ store, contextStore: services.ai.contextStore, runAgent: services.ai.runAgent }).catch(() => {
     console.warn('プロジェクト概要の自動生成に失敗しました')
   })
-  if (process.env.SOMA_KANBAN_NO_OPEN !== '1' && process.platform === 'darwin') {
-    execFile('open', [url], (error) => {
-      // error.message にはコマンド引数（= 起動コード）が含まれるので出さない
-      if (error) console.error('Could not open the browser automatically; use the URL above.')
-    })
-  }
+  const isBrowserToOpen = shouldOpenBrowser({
+    platform: process.platform,
+    noOpen: process.env.SOMA_KANBAN_NO_OPEN,
+    devRun,
+    isFirstLaunchOfRun: devAuthState?.isFirstLaunchOfRun ?? true,
+  })
+  if (isBrowserToOpen) openInBrowser(url)
 })
 
 // serve() の戻り値は http.Server | Http2Server の union だが、createServer を渡していないので実体は http.Server

@@ -209,12 +209,11 @@ describe('WsClient with tickets', () => {
     vi.restoreAllMocks()
   })
 
-  const make = (issueTicket: () => Promise<string>, onUnauthorized?: () => void) =>
+  const make = (issueTicket: () => Promise<string>) =>
     createWsClient({
       url: 'ws://test/ws',
       WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
       issueTicket,
-      onUnauthorized,
     })
 
   it('fetches a fresh ticket for every connection, including reconnects', async () => {
@@ -244,23 +243,24 @@ describe('WsClient with tickets', () => {
     expect(MockWebSocket.instances).toHaveLength(1)
   })
 
-  it('stops reconnecting and calls onUnauthorized when the ticket request is 401', async () => {
-    const onUnauthorized = vi.fn()
+  // 認証の後始末はチケット取得 API 側（createApp の onUnauthorized）に任せ、WS は止まるだけ
+  it('stops reconnecting and ends closed when the ticket request is 401', async () => {
     const issueTicket = vi.fn().mockRejectedValue(Object.assign(new Error('unauthorized'), { status: 401 }))
-    const client = make(issueTicket, onUnauthorized)
+    const client = make(issueTicket)
+    const statuses: string[] = []
+    client.onStatus((status) => statuses.push(status))
 
     client.connect()
     await vi.advanceTimersByTimeAsync(60_000)
 
     expect(issueTicket).toHaveBeenCalledTimes(1)
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
     expect(MockWebSocket.instances).toHaveLength(0)
+    expect(statuses.at(-1)).toBe('closed')
   })
 
   it('retries with growing delays on other ticket errors', async () => {
-    const onUnauthorized = vi.fn()
     const issueTicket = vi.fn().mockRejectedValue(new Error('network'))
-    const client = make(issueTicket, onUnauthorized)
+    const client = make(issueTicket)
 
     client.connect()
     await vi.advanceTimersByTimeAsync(0)
@@ -273,7 +273,6 @@ describe('WsClient with tickets', () => {
     expect(issueTicket).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(1)
     expect(issueTicket).toHaveBeenCalledTimes(3)
-    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('discards a ticket that arrives after close()', async () => {

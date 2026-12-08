@@ -105,7 +105,7 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
   1. **マスタートークン**: 起動ごとに生成。テスト用。ブラウザにも、エージェントの子プロセスにも渡さず、どこにも表示しない
   - **hook専用トークン**: セッションごとに発行し（`HookTokenRegistry`、サーバにはSHA-256ダイジェストだけ保持）、`SOMA_KANBAN_TOKEN` として渡す。通るのは `POST /api/hooks/*` のみ。ハンドラは本文の `sessionId` との一致を `isHookRequestForSession` で確認する
   2. **起動コード**: 1回限り・120秒で失効。ブラウザを開くURLのフラグメント `http://127.0.0.1:<port>/#code=<code>` に入れる。フラグメントはサーバにも `Referer` にも送られない（アクセスログに残らない）が、ブラウザの履歴・セッション復元には残るため、web側は読んだ直後に `history.replaceState` で消す
-  3. **セッショントークン**: `POST /api/auth/exchange`（認証不要）で起動コードと交換して得る。サーバのメモリにのみ保持し、再起動で全て失効する。ブラウザは `localStorage`（オリジン＝ポートごとに分離される）に保存する
+  3. **セッショントークン**: `POST /api/auth/exchange`（認証不要）で起動コードと交換して得る。サーバはダイジェストだけをメモリに保持し、本番（`NODE_ENV=production`）では保存しないので再起動で全て失効する。dev（ルートの `npm run dev`）だけは、`tsx watch` の再起動をまたぐためダイジェストと期限（12 時間）を `<home>/dev-auth/state.json`（0600）に保存し、`npm run dev` をやり直すと（run ID が変わり）全て捨てる。同じ run の再起動ではブラウザを開き直さない。ブラウザは `localStorage`（オリジン＝ポートごとに分離される）に保存する
 - **WS**: ブラウザのWebSocketはヘッダを付けられないため、`POST /api/auth/ws-ticket` で1回限り・30秒のチケットを発行し、接続時に `?ticket=` で渡す。アップグレード時は `Host`・`Origin`（必須）・チケットを検証する
 - **既定拒否**: `/api/*` はBearer必須で、認証なしで通すのは `PUBLIC_API_PATHS`（`/api/auth/exchange` のみ）と静的ファイルの `GET`/`HEAD` だけ。APIは必ず `/api` の下に作る。`/API`・`//api`・`%2f` などの表記ゆれも API として扱う
 - 本文サイズは認証より前に制限する（`/api/auth/exchange` は1KB、その他は25MB。超えたら413）

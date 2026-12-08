@@ -342,6 +342,20 @@ describe('environment and arguments', { timeout: 20_000 }, () => {
     expect(fs.statSync(path.join(projectPath, '.soma', 'review')).isDirectory()).toBe(true)
   })
 
+  it('does not pass the parent SOMA_KANBAN_DEV_RUN_ID to the child', async () => {
+    const previous = process.env.SOMA_KANBAN_DEV_RUN_ID
+    process.env.SOMA_KANBAN_DEV_RUN_ID = 'a'.repeat(32)
+    try {
+      const session = startNode(`console.log('RUN:' + process.env.SOMA_KANBAN_DEV_RUN_ID + ':END')`)
+      const output = collect(session.id)
+      await waitForExit(session.id)
+      expect(/RUN:(.*):END/.exec(output.text())![1]).toBe('undefined')
+    } finally {
+      if (previous === undefined) delete process.env.SOMA_KANBAN_DEV_RUN_ID
+      else process.env.SOMA_KANBAN_DEV_RUN_ID = previous
+    }
+  })
+
   it('passes arguments containing spaces, quotes, semicolons and $() as single arguments without a shell', async () => {
     const hostile = ['a b', `it's "quoted"`, '; echo pwned', '$(echo pwned)', '`echo pwned`', '| cat', '*']
     const session = startNode(`console.log('ARGV:' + JSON.stringify(process.argv.slice(1)) + ':END')`, hostile)

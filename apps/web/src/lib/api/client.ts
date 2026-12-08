@@ -169,8 +169,8 @@ export interface ApiClient {
 export interface ApiClientOptions {
   fetch?: typeof fetch
   getToken?: () => string | undefined
-  /** 401 を受けたときに呼ぶ（exchange 自体の 401 を除く） */
-  onUnauthorized?: () => void
+  /** 401 を受けたときに、そのリクエストで送ったトークンを渡して呼ぶ（exchange 自体の 401 を除く） */
+  onUnauthorized?: (rejectedToken: string | undefined) => void
 }
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -246,7 +246,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       throw new ApiError('internal_error', 0, `${method} ${path}: サーバに接続できませんでした（${reason}）`, { cause })
     }
     if (!response.ok) {
-      if (response.status === 401 && !isPublic) options.onUnauthorized?.()
+      if (response.status === 401 && !isPublic) options.onUnauthorized?.(token)
       throw await toApiError(response, method, path, !isPublic)
     }
     return response
