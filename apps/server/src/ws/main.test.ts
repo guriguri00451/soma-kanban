@@ -51,7 +51,7 @@ describe('main.ts shutdown', { timeout: 60_000 }, () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'soma-ws-main-'))
     child = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
       cwd: SERVER_DIR,
-      env: { ...process.env, PORT: String(port), SOMA_KANBAN_HOME: home, SOMA_KANBAN_NO_OPEN: '1' },
+      env: { ...process.env, PORT: String(port), SOMA_KANBAN_HOME: home, SOMA_KANBAN_OPEN: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const exited = new Promise<number | null>((resolve) => child!.once('exit', (code) => resolve(code)))

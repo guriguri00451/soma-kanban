@@ -86,7 +86,7 @@ async function announceLaunchUrl(): Promise<void> {
   console.log(`soma-kanban server listening. Open: ${url}`)
   const isBrowserToOpen = shouldOpenBrowser({
     platform: process.platform,
-    noOpen: process.env.SOMA_KANBAN_NO_OPEN,
+    openFlag: process.env.SOMA_KANBAN_OPEN,
     devRun,
     isFirstLaunchOfRun: devAuthState?.isFirstLaunchOfRun ?? true,
   })

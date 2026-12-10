@@ -124,7 +124,8 @@ export async function startServer(options: { home: string; port: number; env?: R
       ...process.env,
       NODE_ENV: 'production',
       SOMA_KANBAN_HOME: options.home,
-      SOMA_KANBAN_NO_OPEN: '1',
+      // 呼び出し元のシェルで有効にしていてもテストではブラウザを開かない
+      SOMA_KANBAN_OPEN: '0',
       PORT: String(options.port),
       ...options.env,
     },
