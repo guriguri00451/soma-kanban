@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Task, UpdateTaskRequest } from '@soma-kanban/shared'
+  import { PLAN_START_MARKER, type Task, type UpdateTaskRequest } from '@soma-kanban/shared'
   import type { ApiClient } from '../../lib/api/client'
   import type { AttachmentsStore } from '../../lib/stores/attachments.svelte'
   import AttachmentField from './attachments/AttachmentField.svelte'
@@ -21,6 +21,11 @@
   let title = $state(task.title)
   // svelte-ignore state_referenced_locally
   let description = $state(task.description)
+  // 親が計画欄を書いた概要は長いので、人が計画を読んで直せる高さにする
+  const PLAIN_DESCRIPTION_ROWS = 4
+  const PLAN_DESCRIPTION_ROWS = 16
+  // svelte-ignore state_referenced_locally
+  const hasPlan = task.description.includes(PLAN_START_MARKER)
   let isSubmitting = $state(false)
   let errorMessage = $state<string | null>(null)
 
@@ -62,7 +67,10 @@
 
       <label>
         <span>説明</span>
-        <textarea bind:value={description} rows="4" onkeydown={onDescriptionKeydown}></textarea>
+        <textarea bind:value={description} rows={hasPlan ? PLAN_DESCRIPTION_ROWS : PLAIN_DESCRIPTION_ROWS} onkeydown={onDescriptionKeydown}></textarea>
+        {#if hasPlan}
+          <small>&lt;!-- plan:start --&gt; と &lt;!-- plan:end --&gt; の間が親の計画。中身は自由に直せます。目印は消さないでください</small>
+        {/if}
       </label>
 
       {#if attachments}

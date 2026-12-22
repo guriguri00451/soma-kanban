@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_PATHS } from '@soma-kanban/shared'
 import { GitError } from '../../git/index.js'
+import { CLEANUP_SKIP_REASONS } from './tasks.js'
 import { createHarness, git, initRepo, useIsolatedGit, TOKEN, type Harness } from './test-harness.js'
 
 beforeAll(useIsolatedGit)
@@ -16,7 +17,7 @@ async function addProject(name = 'proj', options: Parameters<typeof initRepo>[1]
   const repo = initRepo(path.join(h.root, name), options)
   const res = await h.call('POST', API_PATHS.projects, { body: { path: repo } })
   expect(res.status).toBe(201)
-  return { repo, project: res.body.project as { id: string; name: string; path: string; isActive: boolean } }
+  return { repo, project: res.body.project as { id: string; name: string; path: string; isActive: boolean; sharedFiles: string[] } }
 }
 
 async function addTask(projectId: string, extra: Record<string, unknown> = {}) {
@@ -44,6 +45,22 @@ describe('POST /api/worktrees/cleanup', () => {
     expect(git(repo, 'branch', '--list', done.branch!)).toContain(done.branch)
     expect(h.services.store.tasks.get(done.id)?.worktreePath).toBeUndefined()
     expect(fs.existsSync(active.worktreePath!)).toBe(true)
+  })
+
+  it('removes done and orphan worktrees that only hold a shared .env link and keeps the main file', async () => {
+    // .gitignore に .env が無いリポジトリでも、リンクが未追跡扱いで拒否されないこと（中身はダミー）
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const done = await doneTask(project.id, 'done')
+    const orphan = await addTask(project.id, { title: 'orphan', createWorktree: true })
+    expect(fs.lstatSync(path.join(done.worktreePath!, '.env')).isSymbolicLink()).toBe(true)
+    h.services.store.tasks.delete(orphan.id)
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(res.body.removed).toEqual([{ taskId: done.id, worktreePath: done.worktreePath }])
+    expect(res.body.orphans.removed).toEqual([orphan.worktreePath])
+    expect(fs.lstatSync(path.join(repo, '.env')).isFile()).toBe(true)
   })
 
   it('skips a worktree with uncommitted changes and reports it', async () => {
@@ -98,6 +115,73 @@ describe('POST /api/worktrees/cleanup orphans', () => {
     expect(res.body.orphans.removed).toEqual([])
     expect(res.body.orphans.skipped).toHaveLength(1)
     expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+  })
+})
+
+// git worktree remove は内部の status で未追跡ファイルを見ない設定に従うため、整理でも消してしまっていた
+describe('POST /api/worktrees/cleanup with status.showUntrackedFiles=no', () => {
+  async function hideUntrackedProject() {
+    const added = await addProject()
+    git(added.repo, 'config', 'status.showUntrackedFiles', 'no')
+    return added
+  }
+
+  it('keeps a done task worktree that has only untracked files and reports a fixed reason', async () => {
+    const { project } = await hideUntrackedProject()
+    const task = await addTask(project.id, { title: 'untracked', createWorktree: true })
+    await h.call('POST', API_PATHS.taskMove(task.id), { body: { column: 'done', order: 0 } })
+    fs.writeFileSync(path.join(task.worktreePath!, 'new.txt'), 'wip')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(path.join(task.worktreePath!, 'new.txt'))).toBe(true)
+    expect(res.body.removed).toEqual([])
+    expect(res.body.skipped).toEqual([{ taskId: task.id, worktreePath: task.worktreePath, reason: CLEANUP_SKIP_REASONS.dirty }])
+    expect(h.services.store.tasks.get(task.id)?.worktreePath).toBe(task.worktreePath)
+  })
+
+  it('keeps an orphan worktree that has only untracked files and reports a fixed reason', async () => {
+    const { project } = await hideUntrackedProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    fs.writeFileSync(path.join(orphan.worktreePath!, 'new.txt'), 'wip')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(path.join(orphan.worktreePath!, 'new.txt'))).toBe(true)
+    expect(res.body.orphans.removed).toEqual([])
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.dirty }])
+  })
+})
+
+describe('POST /api/worktrees/cleanup when git cannot report the status', () => {
+  it('keeps an orphan worktree whose status check fails', async () => {
+    const { project } = await addProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    const indexPath = path.resolve(orphan.worktreePath!, git(orphan.worktreePath!, 'rev-parse', '--git-path', 'index'))
+    fs.writeFileSync(indexPath, 'not an index')
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+    expect(res.body.orphans.removed).toEqual([])
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.statusUnknown }])
+  })
+})
+
+describe('POST /api/worktrees/cleanup when git refuses the removal', () => {
+  it('reports a fixed reason instead of the git stderr for a locked orphan worktree', async () => {
+    const { repo, project } = await addProject()
+    const orphan = await addTask(project.id, { createWorktree: true })
+    h.services.store.tasks.delete(orphan.id)
+    git(repo, 'worktree', 'lock', '--reason', 'secret-lock-reason', orphan.worktreePath!)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const res = await h.call('POST', API_PATHS.worktreesCleanup, { body: {} })
+
+    expect(fs.existsSync(orphan.worktreePath!)).toBe(true)
+    expect(res.body.orphans.skipped).toEqual([{ worktreePath: orphan.worktreePath, reason: CLEANUP_SKIP_REASONS.removeFailed }])
   })
 })
 
@@ -216,7 +300,15 @@ describe('projects and scan roots', () => {
     expect(res.body.project.isActive).toBe(true)
   })
 
-  it.each([[{}], [{ isActive: 'yes' }]])('rejects PATCH project body %j with 400', async (body) => {
+  it('PATCH replaces sharedFiles and new projects default to .env', async () => {
+    const { project } = await addProject()
+    expect(project.sharedFiles).toEqual(['.env'])
+    const res = await h.call('PATCH', API_PATHS.project(project.id), { body: { sharedFiles: ['.env', 'apps/web/.env.local'] } })
+    expect(res.body.project.sharedFiles).toEqual(['.env', 'apps/web/.env.local'])
+  })
+
+  it.each([[{}], [{ isActive: 'yes' }], [{ sharedFiles: ['../x'] }], [{ sharedFiles: ['/etc/hosts'] }], [{ sharedFiles: '.env' }]])(
+    'rejects PATCH project body %j with 400', async (body) => {
     const { project } = await addProject()
     expect((await h.call('PATCH', API_PATHS.project(project.id), { body })).status).toBe(400)
   })
@@ -358,6 +450,44 @@ describe('tasks', () => {
     expect(fs.existsSync(task.worktreePath!)).toBe(false)
     expect(git(repo, 'branch', '--list', task.branch!)).toContain(task.branch)
     expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(404)
+  })
+
+  it('links .env into a new task worktree and deleting the task keeps the main file', async () => {
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const task = await addTask(project.id, { createWorktree: true })
+    expect(fs.readlinkSync(path.join(task.worktreePath!, '.env'))).toBe(fs.realpathSync(path.join(repo, '.env')))
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(204)
+    expect(fs.existsSync(task.worktreePath!)).toBe(false)
+    expect(fs.lstatSync(path.join(repo, '.env')).isFile()).toBe(true)
+  })
+
+  it('deletes a task whose shared link path was later dropped from the project settings', async () => {
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const task = await addTask(project.id, { createWorktree: true })
+    await h.call('PATCH', API_PATHS.project(project.id), { body: { sharedFiles: [] } })
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(204)
+    expect(fs.existsSync(task.worktreePath!)).toBe(false)
+    expect(fs.lstatSync(path.join(repo, '.env')).isFile()).toBe(true)
+  })
+
+  it('refuses to delete a task whose shared link was replaced by a regular file', async () => {
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const task = await addTask(project.id, { createWorktree: true })
+    fs.unlinkSync(path.join(task.worktreePath!, '.env'))
+    fs.writeFileSync(path.join(task.worktreePath!, '.env'), 'DUMMY=2\n')
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(422)
+    expect(fs.lstatSync(path.join(task.worktreePath!, '.env')).isFile()).toBe(true)
+  })
+
+  it('still refuses to delete a task with an untracked file besides the shared link', async () => {
+    const { repo, project } = await addProject()
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const task = await addTask(project.id, { createWorktree: true })
+    fs.writeFileSync(path.join(task.worktreePath!, 'new.txt'), 'wip')
+    expect((await h.call('DELETE', API_PATHS.task(task.id))).status).toBe(422)
   })
 
   it('refuses to delete a task whose worktree has uncommitted changes', async () => {

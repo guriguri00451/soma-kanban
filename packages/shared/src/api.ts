@@ -1,7 +1,8 @@
-import type { AiProjectContext, AiRole, TaskChatMessage, TaskDraft } from './ai.js'
+import type { AiProjectContext, AiRole, ProjectChatEntry, TaskChatMessage, TaskDraft } from './ai.js'
 import type {
   AgentPreset,
   Annotation,
+  FinishMode,
   Media,
   TaskAttachment,
   PlayConfig,
@@ -29,10 +30,15 @@ export const API_PATHS = {
   taskMedia: (taskId: string) => `/api/tasks/${taskId}/media`,
   taskAttachments: (taskId: string) => `/api/tasks/${taskId}/attachments`,
   taskAttachment: (taskId: string, attachmentId: string) => `/api/tasks/${taskId}/attachments/${attachmentId}`,
+  /** PUT で赤ペン後の画像に置き換え、DELETE で元画像に戻す */
+  taskAttachmentEdited: (taskId: string, attachmentId: string) => `/api/tasks/${taskId}/attachments/${attachmentId}/edited`,
 
   taskChildren: (parentId: string) => `/api/tasks/${parentId}/children`,
   taskChildFeedback: (parentId: string, childId: string) => `/api/tasks/${parentId}/children/${childId}/feedback`,
   taskOrchestrationMerge: (parentId: string) => `/api/tasks/${parentId}/orchestration/merge`,
+  taskFinishPreview: (taskId: string) => `/api/tasks/${taskId}/finish-preview`,
+  taskFinish: (taskId: string) => `/api/tasks/${taskId}/finish`,
+  taskPlan: (taskId: string) => `/api/tasks/${taskId}/plan`,
   orchestrationSettings: '/api/orchestration/settings',
 
   sessions: '/api/sessions',
@@ -50,12 +56,15 @@ export const API_PATHS = {
   projectPlayConfig: (projectId: string) => `/api/projects/${projectId}/play-config`,
 
   projectTaskChat: (projectId: string) => `/api/projects/${projectId}/task-chat`,
+  projectChat: (projectId: string) => `/api/projects/${projectId}/chat`,
   projectAiContext: (projectId: string) => `/api/projects/${projectId}/ai-context`,
   projectAiContextRefresh: (projectId: string) => `/api/projects/${projectId}/ai-context/refresh`,
   aiRoles: '/api/ai/roles',
 
   mediaFile: (mediaId: string) => `/api/media/${mediaId}/file`,
   annotations: '/api/annotations',
+  taskAnnotations: (taskId: string) => `/api/tasks/${taskId}/annotations`,
+  taskFeedback: (taskId: string) => `/api/tasks/${taskId}/feedback`,
 
   hook: (event: HookEvent) => `/api/hooks/${event}`,
 
@@ -105,7 +114,10 @@ export type CreateProjectResponse = { project: Project }
 
 /** PATCH /api/projects/:id */
 export interface UpdateProjectRequest {
-  isActive: boolean
+  isActive?: boolean
+  finishMode?: FinishMode
+  /** 丸ごと置き換える。validateSharedFiles を通るものだけ受け付ける */
+  sharedFiles?: string[]
 }
 export type UpdateProjectResponse = { project: Project }
 
@@ -238,6 +250,7 @@ export type UpdatePlayConfigResponse = { config: PlayConfig }
 
 export type ListAttachmentsResponse = { attachments: TaskAttachment[] }
 export type UploadAttachmentResponse = { attachment: TaskAttachment }
+export type EditAttachmentResponse = { attachment: TaskAttachment }
 
 // ---- Media / 差し戻し ----
 
@@ -258,6 +271,22 @@ export type CreateAnnotationResponse = {
   startedSessionId?: string
 }
 
+/** 送った差し戻しの 1 件。renderedPath はサーバの絶対パスなので含めない。文章だけの差し戻しには mediaId が無い */
+export type TaskAnnotation = Pick<Annotation, 'id' | 'frameMs' | 'comment'> & { mediaId?: string; sentAt: string }
+
+/** POST /api/tasks/:id/feedback（画像なしの文章だけの差し戻し） */
+export interface CreateTaskFeedbackRequest {
+  comment: string
+}
+export interface CreateTaskFeedbackResponse {
+  instruction: TaskAnnotation
+  /** CreateAnnotationResponse と同じ意味 */
+  startedSessionId?: string
+}
+
+/** GET /api/tasks/:id/annotations（送信が古い順） */
+export type ListTaskAnnotationsResponse = { annotations: TaskAnnotation[] }
+
 // ---- AI（タスク作成チャット） ----
 
 /** POST /api/projects/:id/task-chat */
@@ -269,6 +298,26 @@ export interface TaskChatResponse {
   reply: string
   drafts: TaskDraft[]
 }
+
+// ---- AI（相談の履歴。サーバがプロジェクトごとに持つ） ----
+
+/** GET /api/projects/:id/chat */
+export interface GetProjectChatResponse {
+  entries: ProjectChatEntry[]
+  /** 履歴全体の入力・出力・キャッシュ読み書きの合計。usage が無い発言は数えない */
+  totalTokens: number
+}
+/** POST /api/projects/:id/chat（画面は新しい発言だけを送る） */
+export interface PostProjectChatRequest {
+  presetId: string
+  content: string
+}
+export interface PostProjectChatResponse {
+  /** この送信で追加された 2 件 */
+  entries: [user: ProjectChatEntry, assistant: ProjectChatEntry]
+  totalTokens: number
+}
+/** DELETE /api/projects/:id/chat → 204 No Content（履歴のリセット。作ったタスクは消さない） */
 
 /** GET /api/projects/:id/ai-context */
 export type GetAiContextResponse = AiProjectContext

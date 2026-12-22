@@ -3,9 +3,9 @@ import path from 'node:path'
 import { openDatabase } from './db.js'
 import {
   createAnnotationRepo, createAttachmentRepo, createLogRepo, createMediaRepo, createPlayConfigRepo, createPresetRepo,
-  createProjectRepo, createScanRootRepo, createSessionRepo, createTaskRepo,
+  createProjectChatRepo, createProjectRepo, createScanRootRepo, createSessionRepo, createTaskRepo,
   type AnnotationRepo, type AttachmentRepo, type LogRepo, type MediaRepo, type PlayConfigRepo, type PresetRepo,
-  type ProjectRepo, type ScanRootRepo, type SessionRepo, type TaskRepo,
+  type ProjectChatRepo, type ProjectRepo, type ScanRootRepo, type SessionRepo, type TaskRepo,
 } from './repos.js'
 
 export interface StoreOptions { home?: string }
@@ -14,6 +14,7 @@ export interface Store {
   close(): void
   readonly home: string
   projects: ProjectRepo
+  projectChat: ProjectChatRepo
   scanRoots: ScanRootRepo
   presets: PresetRepo
   tasks: TaskRepo
@@ -32,6 +33,7 @@ export function openStore(options: StoreOptions = {}): Store {
     home,
     close: () => db.close(),
     projects: createProjectRepo(db),
+    projectChat: createProjectChatRepo(db),
     scanRoots: createScanRootRepo(db),
     presets: createPresetRepo(db),
     tasks: createTaskRepo(db),

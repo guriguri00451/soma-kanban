@@ -18,6 +18,7 @@ import {
 import { SECURITY_HEADERS } from './security/headers.js'
 import { loadStaticFile } from './security/static.js'
 import type { AppServices } from '../services.js'
+import { DEV_PROBE_HEADER, type DevProxyProbe } from '../dev-proxy-probe.js'
 import { registerRoutes } from './routes/index.js'
 
 export interface AppEnv {
@@ -41,6 +42,8 @@ export interface AppOptions {
   auth?: AuthContext
   /** 省略時は API ルートを足さない（認証まわりだけを試すテスト用） */
   services?: AppServices
+  /** dev のときだけ。画面オリジンの proxy がこのサーバに届くかを確かめる目印を受け取る */
+  devProxyProbe?: DevProxyProbe
 }
 
 // 認証なしで通してよい API はここだけ（既定は拒否）。追加するときは必ずレビューを通すこと。
@@ -57,7 +60,8 @@ function errorResponse(c: Context, status: 400 | 413 | 401 | 403 | 404 | 500, co
 const HOOK_PATH_PATTERN = /^\/api\/hooks\/[A-Za-z0-9_-]+$/
 
 // 親（coordinator）の AI が、自分のセッションの hook トークンで子を操作するための経路。
-// マスタートークンをエージェントに渡さずに済むよう、この 4 つだけに限って hook トークンを通す。
+// マスタートークンをエージェントに渡さずに済むよう、ここに挙げたものだけに限って hook トークンを通す。
+// 計画欄（/plan）は親が自分の概要に計画を書くため。概要全体を変えられる PATCH /api/tasks/:id は通さない
 // 「その hook トークンのセッションが :parentId 自身のものか」はルート側（authorizeParent）で必ず確かめる
 const ID_SEGMENT = '[A-Za-z0-9_-]+'
 const ORCHESTRATION_HOOK_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
@@ -65,6 +69,8 @@ const ORCHESTRATION_HOOK_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp
   { method: 'GET', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/children$`) },
   { method: 'POST', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/children/${ID_SEGMENT}/feedback$`) },
   { method: 'POST', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/orchestration/merge$`) },
+  { method: 'GET', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/plan$`) },
+  { method: 'PUT', pattern: new RegExp(`^/api/tasks/${ID_SEGMENT}/plan$`) },
 ]
 
 function isHookTokenRoute(method: string, pathname: string): boolean {
@@ -102,6 +108,15 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     await next()
     applySecurityHeaders(c)
   })
+
+  // 目印を覚えるだけで応答は変えない（この後の Host 検証・認証でいつも通り扱われる）
+  const { devProxyProbe } = options
+  if (devProxyProbe) {
+    app.use('*', async (c, next) => {
+      devProxyProbe.observe(new URL(c.req.url).pathname, c.req.header(DEV_PROBE_HEADER))
+      await next()
+    })
+  }
 
   // 認証より先に Host / Origin を検証する（DNS rebinding・CSRF 対策）
   app.use('*', async (c, next) => {

@@ -1,8 +1,8 @@
 import type {
-  ChildTaskStatus, CreateChildTaskRequest, ListChildTasksResponse, MergeChildOutcome, MergeChildrenResponse,
-  OrchestrationState, SendChildFeedbackResponse, Task,
+  ChildTaskStatus, CreateChildTaskRequest, GetTaskPlanResponse, ListChildTasksResponse, MergeChildOutcome, MergeChildrenResponse,
+  OrchestrationSettings, OrchestrationState, SendChildFeedbackResponse, Task, TaskRole, UpdateTaskPlanResponse,
 } from '@soma-kanban/shared'
-import { isValidWorkName } from '@soma-kanban/shared'
+import { isValidWorkName, PlanSectionError, readPlanSection, writePlanSection } from '@soma-kanban/shared'
 import { GitError, taskBranchName, type IntegrationService, type WorktreeService } from '../git/index.js'
 import type { Store } from '../store/index.js'
 import { SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming } from './launch.js'
@@ -19,6 +19,8 @@ const MAX_FEEDBACK_CHARS = 4000
 const MAX_BRIEF_CHARS = 4000
 const LIVE_STATUSES: readonly string[] = ['starting', 'running', 'waiting']
 const NON_MERGEABLE_STATES: readonly OrchestrationState[] = ['merged', 'failed']
+/** 概要（description）の上限。PATCH /api/tasks/:id と同じ値にして、計画を書いた概要を人が保存できなくなるのを防ぐ */
+export const MAX_DESCRIPTION_CHARS = 10_000
 
 export type OrchestrationErrorKind = 'bad_request' | 'forbidden' | 'not_found' | 'conflict' | 'git_error' | 'session_not_running'
 
@@ -43,6 +45,8 @@ export interface OrchestrationOptions {
   /** 差し戻し・指示の送信後に呼ぶ（WS の入力と同じく StatusEngine.noteUserInput） */
   noteUserInput?: (sessionId: string) => void
   launchTiming?: LaunchTiming
+  /** 役割ごとのモデル指定の取得元。無ければ指定なし（プリセットのまま） */
+  orchestrationSettings?: { get(): Promise<OrchestrationSettings> }
 }
 
 export class OrchestrationService {
@@ -93,7 +97,7 @@ export class OrchestrationService {
       let current = task
       if (input.createWorktree ?? true) {
         try {
-          const worktree = await worktrees.create({ projectPath: project.path, projectName: project.name, branch: taskBranchName(input.title, task.id) })
+          const worktree = await worktrees.create({ projectPath: project.path, projectName: project.name, branch: taskBranchName(input.title, task.id), sharedFiles: project.sharedFiles })
           current = store.tasks.update(task.id, { branch: worktree.branch, worktreePath: worktree.worktreePath }) ?? task
         } catch (error) {
           store.tasks.delete(task.id)
@@ -101,7 +105,7 @@ export class OrchestrationService {
         }
       }
       if (input.presetId === undefined) return current
-      return await this.launchChild(current, input.presetId)
+      return await this.launchChild(current, input.presetId, input.role)
     } finally {
       release?.()
     }
@@ -116,6 +120,24 @@ export class OrchestrationService {
       return { task, ...(latestSession && { latestSession }), ...(outputTail !== undefined && outputTail !== '' && { outputTail }) }
     })
     return { parent: this.syncParentState(parent), children }
+  }
+
+  /** 親の計画欄。人が編集ダイアログで直した内容も、ここから読めば反映される */
+  readPlan(parentId: string): GetTaskPlanResponse {
+    const parent = this.requireParent(parentId)
+    return { plan: withPlanErrors(() => readPlanSection(parent.description)) }
+  }
+
+  /** 概要のうち計画欄だけを書き換える。依頼文や人のメモ（目印の外）は変えない */
+  writePlan(parentId: string, plan: string): UpdateTaskPlanResponse {
+    const parent = this.requireParent(parentId)
+    const description = withPlanErrors(() => writePlanSection(parent.description, plan))
+    if (description.length > MAX_DESCRIPTION_CHARS) {
+      throw new OrchestrationError('bad_request', `計画を書き込むと概要が ${MAX_DESCRIPTION_CHARS} 文字を超えます。計画を短くしてください`)
+    }
+    const task = this.options.store.tasks.update(parentId, { description })
+    if (!task) throw new OrchestrationError('not_found', '親タスクが見つかりません')
+    return { task, plan: plan.trim() }
   }
 
   async sendFeedback(parentId: string, childId: string, message: string): Promise<SendChildFeedbackResponse> {
@@ -136,7 +158,7 @@ export class OrchestrationService {
       }
       const release = this.reserveSlot(parentId, child.id)
       try {
-        sessionId = await this.startReady(child.id, presetId)
+        sessionId = await this.startReady(child.id, presetId, child.role)
       } finally {
         release()
       }
@@ -249,11 +271,11 @@ export class OrchestrationService {
     return parent
   }
 
-  private async launchChild(child: Task, presetId: string): Promise<Task> {
+  private async launchChild(child: Task, presetId: string, role: TaskRole): Promise<Task> {
     const { store, sessions, noteUserInput } = this.options
     let sessionId: string
     try {
-      sessionId = await this.startReady(child.id, presetId)
+      sessionId = await this.startReady(child.id, presetId, role)
     } catch (error) {
       store.tasks.update(child.id, { orchestrationState: 'failed' })
       throw error
@@ -264,9 +286,14 @@ export class OrchestrationService {
     return store.tasks.update(child.id, { orchestrationState: 'running' }) ?? child
   }
 
-  private async startReady(taskId: string, presetId: string): Promise<string> {
+  private async startReady(taskId: string, presetId: string, role: TaskRole | undefined): Promise<string> {
+    // 設定が読めなくてもモデル指定なしで起動できるので、起動自体は止めない
+    const settings = await this.options.orchestrationSettings?.get().catch(() => undefined)
+    // 枠に設定されたプリセットを実際に選んだときだけ当てる。親が別のプリセットを選んだ場合に、枠のモデルで上書きしない（auto-run と同じ規則）
+    const slot = role === 'worker' || role === 'investigator' ? role : undefined
+    const model = slot !== undefined && settings?.presets[slot] === presetId ? settings.models?.[slot] : undefined
     try {
-      return (await startSessionAndWaitUntilReady(this.options.sessions, { taskId, presetId }, this.options.launchTiming)).id
+      return (await startSessionAndWaitUntilReady(this.options.sessions, { taskId, presetId, ...(model && { model }) }, this.options.launchTiming)).id
     } catch (error) {
       if (error instanceof SessionLaunchError) throw new OrchestrationError('session_not_running', LAUNCH_FAILURES[error.failure])
       throw new OrchestrationError('session_not_running', LAUNCH_FAILURES.start_failed)
@@ -277,4 +304,14 @@ export class OrchestrationService {
 function firstLine(error: unknown): string {
   const source = error instanceof GitError ? error.stderr.trim() || error.message : error instanceof Error ? error.message : String(error)
   return (source.split('\n').find((line) => line.trim() !== '') ?? 'unknown error').replace(/(?<![\w.-])\/[^\s'"`:]*/g, '<path>').slice(0, 300)
+}
+
+/** 目印が壊れているのは人に直してもらう状態なので conflict、計画の本文に目印があるのは呼び出し側の誤りなので bad_request */
+function withPlanErrors<T>(work: () => T): T {
+  try {
+    return work()
+  } catch (error) {
+    if (!(error instanceof PlanSectionError)) throw error
+    throw new OrchestrationError(error.reason === 'broken_markers' ? 'conflict' : 'bad_request', error.message)
+  }
 }

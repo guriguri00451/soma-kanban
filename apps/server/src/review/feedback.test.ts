@@ -367,3 +367,62 @@ describe('text sent to the terminal', () => {
     expect(text).not.toContain('動画の')
   })
 })
+
+describe('FeedbackService.sendText', () => {
+  it('sends the instruction with exactly one trailing carriage return and records it', async () => {
+    const session = addSession('running')
+    const { instruction } = await service.sendText(taskId, 'ボタンを大きく')
+
+    expect(write.mock.calls).toEqual([[session.id, 'レビュー指摘: ボタンを大きく\r']])
+    expect(store.annotations.listSentByTask(taskId)).toEqual([instruction])
+    expect(instruction).not.toHaveProperty('mediaId')
+  })
+
+  it('works for a task without any media and moves the card to in_progress', async () => {
+    const bare = store.tasks.create({ projectId, title: 'no media' }).id
+    taskId = bare
+    store.tasks.move(bare, 'review', 0, { manual: true })
+    addSession('running')
+    await service.sendText(bare, '直して')
+
+    expect(store.tasks.get(bare)?.column).toBe('in_progress')
+    expect(moves).toHaveLength(1)
+  })
+
+  it('strips control and format characters like the image feedback does', async () => {
+    addSession('running')
+    await service.sendText(taskId, 'a\x1b[31m\r\nrm -rf /\r\x00b\x9bc\x7fd\te\u202E\u200B\uFEFF\u2028f')
+
+    expect(write.mock.calls[0]![1]).toBe('レビュー指摘: a[31m rm -rf / bcde f\r')
+  })
+
+  it('truncates to 2000 characters without splitting a surrogate pair', async () => {
+    addSession('running')
+    await service.sendText(taskId, '😀'.repeat(2500))
+
+    expect(write.mock.calls[0]![1]).toBe(`レビュー指摘: ${'😀'.repeat(2000)}\r`)
+  })
+
+  it.each([[''], ['   '], ['\u3000\n'], ['\x1b\x07\r\n'], ['\u200B\uFEFF']])('rejects a blank instruction (%j) without sending or recording', async (comment) => {
+    addSession('running')
+    await expect(service.sendText(taskId, comment)).rejects.toMatchObject({ code: 'bad_request' })
+
+    expect(write).not.toHaveBeenCalled()
+    expect(store.annotations.listSentByTask(taskId)).toEqual([])
+  })
+
+  it('throws not_found for an unknown task', async () => {
+    await expect(service.sendText('nope', 'x')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('records nothing and leaves the card when writing to the session fails', async () => {
+    write.mockImplementation(() => { throw new Error('pty closed at /secret/path') })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    addSession('running')
+    const error = await service.sendText(taskId, 'x').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: 'session_not_running', message: 'セッションへ送信できませんでした' })
+    expect(store.annotations.listSentByTask(taskId)).toEqual([])
+    expect(store.tasks.get(taskId)?.column).toBe('todo')
+  })
+})

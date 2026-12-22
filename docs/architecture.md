@@ -95,6 +95,8 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
 ## Worktree
 - 作成先: `<project>/../.soma-worktrees/<project>/<branch>`（リポジトリ内に作るとツールが誤検知しやすいため外に置く）
 - タスクがDoneになったら削除を提案する。勝手には消さない
+- 共有するファイル（`Project.sharedFiles`、既定 `['.env']`）: 新しく作る worktree にだけ、メインのチェックアウトの通常ファイルへの symlink を作る。外を指すもの・worktree に同名があるものは作らない。worktree を消してもリンクが消えるだけで元は残る
+- 共有リンクは未追跡のまま置く（exclude には書かない）。削除前の確認では「symlink で、リンク先がメインの同じ相対パスの実パスと一致する」未追跡だけを除いて判定し、`remove` はそれを外してから `git worktree remove` する。今の `sharedFiles` に依存しないので設定から外したパスの古いリンクも消せ、通常ファイルへの置き換えや別の場所を指すリンクは未追跡として拒否する
 
 ## セキュリティ
 - `127.0.0.1` のみでbindする。`Host`（`127.0.0.1:<port>` / `localhost:<port>`）と `Origin` を認証より先に検証する（DNS rebinding・CSRF対策）。CORSは許可しない
@@ -102,8 +104,8 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
 - 資格情報は3種類（＋hook専用）。すべて `Authorization: Bearer` で送る（クエリ・Cookieは見ない）
   1. **マスタートークン**: 起動ごとに生成。テスト用。ブラウザにも、エージェントの子プロセスにも渡さず、どこにも表示しない
   - **hook専用トークン**: セッションごとに発行し（`HookTokenRegistry`、サーバにはSHA-256ダイジェストだけ保持）、`SOMA_KANBAN_TOKEN` として渡す。通るのは `POST /api/hooks/*` のみ。ハンドラは本文の `sessionId` との一致を `isHookRequestForSession` で確認する
-  2. **起動コード**: 1回限り・120秒で失効。ブラウザを開くURLのフラグメント `http://127.0.0.1:<port>/#code=<code>` に入れる。フラグメントはサーバにも `Referer` にも送られない（アクセスログに残らない）が、ブラウザの履歴・セッション復元には残るため、web側は読んだ直後に `history.replaceState` で消す
-  3. **セッショントークン**: `POST /api/auth/exchange`（認証不要）で起動コードと交換して得る。サーバのメモリにのみ保持し、再起動で全て失効する。ブラウザは `localStorage`（オリジン＝ポートごとに分離される）に保存する
+  2. **起動コード**: 1回限り・120秒で失効。ブラウザを開くURLのフラグメント `http://127.0.0.1:<port>/#code=<code>` に入れる。フラグメントはサーバにも `Referer` にも送られない（アクセスログに残らない）が、ブラウザの履歴・セッション復元には残るため、web側は読んだ直後に `history.replaceState` で消す。dev では Vite の画面（`5173`）を開くが、そのポートを別のプロセスが先に取っていると起動コードがそこへ渡るため、乱数入りの探り（`/api/dev-probe`、応答はいつも通り 401）が proxy 経由でサーバ自身に届いたときだけ URL を表示・オープンする
+  3. **セッショントークン**: `POST /api/auth/exchange`（認証不要）で起動コードと交換して得る。サーバはダイジェストだけをメモリに保持し、本番（`NODE_ENV=production`）では保存しないので再起動で全て失効する。dev（ルートの `npm run dev`）だけは、`tsx watch` の再起動をまたぐためダイジェストと期限（12 時間）を `<home>/dev-auth/state.json`（0600）に保存し、`npm run dev` をやり直すと（run ID が変わり）全て捨てる。同じ run の再起動ではブラウザを開き直さない。ブラウザは `localStorage`（オリジン＝ポートごとに分離される）に保存する
 - **WS**: ブラウザのWebSocketはヘッダを付けられないため、`POST /api/auth/ws-ticket` で1回限り・30秒のチケットを発行し、接続時に `?ticket=` で渡す。アップグレード時は `Host`・`Origin`（必須）・チケットを検証する
 - **既定拒否**: `/api/*` はBearer必須で、認証なしで通すのは `PUBLIC_API_PATHS`（`/api/auth/exchange` のみ）と静的ファイルの `GET`/`HEAD` だけ。APIは必ず `/api` の下に作る。`/API`・`//api`・`%2f` などの表記ゆれも API として扱う
 - 本文サイズは認証より前に制限する（`/api/auth/exchange` は1KB、その他は25MB。超えたら413）

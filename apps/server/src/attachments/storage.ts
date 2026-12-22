@@ -40,13 +40,7 @@ export class AttachmentStorage {
   }
 
   async save(input: { taskId: string; fileName: string; content: Buffer }): Promise<TaskAttachment> {
-    if (input.content.length === 0) throw new AttachmentRejectedError('empty')
-    if (input.content.length > MAX_ATTACHMENT_BYTES) throw new AttachmentRejectedError('too-large')
-    // クライアント申告の Content-Type や拡張子は信用せず、先頭バイトで判定する
-    const sniffed = sniffMediaType(input.content.subarray(0, 32))
-    const mime = ATTACHMENT_MIME_TYPES.find((allowed) => allowed === sniffed?.contentType)
-    if (!mime) throw new AttachmentRejectedError('unsupported-type')
-
+    const mime = checkImage(input.content)
     const id = randomUUID()
     const dir = this.taskDir(input.taskId)
     await fsp.mkdir(dir, { recursive: true, mode: DIR_MODE })
@@ -64,14 +58,58 @@ export class AttachmentStorage {
     }
   }
 
-  filePath(attachment: Pick<TaskAttachment, 'id' | 'taskId' | 'mime'>): string {
+  /** 表示・受け渡しに使う画像。赤ペンで置き換えていればそちら */
+  filePath(attachment: Pick<TaskAttachment, 'id' | 'taskId' | 'mime' | 'edited'>): string {
+    return attachment.edited ? this.editedFilePath(attachment.taskId, attachment.id, attachment.edited.mime) : this.originalFilePath(attachment)
+  }
+
+  originalFilePath(attachment: Pick<TaskAttachment, 'id' | 'taskId' | 'mime'>): string {
     return path.join(this.taskDir(attachment.taskId), `${attachment.id}${EXTENSION_BY_MIME[attachment.mime]}`)
+  }
+
+  private editedFilePath(taskId: string, attachmentId: string, mime: AttachmentMime): string {
+    return path.join(this.taskDir(taskId), `${attachmentId}-edited${EXTENSION_BY_MIME[mime]}`)
+  }
+
+  /** 赤ペン後の画像で置き換える。元画像は残す。再編集は前の編集後を上書きする */
+  async saveEdited(attachmentId: string, content: Buffer): Promise<TaskAttachment | undefined> {
+    const mime = checkImage(content)
+    const before = this.store.attachments.get(attachmentId)
+    if (!before) return undefined
+    const destination = this.editedFilePath(before.taskId, before.id, mime)
+    // 一時ファイル → rename で差し替え、読み手が書きかけの画像を見ないようにする
+    const temporary = `${destination}.${randomUUID()}.tmp`
+    await fsp.writeFile(temporary, content, { flag: 'wx', mode: FILE_MODE })
+    try {
+      await fsp.rename(temporary, destination)
+    } catch (error) {
+      await fsp.rm(temporary, { force: true })
+      throw error
+    }
+    const after = this.store.attachments.setEdited(attachmentId, { mime, sizeBytes: content.length })
+    if (!after) {
+      // 書いている間に添付が消された。残すと孤児になる
+      await fsp.rm(destination, { force: true })
+      return undefined
+    }
+    if (before.edited && before.edited.mime !== mime) await fsp.rm(this.filePath(before), { force: true })
+    return after
+  }
+
+  /** 元画像に戻す。DB を先に戻すので、途中で失敗しても「編集後のファイルが無いのに編集済み」にはならない */
+  async revertEdited(attachmentId: string): Promise<TaskAttachment | undefined> {
+    const before = this.store.attachments.get(attachmentId)
+    if (!before) return undefined
+    const after = this.store.attachments.clearEdited(attachmentId)
+    if (before.edited) await fsp.rm(this.filePath(before), { force: true })
+    return after
   }
 
   async remove(attachmentId: string): Promise<boolean> {
     const attachment = this.store.attachments.get(attachmentId)
     if (!attachment) return false
-    await fsp.rm(this.filePath(attachment), { force: true })
+    await fsp.rm(this.originalFilePath(attachment), { force: true })
+    if (attachment.edited) await fsp.rm(this.filePath(attachment), { force: true })
     return this.store.attachments.delete(attachmentId)
   }
 
@@ -80,6 +118,16 @@ export class AttachmentStorage {
     await fsp.rm(this.taskDir(taskId), { recursive: true, force: true })
     this.store.attachments.deleteByTask(taskId)
   }
+}
+
+/** クライアント申告の Content-Type や拡張子は信用せず、先頭バイトで判定する */
+function checkImage(content: Buffer): AttachmentMime {
+  if (content.length === 0) throw new AttachmentRejectedError('empty')
+  if (content.length > MAX_ATTACHMENT_BYTES) throw new AttachmentRejectedError('too-large')
+  const sniffed = sniffMediaType(content.subarray(0, 32))
+  const mime = ATTACHMENT_MIME_TYPES.find((allowed) => allowed === sniffed?.contentType)
+  if (!mime) throw new AttachmentRejectedError('unsupported-type')
+  return mime
 }
 
 function sanitizeFileName(fileName: string): string {

@@ -115,4 +115,53 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_tasks_parent ON tasks(parent_id);
     `,
   },
+  {
+    version: 5,
+    // seq は並び順用。1 回の送信の 2 件は created_at が同じになりうる
+    sql: `
+      CREATE TABLE project_chat_entries (
+        seq INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+        content TEXT NOT NULL,
+        drafts TEXT,
+        usage TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_project_chat_entries_project ON project_chat_entries(project_id);
+    `,
+  },
+  {
+    version: 6,
+    sql: `ALTER TABLE projects ADD COLUMN finish_mode TEXT NOT NULL DEFAULT 'pr' CHECK (finish_mode IN ('pr','merge'));`,
+  },
+  {
+    version: 7,
+    // 文章だけの差し戻し。annotations は media_id・rendered_path が NOT NULL なので、作り直さず別の表にする
+    sql: `
+      CREATE TABLE task_instructions (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        comment TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_task_instructions_task ON task_instructions(task_id);
+    `,
+  },
+  {
+    version: 8,
+    // JSON 配列の文字列。既存プロジェクトにも .env だけを配る（人間の決定: 既定は .env のみ）
+    sql: `ALTER TABLE projects ADD COLUMN shared_files TEXT NOT NULL DEFAULT '[".env"]';`,
+  },
+  {
+    version: 9,
+    // 赤ペンで置き換えた画像。edited_mime が NULL なら未編集。revision は元に戻しても戻さない（コピー名の重複を避ける）
+    sql: `
+      ALTER TABLE task_attachments ADD COLUMN edited_mime TEXT CHECK (edited_mime IN ('image/png','image/jpeg'));
+      ALTER TABLE task_attachments ADD COLUMN edited_size_bytes INTEGER;
+      ALTER TABLE task_attachments ADD COLUMN edited_at TEXT;
+      ALTER TABLE task_attachments ADD COLUMN edited_revision INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ]

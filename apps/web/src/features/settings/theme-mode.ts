@@ -1,4 +1,4 @@
-export const THEME_MODES = ['system', 'light', 'dark'] as const
+export const THEME_MODES = ['system', 'light', 'dark', 'sfc'] as const
 export type ThemeMode = (typeof THEME_MODES)[number]
 
 export const THEME_MODE_STORAGE_KEY = 'soma-kanban:theme-mode'

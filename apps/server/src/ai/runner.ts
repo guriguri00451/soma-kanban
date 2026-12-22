@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { basename, isAbsolute } from 'node:path'
-import type { AgentPreset } from '@soma-kanban/shared'
+import { isTokenUsage, type AgentPreset, type TokenUsage } from '@soma-kanban/shared'
 import { killProcessGroup, resolveExecutable } from '../sessions/pty.js'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
@@ -12,8 +12,14 @@ export interface RunAgentInput {
   prompt: string
 }
 
+export interface RunAgentResult {
+  text: string
+  /** CLI が usage を返さないときは無い */
+  usage?: TokenUsage
+}
+
 /** 他モジュールがモックできるよう、実行器は関数型で公開する */
-export type RunAgent = (input: RunAgentInput) => Promise<string>
+export type RunAgent = (input: RunAgentInput) => Promise<RunAgentResult>
 
 export interface RunnerLimits {
   timeoutMs?: number
@@ -48,6 +54,8 @@ export function buildArgs(commandName: string): string[] | undefined {
     case 'claude':
       return [
         '-p',
+        // usage（トークン使用量）は text 出力には含まれない
+        '--output-format', 'json',
         // cwd のリポジトリの .claude/settings.json の hooks を -p で走らせない・Read をリポジトリ内に閉じる・MCP を使わない
         '--restricted',
         '--strict-mcp-config',
@@ -61,6 +69,37 @@ export function buildArgs(commandName: string): string[] | undefined {
     default:
       return undefined
   }
+}
+
+function parseUsage(value: unknown): TokenUsage | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const raw = value as Record<string, unknown>
+  const usage = {
+    inputTokens: raw.input_tokens,
+    outputTokens: raw.output_tokens,
+    // キャッシュを使わなかった回に項目ごと省かれても、使用量全体を「不明」にしない
+    cacheReadTokens: raw.cache_read_input_tokens ?? 0,
+    cacheCreationTokens: raw.cache_creation_input_tokens ?? 0,
+  }
+  return isTokenUsage(usage) ? usage : undefined
+}
+
+/** `claude -p --output-format json` の出力（type: "result" のオブジェクト 1 つ）を読む。形が違うときは生の出力を流さず失敗にする */
+export function parseAgentOutput(stdout: string): RunAgentResult {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    throw new AgentRunError('AI の出力を読み取れませんでした')
+  }
+  const output = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as Record<string, unknown>
+  if (output.type !== 'result' || typeof output.result !== 'string') {
+    throw new AgentRunError('AI の出力を読み取れませんでした')
+  }
+  // 終了コード 0 でも、API エラーなどは is_error で返り、result にはエラー文が入る
+  if (output.is_error === true) throw new AgentRunError('AI コマンドが失敗しました')
+  const usage = parseUsage(output.usage)
+  return usage ? { text: output.result, usage } : { text: output.result }
 }
 
 /** 絶対パスか PATH 解決の素の名前だけ許可。cwd 基準の相対パスは、対象リポジトリ内の実行ファイルを起動しうるため拒否 */
@@ -91,7 +130,7 @@ export function createRunAgent(limits: RunnerLimits = {}): RunAgent {
       return Promise.reject(error)
     }
 
-    return new Promise<string>((resolve, reject) => {
+    const stdout = new Promise<string>((resolve, reject) => {
       // detached で新しいプロセスグループを作り、孫プロセスごと止められるようにする
       const child = spawn(file, args, {
         cwd,
@@ -149,6 +188,7 @@ export function createRunAgent(limits: RunnerLimits = {}): RunAgent {
       child.stdin.on('error', () => {})
       child.stdin.end(prompt)
     })
+    return stdout.then(parseAgentOutput)
   }
 }
 

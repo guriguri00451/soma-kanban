@@ -218,8 +218,9 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: var(--color-surface-sunken);
+    background: var(--window-sunken-bg);
     border-radius: var(--radius-lg);
+    box-shadow: var(--window-sunken-frame);
   }
 
   header {

@@ -8,25 +8,44 @@ import {
   type CreateTaskResponse,
   type ListTasksResponse,
   type MoveTaskResponse,
+  type Task,
   type TaskColumn,
   type UpdateTaskResponse,
 } from '@soma-kanban/shared'
 import { removeAttachmentCopies } from '../../attachments/workdir.js'
 import { taskBranchName, worktreeBaseDir } from '../../git/index.js'
+import { UncommittedChangesError, WorktreeStatusError } from '../../git/worktree.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
 import { stopTaskActivity } from './cleanup.js'
 import {
-  created, describeGitError, enumField, found, gitApiError, idField, noContent, nonNegativeIntField, optionalBooleanField,
-  optionalQueryId, optionalStringField, pathId, readJsonBody, stringField,
+  ApiRequestError, conflict, created, describeGitError, enumField, found, gitApiError, idField, noContent, nonNegativeIntField,
+  optionalBooleanField, optionalQueryId, optionalStringField, pathId, readJsonBody, stringField,
 } from './validate.js'
 
 const MAX_TITLE_LENGTH = 200
 const MAX_DESCRIPTION_LENGTH = 10_000
 const COLUMN_IDS: readonly TaskColumn[] = COLUMNS.map((column) => column.id)
 
+export const DELETE_ERROR_MESSAGES = {
+  in_progress: 'このタスクは削除中です',
+  uncommitted: '未コミットの変更があるため、タスクを削除しませんでした',
+  uncommitted_after_stop: '停止後に未コミットの変更が見つかったため、worktree とタスクは削除していません（セッションは停止しました）',
+  stop_failed: '実行中の処理を停止できなかったため、worktree とタスクは削除していません',
+  remove_failed: 'worktree を削除できないためタスクを削除しませんでした',
+} as const
+
+// git の出力は絶対パスを含み得るので、確認で残した理由は固定文言にする
+export const CLEANUP_SKIP_REASONS = {
+  dirty: '未コミットの変更か未追跡のファイルがあるため残しました',
+  statusUnknown: 'worktree の状態を確認できないため残しました',
+  removeFailed: 'worktree を削除できないため残しました',
+} as const
+
+interface WorktreeTarget { projectPath: string; worktreePath: string }
+
 export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): void {
-  const { store, events, worktrees, autoRun, attachments } = services
+  const { store, events, worktrees, sessions, play, autoRun, attachments } = services
 
   app.get(API_PATHS.tasks, (c) => {
     const projectId = optionalQueryId(c, 'projectId')
@@ -50,6 +69,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
         projectPath: project.path,
         projectName: project.name,
         branch: taskBranchName(title, task.id),
+        sharedFiles: project.sharedFiles,
       })
       const updated = store.tasks.update(task.id, { branch: worktree.branch, worktreePath: worktree.worktreePath })
       return created(c, { task: found(updated, 'タスク') } satisfies CreateTaskResponse)
@@ -84,35 +104,80 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
 
   app.delete(API_PATHS.task(':id'), async (c) => {
     const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
-    // タスクを消すと worktree の場所を辿れなくなるので、先に worktree を消す。
-    // dirty なら作業を失うため、タスクごと削除を拒否する（セッションも止めない）
-    if (task.worktreePath !== undefined) await removeWorktreeBeforeTaskDelete(task)
-    await stopTaskActivity(services, task.id)
+    // 最初の await より前に塞ぐ。確認や停止の合間に起動されると、消す worktree でエージェントが動く
+    const unblockStarts = sessions.blockStarts(task.id)
+    if (!unblockStarts) throw conflict(DELETE_ERROR_MESSAGES.in_progress)
+    try {
+      await deleteTask(task)
+    } finally {
+      unblockStarts()
+    }
+    return noContent(c)
+  })
+
+  async function deleteTask(task: Task): Promise<void> {
+    // dirty なら作業を失うため、何も止めず何も消さずに拒否する
+    const removable = await checkWorktree(await findWorktreeTarget(task), task, DELETE_ERROR_MESSAGES.uncommitted)
+    await stopBeforeDelete(task.id)
+    if (removable) await removeStoppedWorktree(removable, task)
     // worktree と同じ流れで、DB 行より先にファイルを消す（先に DB を消すとディレクトリを辿れず孤児になる）
     await removeAttachmentCopies(task.worktreePath ?? store.projects.get(task.projectId)?.path, store.attachments.list(task.id))
     await attachments.removeAllForTask(task.id)
     store.tasks.delete(task.id)
-    return noContent(c)
-  })
+  }
 
-  async function removeWorktreeBeforeTaskDelete(task: { id: string; projectId: string; worktreePath?: string; branch?: string }): Promise<void> {
-    const worktreePath = task.worktreePath!
+  async function findWorktreeTarget(task: Task): Promise<WorktreeTarget | undefined> {
+    const { worktreePath } = task
     const project = store.projects.get(task.projectId)
+    if (worktreePath === undefined || !project) return undefined
     const isAlreadyGone = await fs.lstat(worktreePath).then(() => false, () => true)
-    if (!project || isAlreadyGone) return
+    return isAlreadyGone ? undefined : { projectPath: project.path, worktreePath }
+  }
+
+  /** 消してよい worktree を返す。管理外のパスは触れないので、削除を止めずに残して undefined */
+  async function checkWorktree(target: WorktreeTarget | undefined, task: Task, dirtyMessage: string): Promise<WorktreeTarget | undefined> {
+    if (!target) return undefined
     try {
-      await worktrees.remove({ projectPath: project.path, worktreePath })
+      await worktrees.assertClean(target)
+      return target
     } catch (error) {
-      // 管理外のパスは触れないので、削除を止めずに残す（RangeError は assertInsideBaseDir の拒否）
-      if (error instanceof RangeError) {
-        console.warn(`task ${task.id} deleted; worktree outside managed dir left in place: ${worktreePath} (${task.branch ?? 'no branch'})`)
-        return
-      }
-      throw gitApiError('worktree を削除できないためタスクを削除しませんでした', error)
+      return leaveUnmanagedOrThrow(error, target, task, dirtyMessage)
     }
   }
 
-  // 一括削除は戻せないので、Done だけを対象にし、dirty な worktree は git 側の拒否に任せて残す
+  async function removeStoppedWorktree(target: WorktreeTarget, task: Task): Promise<void> {
+    // 停止の途中でエージェントが書いた可能性があるので、消す直前にもう一度確かめる
+    if (!await checkWorktree(target, task, DELETE_ERROR_MESSAGES.uncommitted_after_stop)) return
+    try {
+      await worktrees.remove(target)
+    } catch (error) {
+      leaveUnmanagedOrThrow(error, target, task, DELETE_ERROR_MESSAGES.uncommitted_after_stop)
+    }
+  }
+
+  function leaveUnmanagedOrThrow(error: unknown, target: WorktreeTarget, task: Task, dirtyMessage: string): undefined {
+    // RangeError は assertInsideBaseDir の拒否
+    if (error instanceof RangeError) {
+      console.warn(`task ${task.id} deleted; worktree outside managed dir left in place: ${target.worktreePath} (${task.branch ?? 'no branch'})`)
+      return undefined
+    }
+    if (error instanceof UncommittedChangesError) throw new ApiRequestError(422, 'git_error', dirtyMessage)
+    // git の出力は絶対パスを含むので、応答は固定文言にしてログにだけ残す
+    console.error(`[tasks] could not remove worktree of ${task.id}: ${describeGitError(error)}`)
+    throw new ApiRequestError(422, 'git_error', DELETE_ERROR_MESSAGES.remove_failed)
+  }
+
+  async function stopBeforeDelete(taskId: string): Promise<void> {
+    try {
+      await sessions.stopTaskSessions(taskId)
+      if (play.get(taskId).status !== 'stopped') await play.stop(taskId)
+    } catch (error) {
+      console.error(`[tasks] could not stop activity of ${taskId}:`, error instanceof Error ? error.name : 'unknown error')
+      throw conflict(DELETE_ERROR_MESSAGES.stop_failed)
+    }
+  }
+
+  // 一括削除は戻せないので、Done だけを対象にし、dirty や状態を確認できない worktree は worktrees.remove の確認で残す
   app.post(API_PATHS.worktreesCleanup, async (c) => {
     const body = await readJsonBody(c)
     const projectId = optionalStringField(body, 'projectId', { min: 1, max: 200 })
@@ -130,7 +195,7 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
       try {
         await worktrees.remove({ projectPath: project.path, worktreePath })
       } catch (error) {
-        response.skipped.push({ taskId: task.id, worktreePath, reason: describeGitError(error) })
+        response.skipped.push({ taskId: task.id, worktreePath, reason: cleanupSkipReason(error, worktreePath) })
         continue
       }
       // 削除に成功してから止める。dirty で残す worktree のセッションを巻き添えにしない
@@ -159,11 +224,19 @@ export function registerTaskRoutes(app: Hono<AppEnv>, services: AppServices): vo
           await worktrees.remove({ projectPath: project.path, worktreePath: entry.path })
           response.orphans.removed.push(entry.path)
         } catch (error) {
-          response.orphans.skipped.push({ worktreePath: entry.path, reason: describeGitError(error) })
+          response.orphans.skipped.push({ worktreePath: entry.path, reason: cleanupSkipReason(error, entry.path) })
         }
       }
     }
   }
+}
+
+function cleanupSkipReason(error: unknown, worktreePath: string): string {
+  if (error instanceof UncommittedChangesError) return CLEANUP_SKIP_REASONS.dirty
+  if (error instanceof WorktreeStatusError) return CLEANUP_SKIP_REASONS.statusUnknown
+  // stderr には lock の理由など任意の文字列が入るので、応答には出さずログにだけ残す
+  console.error(`[tasks] cleanup could not remove worktree ${worktreePath}: ${describeGitError(error)}`)
+  return CLEANUP_SKIP_REASONS.removeFailed
 }
 
 const realPathOrSelf = (target: string): Promise<string> => fs.realpath(target).catch(() => path.resolve(target))

@@ -1,4 +1,4 @@
-import { PTY_SIZE_MAX, PTY_SIZE_MIN } from './constants.js'
+import { PTY_SIZE_MAX, PTY_SIZE_MIN, TASK_PROGRESS_MAX_LENGTH } from './constants.js'
 import type { Media, Session, TaskColumn } from './models.js'
 import type { PlayState } from './api.js'
 
@@ -10,6 +10,15 @@ export type ServerMessage =
   | { type: 'pty:data'; sessionId: string; data: string }
   | { type: 'session:status'; session: Session }
   | { type: 'task:moved'; taskId: string; column: TaskColumn; order: number }
+  | {
+      type: 'task:progress'
+      taskId: string
+      line: string
+      /** 一行の出どころのセッション。承認ボタンの送信先と一致するときだけ承認に使える */
+      sessionId?: string
+      /** 末尾が許可ダイアログ（質問行 + 番号付き選択肢の「1. Yes」）と確認できたとき true */
+      permission?: boolean
+    }
   | { type: 'media:added'; media: Media }
   | { type: 'play:state'; play: PlayState }
   | { type: 'notify'; title: string; body: string; level: NotifyLevel; taskId?: string }
@@ -30,6 +39,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string'
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const isOptional = (value: unknown, check: (v: unknown) => boolean): boolean =>
   value === undefined || check(value)
 const isNonNegativeInt = (value: unknown): boolean =>
@@ -91,6 +101,15 @@ export function isServerMessage(value: unknown): value is ServerMessage {
     case 'task:moved':
       return (
         isString(value.taskId) && isOneOf(COLUMN_IDS)(value.column) && isNonNegativeInt(value.order)
+      )
+    case 'task:progress':
+      // 空文字は「進捗なし」のクリアとして有効
+      return (
+        isString(value.taskId) &&
+        isString(value.line) &&
+        value.line.length <= TASK_PROGRESS_MAX_LENGTH &&
+        isOptional(value.sessionId, isString) &&
+        isOptional(value.permission, isBoolean)
       )
     case 'media:added':
       return isMedia(value.media)

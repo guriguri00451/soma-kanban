@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import { APP_NAME, type Project } from '@soma-kanban/shared'
+  import type { ViewMode } from '../battle/view-mode'
   import { projectColor } from './project-color'
 
   interface Props {
@@ -9,11 +10,14 @@
     onSelectProject: (projectId: string | null) => void
     onCleanupWorktrees: () => void
     onOpenSettings: () => void
+    /** バトル画面では戦場のタブを画面側に持つので、ここのタブは隠す */
+    viewMode?: ViewMode
+    onToggleViewMode?: () => void
     /** 通知ベルなど、ヘッダー右側に足す部品 */
     actions?: Snippet
   }
 
-  let { projects, selectedProjectId, onSelectProject, onCleanupWorktrees, onOpenSettings, actions }: Props = $props()
+  let { projects, selectedProjectId, onSelectProject, onCleanupWorktrees, onOpenSettings, viewMode = 'kanban', onToggleViewMode, actions }: Props = $props()
 </script>
 
 <header class="bar">
@@ -22,10 +26,16 @@
   <div class="spacer"></div>
 
   {@render actions?.()}
+  {#if onToggleViewMode}
+    <button type="button" onclick={onToggleViewMode} aria-pressed={viewMode === 'battle'} data-testid="view-mode-toggle">
+      {viewMode === 'battle' ? '📋 カンバン' : '⚔ バトル'}
+    </button>
+  {/if}
   <button type="button" onclick={onCleanupWorktrees} title="Done のタスクの worktree を削除（ブランチは残る）">🧹 worktree 整理</button>
   <button type="button" onclick={onOpenSettings}>⚙ 設定</button>
 </header>
 
+{#if viewMode === 'kanban'}
 <nav class="tabs" aria-label="プロジェクト">
   <div role="tablist" class="tablist">
     <button
@@ -51,6 +61,7 @@
     {/each}
   </div>
 </nav>
+{/if}
 
 <style>
   .bar {
@@ -58,7 +69,7 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
-    background: var(--color-surface);
+    background: var(--window-bg);
     border-bottom: var(--border-width) solid var(--color-border);
   }
 

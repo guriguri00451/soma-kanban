@@ -2,6 +2,7 @@ import { mount, unmount } from 'svelte'
 import './styles/tokens.css'
 import App from './App.svelte'
 import AuthNotice from './AuthNotice.svelte'
+import { saveViewMode } from './features/battle/view-mode'
 import { applyThemeMode, loadThemeMode } from './features/settings/theme-mode'
 import { createApp } from './lib/stores'
 
@@ -14,6 +15,9 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
     const { installMockApi } = await import('./dev/mock-api')
     const params = new URLSearchParams(location.search)
+    // ?mock&view=battle で、保存済みの表示モードに関わらずバトル画面から開く（スクリーンショット確認用）
+    const view = params.get('view')
+    if (view === 'battle' || view === 'kanban') saveViewMode(view)
     // ?orch=family|empty|loading|error で親子表示のサンプルと子一覧の状態を出す（?orch だけなら family）
     const orch = params.get('orch')
     const orchMode = orch === null ? (params.has('orch') ? 'family' : undefined) : orch
@@ -63,6 +67,8 @@ async function boot(app: ReturnType<typeof createApp>, target: HTMLElement): Pro
   await app.start()
   if (app.auth.status === 'ready') {
     mount(App, { target, props: { api: app.api, ws: app.ws, stores: app.stores } })
+    // App はマウントしたまま上に重ねる。別タブで認証されたら auth 側が reload して復帰する
+    mount(AuthNotice, { target, props: { session: app.auth } })
     return
   }
   // 'checking' のまま返るのは、起動コードの交換が一時的に失敗したとき。リロードすると

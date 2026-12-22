@@ -22,6 +22,14 @@ export type ChildTaskRole = (typeof CHILD_TASK_ROLES)[number]
 export const ORCHESTRATION_STATES = ['pending', 'running', 'blocked', 'rework', 'merged', 'failed'] as const
 export type OrchestrationState = (typeof ORCHESTRATION_STATES)[number]
 
+export const FINISH_MODES = ['pr', 'merge'] as const
+/** 完了処理のやり方。pr: PR を作る / merge: base ブランチへマージして push する */
+export type FinishMode = (typeof FINISH_MODES)[number]
+
+export function isFinishMode(value: unknown): value is FinishMode {
+  return (FINISH_MODES as readonly unknown[]).includes(value)
+}
+
 export function isTaskRole(value: unknown): value is TaskRole {
   return (TASK_ROLES as readonly unknown[]).includes(value)
 }
@@ -40,6 +48,13 @@ export interface Project {
   rootId?: string
   /** false は一覧・ボードの「すべて」・新規タスクの候補から隠す（データは残す） */
   isActive: boolean
+  /** 未設定は `pr` として扱う */
+  finishMode?: FinishMode
+  /**
+   * 新しく作るタスクの worktree に、メインのチェックアウトから symlink で用意するファイル（ルートからの相対パス）。
+   * サーバは常に返す。省略可能なのは、この項目より前に作ったモック・テストのデータをそのまま使えるようにするため
+   */
+  sharedFiles?: string[]
 }
 
 export interface ScanRoot {
@@ -122,6 +137,16 @@ export interface TaskAttachment {
   mime: AttachmentMime
   sizeBytes: number
   createdAt: string
+  /** 赤ペンで置き換えた画像。あれば表示・エージェントへの受け渡しはこちら。元画像は消さずに残し、「元に戻す」でこれを消す */
+  edited?: AttachmentEdit
+}
+
+export interface AttachmentEdit {
+  mime: AttachmentMime
+  sizeBytes: number
+  /** 置き換えのたびに増える（元に戻しても戻らない）。作業ディレクトリへのコピー名と画面の再取得の目印に使う */
+  revision: number
+  editedAt: string
 }
 
 /** 赤ペンの 1 本の線・図形。座標は元画像のピクセル基準 */

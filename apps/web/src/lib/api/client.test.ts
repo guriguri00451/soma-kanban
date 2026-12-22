@@ -40,6 +40,30 @@ describe('ApiClient', () => {
     expect(init).toMatchObject({ body: '{"column":"review","order":2}', headers: { 'content-type': 'application/json' } })
   })
 
+  it('gets the finish preview and posts expectedHead to finish with an encoded id', async () => {
+    const preview = { branch: 'b', baseBranch: 'main', commitCount: 1, diffStat: '', headSha: 'a'.repeat(40), canCreatePr: true }
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(preview)).mockResolvedValueOnce(json({ prUrl: 'https://example.com/pr/1' }))
+    const api = createApiClient({ fetch: fetchMock })
+
+    await expect(api.getFinishPreview('t/1')).resolves.toEqual(preview)
+    await expect(api.finishTask('t/1', { expectedHead: 'abc' })).resolves.toEqual({ prUrl: 'https://example.com/pr/1' })
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(API_PATHS.taskFinishPreview('t%2F1'))
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(API_PATHS.taskFinish('t%2F1'))
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '{"expectedHead":"abc"}' })
+  })
+
+  it('posts text-only feedback to an encoded task id', async () => {
+    const response = { instruction: { id: 'i-1', comment: 'fix', sentAt: '2026-01-01T00:00:00.000Z' } }
+    const fetchMock = vi.fn().mockResolvedValue(json(response, 201))
+    const api = createApiClient({ fetch: fetchMock })
+
+    await expect(api.createTaskFeedback('t/1', { comment: 'fix' })).resolves.toEqual(response)
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(API_PATHS.taskFeedback('t%2F1'))
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: '{"comment":"fix"}' })
+  })
+
   it('resolves to undefined on 204', async () => {
     const api = createApiClient({ fetch: vi.fn().mockResolvedValue(new Response(null, { status: 204 })) })
 
@@ -128,6 +152,21 @@ describe('ApiClient auth', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
 
+  it('passes the token that the rejected request was sent with to onUnauthorized', async () => {
+    const onUnauthorized = vi.fn()
+    let current = 'old'
+    let release!: (response: Response) => void
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (release = resolve)))
+    const api = createApiClient({ fetch: fetchMock, getToken: () => current, onUnauthorized })
+
+    const pending = api.listProjects()
+    current = 'new'
+    release(json({ error: { code: 'unauthorized', message: 'no' } }, 401))
+
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(onUnauthorized).toHaveBeenCalledWith('old')
+  })
+
   it('does not call onUnauthorized on a 401 from exchange, and sends no Bearer', async () => {
     const onUnauthorized = vi.fn()
     const fetchMock = vi.fn().mockResolvedValue(json({ error: { code: 'unauthorized', message: 'used' } }, 401))
@@ -185,5 +224,27 @@ describe('ApiClient auth', () => {
     expect(path).toBe(`${API_PATHS.taskAttachments('t1')}?fileName=my+shot.png`)
     expect(init.body).toBe(file)
     expect(init.headers['content-type']).toBe('image/png')
+  })
+})
+
+describe('ApiClient project chat', () => {
+  it('gets, posts and resets the chat of an encoded project id', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ entries: [], totalTokens: 0 }))
+      .mockResolvedValueOnce(json({ entries: [], totalTokens: 5 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const api = createApiClient({ fetch: fetchMock })
+
+    await api.getProjectChat('p 1')
+    await api.postProjectChat('p 1', { presetId: 'a', content: 'hi' })
+    await api.resetProjectChat('p 1')
+
+    const path = API_PATHS.projectChat('p%201')
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method, init.body])).toEqual([
+      [path, 'GET', undefined],
+      [path, 'POST', '{"presetId":"a","content":"hi"}'],
+      [path, 'DELETE', undefined],
+    ])
   })
 })

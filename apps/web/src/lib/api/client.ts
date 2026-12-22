@@ -19,16 +19,25 @@ import {
   type CreateProjectResponse,
   type CreateScanRootRequest,
   type CreateScanRootResponse,
+  type CreateTaskFeedbackRequest,
+  type CreateTaskFeedbackResponse,
   type CreateTaskRequest,
   type CreateTaskResponse,
+  type FinishPreview,
+  type FinishRequest,
+  type FinishResponse,
   type GetAiContextResponse,
   type GetOrchestrationSettingsResponse,
   type GetPlayConfigResponse,
   type GetPlayOutputResponse,
   type GetPlayStateResponse,
+  type GetProjectChatResponse,
+  type PostProjectChatRequest,
+  type PostProjectChatResponse,
   type GetSessionLogsResponse,
   type ListAiRolesResponse,
   type ListChildTasksResponse,
+  type EditAttachmentResponse,
   type ListAttachmentsResponse,
   type ListMediaResponse,
   type ListPresetsResponse,
@@ -99,6 +108,9 @@ export interface ApiClient {
   updateTask(taskId: string, request: UpdateTaskRequest): Promise<Task>
   moveTask(taskId: string, request: MoveTaskRequest): Promise<Task>
   deleteTask(taskId: string): Promise<void>
+  getFinishPreview(taskId: string): Promise<FinishPreview>
+  /** HEAD が expectedHead と違うと 409（message は FINISH_HEAD_MISMATCH_MESSAGE）。完了済み・実行中の 409 も固定文言で返る */
+  finishTask(taskId: string, request: FinishRequest): Promise<FinishResponse>
   cleanupWorktrees(request: CleanupWorktreesRequest): Promise<CleanupWorktreesResponse>
   listChildTasks(parentId: string): Promise<ListChildTasksResponse>
   getOrchestrationSettings(): Promise<OrchestrationSettings>
@@ -123,13 +135,23 @@ export interface ApiClient {
 
   listMedia(taskId: string): Promise<Media[]>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
+  /** 画像なしの文章だけの差し戻し */
+  createTaskFeedback(taskId: string, request: CreateTaskFeedbackRequest): Promise<CreateTaskFeedbackResponse>
 
   listAttachments(taskId: string): Promise<TaskAttachment[]>
   /** 生の本文で送る（multipart ではない）。fileName は表示用 */
   uploadAttachment(taskId: string, file: Blob, fileName: string): Promise<TaskAttachment>
   deleteAttachment(taskId: string, attachmentId: string): Promise<void>
+  /** 赤ペン後の画像で置き換える（添付は増えない） */
+  replaceAttachmentImage(taskId: string, attachmentId: string, image: Blob): Promise<TaskAttachment>
+  /** 置き換えた画像を消して元画像に戻す */
+  revertAttachmentImage(taskId: string, attachmentId: string): Promise<TaskAttachment>
 
   taskChat(projectId: string, request: TaskChatRequest): Promise<TaskChatResponse>
+  getProjectChat(projectId: string): Promise<GetProjectChatResponse>
+  /** 同じプロジェクトで返事待ちがあると 409、件数の上限は 400 */
+  postProjectChat(projectId: string, request: PostProjectChatRequest): Promise<PostProjectChatResponse>
+  resetProjectChat(projectId: string): Promise<void>
   getAiContext(projectId: string): Promise<AiProjectContext>
   updateAiContext(projectId: string, request: UpdateAiContextRequest): Promise<AiProjectContext>
   refreshAiContext(projectId: string): Promise<AiProjectContext>
@@ -147,8 +169,8 @@ export interface ApiClient {
 export interface ApiClientOptions {
   fetch?: typeof fetch
   getToken?: () => string | undefined
-  /** 401 を受けたときに呼ぶ（exchange 自体の 401 を除く） */
-  onUnauthorized?: () => void
+  /** 401 を受けたときに、そのリクエストで送ったトークンを渡して呼ぶ（exchange 自体の 401 を除く） */
+  onUnauthorized?: (rejectedToken: string | undefined) => void
 }
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -224,7 +246,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       throw new ApiError('internal_error', 0, `${method} ${path}: サーバに接続できませんでした（${reason}）`, { cause })
     }
     if (!response.ok) {
-      if (response.status === 401 && !isPublic) options.onUnauthorized?.()
+      if (response.status === 401 && !isPublic) options.onUnauthorized?.(token)
       throw await toApiError(response, method, path, !isPublic)
     }
     return response
@@ -256,6 +278,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     updateTask: async (taskId, req) => (await request<UpdateTaskResponse>('PATCH', API_PATHS.task(encodeId(taskId)), req)).task,
     moveTask: async (taskId, req) => (await request<MoveTaskResponse>('POST', API_PATHS.taskMove(encodeId(taskId)), req)).task,
     deleteTask: (taskId) => request<void>('DELETE', API_PATHS.task(encodeId(taskId))),
+    getFinishPreview: (taskId) => request<FinishPreview>('GET', API_PATHS.taskFinishPreview(encodeId(taskId))),
+    finishTask: (taskId, req) => request<FinishResponse>('POST', API_PATHS.taskFinish(encodeId(taskId)), req),
     cleanupWorktrees: (req) => request<CleanupWorktreesResponse>('POST', API_PATHS.worktreesCleanup, req),
 
     listSessions: async (query = {}) =>
@@ -289,6 +313,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
     createAnnotation: async (req) =>
       (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
+    createTaskFeedback: (taskId, req) =>
+      request<CreateTaskFeedbackResponse>('POST', API_PATHS.taskFeedback(encodeId(taskId)), req),
 
     listAttachments: async (taskId) =>
       (await request<ListAttachmentsResponse>('GET', API_PATHS.taskAttachments(encodeId(taskId)))).attachments,
@@ -296,8 +322,15 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       (await request<UploadAttachmentResponse>('POST', withQuery(API_PATHS.taskAttachments(encodeId(taskId)), { fileName }), file)).attachment,
     deleteAttachment: (taskId, attachmentId) =>
       request<void>('DELETE', API_PATHS.taskAttachment(encodeId(taskId), encodeId(attachmentId))),
+    replaceAttachmentImage: async (taskId, attachmentId, image) =>
+      (await request<EditAttachmentResponse>('PUT', API_PATHS.taskAttachmentEdited(encodeId(taskId), encodeId(attachmentId)), image)).attachment,
+    revertAttachmentImage: async (taskId, attachmentId) =>
+      (await request<EditAttachmentResponse>('DELETE', API_PATHS.taskAttachmentEdited(encodeId(taskId), encodeId(attachmentId)))).attachment,
 
     taskChat: (projectId, req) => request<TaskChatResponse>('POST', API_PATHS.projectTaskChat(encodeId(projectId)), req),
+    getProjectChat: (projectId) => request<GetProjectChatResponse>('GET', API_PATHS.projectChat(encodeId(projectId))),
+    postProjectChat: (projectId, req) => request<PostProjectChatResponse>('POST', API_PATHS.projectChat(encodeId(projectId)), req),
+    resetProjectChat: (projectId) => request<void>('DELETE', API_PATHS.projectChat(encodeId(projectId))),
     getAiContext: (projectId) => request<GetAiContextResponse>('GET', API_PATHS.projectAiContext(encodeId(projectId))),
     updateAiContext: (projectId, req) =>
       request<UpdateAiContextResponse>('PUT', API_PATHS.projectAiContext(encodeId(projectId)), req),

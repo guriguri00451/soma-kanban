@@ -201,10 +201,10 @@
     flex-direction: column;
     gap: var(--space-2);
     padding: var(--space-3);
-    background: var(--color-surface);
+    background: var(--window-bg);
     border: var(--border-width) solid var(--color-border);
     border-radius: var(--radius-md);
-    box-shadow: var(--shadow-sm);
+    box-shadow: var(--window-frame);
     transition:
       box-shadow var(--duration-fast) var(--ease-standard),
       border-color var(--duration-fast) var(--ease-standard);
@@ -224,7 +224,7 @@
   }
 
   .card:hover {
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--window-frame), var(--shadow-md);
   }
 
   /* 子の blocked は親の対応待ち。failed と同じ色でも、太い枠と記号付きバッジで区別できる */
