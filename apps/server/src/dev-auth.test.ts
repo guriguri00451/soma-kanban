@@ -79,22 +79,26 @@ describe('resolveDevRun', () => {
 })
 
 describe('shouldOpenBrowser', () => {
-  const base = { platform: 'darwin' as const, noOpen: undefined, devRun: { runId: RUN_A }, isFirstLaunchOfRun: true }
+  const base = { platform: 'darwin' as const, openFlag: '1', devRun: { runId: RUN_A }, isFirstLaunchOfRun: true }
 
-  it('does not open on a restart within the same dev run', () => {
-    expect(shouldOpenBrowser({ ...base, isFirstLaunchOfRun: false })).toBe(false)
+  it('does not open when SOMA_KANBAN_OPEN is unset', () => {
+    expect(shouldOpenBrowser({ ...base, openFlag: undefined })).toBe(false)
   })
 
-  it('opens on the first launch of a dev run', () => {
+  it('does not open when SOMA_KANBAN_OPEN is not exactly 1', () => {
+    expect(shouldOpenBrowser({ ...base, openFlag: 'true' })).toBe(false)
+  })
+
+  it('opens on the first launch of a dev run when SOMA_KANBAN_OPEN=1', () => {
     expect(shouldOpenBrowser(base)).toBe(true)
   })
 
-  it('opens every time when not in a dev run', () => {
-    expect(shouldOpenBrowser({ ...base, devRun: null, isFirstLaunchOfRun: false })).toBe(true)
+  it('does not open on a restart within the same dev run even when SOMA_KANBAN_OPEN=1', () => {
+    expect(shouldOpenBrowser({ ...base, isFirstLaunchOfRun: false })).toBe(false)
   })
 
-  it('does not open when SOMA_KANBAN_NO_OPEN=1', () => {
-    expect(shouldOpenBrowser({ ...base, noOpen: '1' })).toBe(false)
+  it('opens every launch outside a dev run when SOMA_KANBAN_OPEN=1', () => {
+    expect(shouldOpenBrowser({ ...base, devRun: null, isFirstLaunchOfRun: false })).toBe(true)
   })
 
   it('does not open on non-darwin platforms', () => {
