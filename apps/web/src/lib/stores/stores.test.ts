@@ -214,3 +214,14 @@ describe('notifications store', () => {
     expect(listener.mock.calls[0]?.[0]).toMatchObject({ title: 'a' })
   })
 })
+
+describe('TasksStore task:updated', () => {
+  it('replaces the task with the pushed one (e.g. a PR URL that arrived after Done)', () => {
+    const { stores, emit } = setup()
+    stores.tasks.items = [task('a', 'done', 0)]
+
+    emit({ type: 'task:updated', task: { ...task('a', 'done', 0), prUrl: 'https://github.com/o/r/pull/1' } })
+
+    expect(stores.tasks.items[0]?.prUrl).toBe('https://github.com/o/r/pull/1')
+  })
+})

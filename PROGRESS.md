@@ -143,3 +143,15 @@
 | 2026-12-08 | 人間の決定 | 人間 | - | - | #28 の扱い（runner.test の不安定さで条件付きだった件）を含め、マージは指示役に任せる。#28 → #31 の順 |
 | 2026-12-08 | #28・#31 統合 | 指示役 | 統合 | completed | `orch/new-ui` を初めて push。PR #32（#28）→ #33（#31）の順に orch/new-ui へマージ。衝突は migrations.ts の末尾だけ（v8 と v9 を両方残した）。統合後 typecheck・shared326・web802・server1105・build 通過。server 全体の連続実行は load 約20で `ai/runner.test.ts`・`play/play.test.ts` が1回ずつ落ちた（どちらも変更範囲外。単体では大半が通過）。Issue #28・#31 はクローズ。worktree issue-28-env-share・issue-31-attachment-replace は削除（ブランチは残す）。#29・#30 は未マージ |
 | 2026-12-08 | #29・#30 統合 | 指示役 | 統合 | completed | 人間の指示で取り込み。PR #34（#29）→ #35（#30、issue-30-dev-port の d31a0d4）の順に orch/new-ui へマージ。衝突なし。統合後 typecheck・shared326・web822・server1161・build 通過。server 全体3回のうち1回 `ws/connection.test.ts` の backpressure が落ちた（変更範囲外、単体5回は0失敗、load 約15）。Issue #29・#30 はクローズ。worktree issue-29-dev-auth・issue-29-dev-auth-web・issue-30-dev-port は削除（ブランチは残す）。リモートの別案 `issue-30-dev-origin-probe`（a409ab6）は使っていない。**残る人間の確認**: dev 再起動でタブが増えない・古いタブが戻ること（#29 の実機） |
+## GitHub Issue / PR 連携（プロジェクト単位の設定）
+| 日時 | タスク | 担当 | 結果 | メモ |
+|---|---|---|---|---|
+| 2026-11-29 | GitHub 連携 | Sonnet | **needs-human-review** | typecheck / test（server885 / web471 / shared160）/ build 通過。gh・git はモック（`createServices({ githubRunners })`）。実 GitHub の確認は人間 |
+
+**メディアの載せ方（決定と理由）**: `gh` に画像アップロードが無いため、作業ブランチにも base にも触れず、専用ブランチ `soma-kanban-media/<taskId 先頭8桁>` へ 1 コミットだけ置き（git の plumbing と一時 index で作業ツリーを触らない）、PR 本文はコミット固定の `blob/<sha>/...?raw=true` で参照する。PR の差分と base を汚さず、マージ後にブランチごと消せる。このブランチだけ強制上書き（再実行で置き直すため）。private リポジトリでは閲覧者が GitHub にログインしていれば表示される想定で **未確認**。載せる対象は赤ペン画像→スクリーンショット等の順で最大8件・合計40MB。
+
+**ネットワーク制限**: 新ルートは `/api/projects/:id/github` と `/api/tasks/:id/github/retry` で、既存の認証・Host/Origin 検証の枠内。外部通信は設定 ON のプロジェクトだけ（設定 OFF では gh / git を一切呼ばないテストあり）。Issue URL は `https://github.com/` のみ受け付け、別リポジトリの Issue は拒否。値つきフラグは `--flag=value` で渡す。
+
+**決めたこと**: Issue は API/画面から作ったタスクだけに作る（orchestration の子には作らない）。PR は親（`parentId` なし）だけ。ブランチの無いタスクは PR 不可でカードにエラー表示。Done 移動は待たせず非同期で実行し、結果は WS `task:updated` で反映。orca の Issue URL 機能はコードを参照できなかったため説明どおりに実装（挙動差があれば調整）。
+
+**人間の確認**: 確認用リポジトリで ①Issue/PR が作られる ②PR 本文に画像が出る（private 含む）③`Closes #n` で Issue が閉じる。設定画面（GitHub 連携）とカードの Issue/PR リンク・エラー・再実行の見た目。

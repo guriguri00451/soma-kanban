@@ -5,8 +5,9 @@ import { AttachmentStorage } from './attachments/storage.js'
 import { createContextStore, type ContextStore } from './ai/context-store.js'
 import { createRoleStore, type RoleStore } from './ai/roles.js'
 import { runAgent as defaultRunAgent, type RunAgent } from './ai/runner.js'
+import { GithubTaskSync } from './github/index.js'
 import { createFinishService, type FinishService } from './git/finish.js'
-import { createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
+import { createGithubCli, createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
 import { OrchestrationService, SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
@@ -34,6 +35,7 @@ export interface AppServices {
   feedback: FeedbackService
   autoRun: TaskAutoRunner
   orchestration: OrchestrationService
+  github: GithubTaskSync
   orchestrationSettings: OrchestrationSettingsStore
   ai: AiServices
   /** sessions → play → status → store の順に止める。何度呼んでも同じ Promise を返す */
@@ -60,6 +62,8 @@ export interface CreateServicesOptions {
   autoRunLaunchTiming?: LaunchTiming
   /** テスト用。親が起動する子・差し戻しで再起動する子の入力待ち時間 */
   orchestrationLaunchTiming?: LaunchTiming
+  /** テストで差し替える。省略時は実際の gh / git を実行する（gh は設定 ON のプロジェクトでだけ呼ばれる） */
+  githubRunners?: Parameters<typeof createGithubCli>[0]
   /** テストで差し替える。省略時は実 CLI を起動する実行器 */
   runAgent?: RunAgent
   /** テスト用の ReviewWatcher / CaptureService の調整 */
@@ -134,6 +138,9 @@ export function createServices(options: CreateServicesOptions): AppServices {
     store, sessions, worktrees, integration: createIntegrationService(),
     noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.orchestrationLaunchTiming, orchestrationSettings,
   })
+  const github = new GithubTaskSync({
+    store, media, cli: createGithubCli(options.githubRunners), publish: (message) => events.publish(message),
+  })
   const watcher = new ReviewWatcher({ store, storage: media, ...reviewOptions.watcher })
   const capture = new CaptureService({ store, play, storage: media, launch: options.captureLauncher })
 
@@ -173,6 +180,8 @@ export function createServices(options: CreateServicesOptions): AppServices {
     // 途中の失敗で store が閉じないままにならないよう、各段を独立に実行して最後にまとめて報告する
     const steps: Array<() => void | Promise<void>> = [
       // セッション停止の前に止める（停止で exited が流れても、撮影や監視を始めさせないため）
+      // 実行中の push / PR 作成を待ってから store を閉じる（閉じた後に結果を書こうとして失敗しないため）
+      () => github.whenIdle(),
       () => review.dispose(),
       () => watcher.dispose(),
       () => capture.dispose(),
@@ -193,7 +202,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, finish, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, orchestrationSettings, ai,
+    store, events, sessions, status, notifier, play, worktrees, finish, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, github, orchestrationSettings, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }

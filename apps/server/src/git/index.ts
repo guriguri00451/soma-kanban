@@ -7,3 +7,5 @@ export {
   createIntegrationService, assertIntegrationBranch, assertAllowedIntegrationGit,
   type IntegrationService, type IntegrationSource, type IntegrationOutcome,
 } from './integration.js'
+export { GhError, runGh, describeGithubFailure, type GhRunner } from './gh.js'
+export { createGithubCli, mediaBranchName, type GithubCli, type GithubIssue, type MediaBlob } from './github-cli.js'

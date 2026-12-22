@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ApiErrorBody, ApiErrorCode } from '@soma-kanban/shared'
 import { GitError } from '../../git/index.js'
+import { redactPaths } from '../../git/exec.js'
 
 export const MAX_ID_LENGTH = 200
 
@@ -143,9 +144,7 @@ export function optionalQueryId(c: Context, key: string): string | undefined {
 
 // ---- git エラー ----
 
-const PATH_PATTERN = /(?<![\w.-])\/[^\s'"`:]*/g
-
-export const redactPaths = (text: string): string => text.replace(PATH_PATTERN, '<path>')
+export { redactPaths }
 
 /** stderr の先頭 1 行だけを使い、絶対パスは伏せる（内部のディレクトリ構成を返さないため） */
 export function describeGitError(error: unknown): string {

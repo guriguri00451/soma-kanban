@@ -4,6 +4,7 @@ import type { AppEnv } from '../app.js'
 import { registerAiRoutes } from './ai.js'
 import { registerAttachmentRoutes } from './attachments.js'
 import { registerFinishRoutes } from './finish.js'
+import { registerGithubRoutes } from './github.js'
 import { registerHookRoutes } from './hooks.js'
 import { registerMediaRoutes } from './media.js'
 import { registerOrchestrationRoutes } from './orchestration.js'
@@ -32,5 +33,6 @@ export function registerRoutes(app: Hono<AppEnv>, services: AppServices): void {
   registerAttachmentRoutes(routes, services)
   registerOrchestrationRoutes(routes, services)
   registerFinishRoutes(routes, services)
+  registerGithubRoutes(routes, services)
   app.route('/', routes)
 }
