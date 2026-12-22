@@ -1,4 +1,7 @@
+import { installChatMock } from './mock-chat'
+import { installMediaMock } from './mock-media'
 import {
+  isFinishMode,
   type AgentPreset,
   type AiProjectContext,
   type AiRole,
@@ -11,11 +14,19 @@ import {
   type Session,
   type OrchestrationSettings,
   type Task,
+  type TaskAttachment,
   type TaskColumn,
 } from '@soma-kanban/shared'
 import { addOrchestrationFixtures, createFixtures, type MockFixtures, type OrchestrationMockMode } from './fixtures'
 import { placeholderImage } from './mock-attachments'
 import { createMockPlay } from './mock-play'
+import { installShellMock } from './mock-shell'
+import { applySharedFilesPatch } from './mock-shared-files'
+import { installTaskMock } from './mock-task'
+import { installTaskActionsMock } from './mock-task-actions'
+import { installTaskFeedbackMock } from './mock-task-feedback'
+import { installTaskReviewMock } from './mock-task-review'
+import { installTasksMock } from './mock-tasks'
 import { createMockTerminal } from './mock-terminal'
 
 /**
@@ -156,7 +167,33 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
 
   const uploadedImages = new Map<string, Blob>()
 
-  async function handleAttachments(method: string, taskId: string, attachmentId: string | undefined, url: URL, init?: RequestInit): Promise<Response> {
+  const editedImages = new Map<string, Blob>()
+  // 元に戻すと attachment.edited が消えるので、版の数は別に覚える（サーバと同じく戻しても減らさない）
+  const editRevisions = new Map<string, number>()
+
+  function handleAttachmentEdit(method: string, attachment: TaskAttachment, init?: RequestInit): Response {
+    const index = state.attachments.indexOf(attachment)
+    if (method === 'PUT') {
+      const content = init?.body instanceof Blob ? init.body : new Blob()
+      const revision = (editRevisions.get(attachment.id) ?? 0) + 1
+      editRevisions.set(attachment.id, revision)
+      editedImages.set(attachment.id, content)
+      const mime = content.type === 'image/jpeg' ? ('image/jpeg' as const) : ('image/png' as const)
+      state.attachments[index] = { ...attachment, edited: { mime, sizeBytes: content.size, revision, editedAt: new Date().toISOString() } }
+      return json(200, { attachment: state.attachments[index] })
+    }
+    if (method === 'DELETE') {
+      editedImages.delete(attachment.id)
+      const { edited: _removed, ...original } = attachment
+      state.attachments[index] = original
+      return json(200, { attachment: original })
+    }
+    return errorResponse('not_found', `モック未対応: ${method} edited`)
+  }
+
+  async function handleAttachments(
+    method: string, taskId: string, attachmentId: string | undefined, sub: string | undefined, url: URL, init?: RequestInit,
+  ): Promise<Response> {
     const ofTask = () => state.attachments.filter((a) => a.taskId === taskId)
     if (!state.tasks.some((t) => t.id === taskId)) return errorResponse('not_found', 'タスクが見つかりません')
     if (!attachmentId) {
@@ -181,9 +218,11 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
     }
     const attachment = ofTask().find((a) => a.id === attachmentId)
     if (!attachment) return errorResponse('not_found', '添付画像が見つかりません')
+    if (sub === 'edited') return handleAttachmentEdit(method, attachment, init)
     if (method === 'GET') {
       const index = state.attachments.indexOf(attachment)
-      return new Response(uploadedImages.get(attachment.id) ?? placeholderImage(index), { status: 200 })
+      const image = (attachment.edited && editedImages.get(attachment.id)) || uploadedImages.get(attachment.id)
+      return new Response(image ?? placeholderImage(index), { status: 200 })
     }
     if (method === 'DELETE') {
       state.attachments = state.attachments.filter((a) => a.id !== attachment.id)
@@ -279,7 +318,9 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
         if (method === 'PATCH' && id) {
           const project = state.projects.find((p) => p.id === id)
           if (!project) return errorResponse('not_found', 'プロジェクトが見つかりません')
-          project.isActive = body.isActive === true
+          if (typeof body.isActive === 'boolean') project.isActive = body.isActive
+          if (isFinishMode(body.finishMode)) project.finishMode = body.finishMode
+          if (!applySharedFilesPatch(project, body)) return errorResponse('bad_request', 'sharedFiles が不正です')
           return json(200, { project })
         }
         break
@@ -308,7 +349,7 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
         break
       }
       case 'tasks': {
-        if (id && action === 'attachments') return handleAttachments(method, id, subAction, url, init)
+        if (id && action === 'attachments') return handleAttachments(method, id, subAction, segments[4] && decodeURIComponent(segments[4]), url, init)
         if (id && action === 'github' && subAction === 'retry' && method === 'POST') {
           const target = state.tasks.find((t) => t.id === id)
           if (!target) return errorResponse('not_found', 'タスクが見つかりません')
@@ -341,6 +382,14 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
           }
           state.tasks.push(created)
           return json(201, { task: created })
+        }
+        if (id && !action && method === 'PATCH') {
+          const task = state.tasks.find((t) => t.id === id)
+          if (!task) return errorResponse('not_found', `タスク ${id} が見つかりません`)
+          if (typeof body.title === 'string') task.title = body.title
+          if (typeof body.description === 'string') task.description = body.description
+          task.updatedAt = new Date().toISOString()
+          return json(200, { task })
         }
         if (id && action === 'move' && method === 'POST') {
           const moved = moveTask(state.tasks, id, body.column as TaskColumn, Number(body.order))
@@ -402,7 +451,10 @@ export function createMockServer(state: MockFixtures = createFixtures(), options
       case 'orchestration': {
         if (id === 'settings' && method === 'GET') return json(200, orchestrationSettings)
         if (id === 'settings' && method === 'PUT') {
-          orchestrationSettings = { presets: (body.presets ?? {}) as OrchestrationSettings['presets'] }
+          orchestrationSettings = {
+            presets: (body.presets ?? {}) as OrchestrationSettings['presets'],
+            ...(body.models !== undefined && { models: body.models as OrchestrationSettings['models'] }),
+          }
           return json(200, orchestrationSettings)
         }
         break
@@ -453,5 +505,30 @@ export function installMockApi(options: MockServerOptions & { orchestration?: Or
   const server = createMockServer(state, { chatDelayMs: 600, childrenMode, ...serverOptions })
   globalThis.fetch = server.fetch
   globalThis.WebSocket = server.WebSocketImpl
+  seedMockProgress(server)
+  installMediaMock(server)
+  installShellMock(server)
+  installChatMock()
+  installTasksMock(server)
+  installTaskMock(server)
+  installTaskReviewMock(server)
+  installTaskActionsMock(server)
+  installTaskFeedbackMock(server)
   return server
+}
+
+/** Run 画面の確認用。実行中（t-4）と許可待ち（t-5）の「今やっていること一行」を、WS 接続後に流す */
+const MOCK_PROGRESS_LINES: ReadonlyArray<{ taskId: string; line: string; sessionId: string; permission?: boolean }> = [
+  { taskId: 't-4', line: 'src/enemies/pattern.ts に弾幕パターンを追加しています', sessionId: 's-1' },
+  { taskId: 't-5', line: 'Do you want to make this edit to src/hero.css?', sessionId: 's-2', permission: true },
+]
+// 接続の完了を待つ猶予。1 回で届かなくても次の回で届くよう 2 回流す（同じ値の再送は画面に影響しない）
+const MOCK_PROGRESS_DELAYS_MS = [300, 1500]
+
+function seedMockProgress(server: MockServer): void {
+  for (const delay of MOCK_PROGRESS_DELAYS_MS) {
+    setTimeout(() => {
+      for (const progress of MOCK_PROGRESS_LINES) server.emit({ type: 'task:progress', ...progress })
+    }, delay)
+  }
 }

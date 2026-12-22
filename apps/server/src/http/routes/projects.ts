@@ -4,6 +4,8 @@ import path from 'node:path'
 import type { Hono } from 'hono'
 import {
   API_PATHS,
+  isFinishMode,
+  validateSharedFiles,
   type CreateProjectResponse,
   type CreateScanRootResponse,
   type GetPlayConfigResponse,
@@ -67,8 +69,18 @@ export function registerProjectRoutes(app: Hono<AppEnv>, services: AppServices):
     const project = found(store.projects.get(pathId(c, 'プロジェクト')), 'プロジェクト')
     const body = await readJsonBody(c)
     const isActive = optionalBooleanField(body, 'isActive')
-    if (isActive === undefined) throw badRequest('isActive は必須です')
-    return c.json<UpdateProjectResponse>({ project: store.projects.setActive(project.id, isActive)! })
+    const { finishMode } = body
+    if (finishMode !== undefined && !isFinishMode(finishMode)) throw badRequest('finishMode は pr か merge にしてください')
+    let sharedFiles: string[] | undefined
+    if (body.sharedFiles !== undefined) {
+      const result = validateSharedFiles(body.sharedFiles)
+      if (!result.ok) throw badRequest(result.reason)
+      sharedFiles = result.value
+    }
+    if (isActive === undefined && finishMode === undefined && sharedFiles === undefined) {
+      throw badRequest('isActive・finishMode・sharedFiles のどれかが必要です')
+    }
+    return c.json<UpdateProjectResponse>({ project: store.projects.update(project.id, { isActive, finishMode, sharedFiles })! })
   })
 
   app.post(API_PATHS.projectsRescan, async (c) => {

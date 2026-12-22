@@ -40,6 +40,22 @@ describe('projects / scanRoots', () => {
     expect(store.projects.findByPath('/code/a')).toBeUndefined()
   })
 
+  it('defaults sharedFiles to .env for a new project', () => {
+    expect(seedProject().sharedFiles).toEqual(['.env'])
+  })
+
+  it('replaces sharedFiles on update and keeps them when other fields change', () => {
+    const project = seedProject()
+    store.projects.update(project.id, { sharedFiles: ['.env.local', 'apps/web/.env'] })
+    store.projects.update(project.id, { isActive: false })
+    expect(store.projects.get(project.id)?.sharedFiles).toEqual(['.env.local', 'apps/web/.env'])
+  })
+
+  it('stores an empty sharedFiles list', () => {
+    const project = seedProject()
+    expect(store.projects.update(project.id, { sharedFiles: [] })?.sharedFiles).toEqual([])
+  })
+
   it('rejects a duplicate project path', () => {
     seedProject('a', '/x')
     expect(() => seedProject('b', '/x')).toThrow()
@@ -368,6 +384,16 @@ describe('attachments', () => {
   })
 })
 
+describe('attachment edits', () => {
+  it('keeps the revision counting up across a revert so workdir copy names never repeat', () => {
+    const task = store.tasks.create({ projectId: store.projects.create({ name: 'p', path: '/tmp/p', source: 'manual' }).id, title: 't' })
+    const attachment = store.attachments.create({ id: 'a1', taskId: task.id, fileName: 'a.png', mime: 'image/png', sizeBytes: 1 }, 5)
+    store.attachments.setEdited(attachment.id, { mime: 'image/png', sizeBytes: 2 })
+    expect(store.attachments.clearEdited(attachment.id)?.edited).toBeUndefined()
+    expect(store.attachments.setEdited(attachment.id, { mime: 'image/png', sizeBytes: 3 })?.edited?.revision).toBe(2)
+  })
+})
+
 describe('migrations', () => {
   it('creates the task_attachments table on a fresh database', () => {
     store.close()
@@ -376,7 +402,9 @@ describe('migrations', () => {
     const columns = (raw.prepare("PRAGMA table_info('task_attachments')").all() as Array<{ name: string }>).map((c) => c.name)
     const version = (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
     raw.close()
-    expect(columns).toEqual(['id', 'task_id', 'file_name', 'mime', 'size_bytes', 'created_at'])
+    expect(columns).toEqual([
+      'id', 'task_id', 'file_name', 'mime', 'size_bytes', 'created_at', 'edited_mime', 'edited_size_bytes', 'edited_at', 'edited_revision',
+    ])
     expect(version).toBeGreaterThanOrEqual(3)
   })
 
@@ -394,6 +422,47 @@ describe('migrations', () => {
       expect(task).toMatchObject({ id: 't', title: 'old' })
       expect(task).not.toHaveProperty('parentId')
       expect(task).not.toHaveProperty('role')
+    } finally {
+      upgraded.close()
+    }
+    store = openStore({ home })
+  })
+
+  it('upgrades a v6 database keeping sent annotations and lists them with new text instructions', () => {
+    store.close()
+    const upgradeHome = path.join(home, 'upgrade-v6')
+    const v6 = openDatabase(upgradeHome, migrations.filter((m) => m.version <= 6))
+    v6.exec(`INSERT INTO projects (id, name, path, source) VALUES ('p', 'p', '/p', 'manual');
+      INSERT INTO tasks (id, project_id, title, column_name, position, created_at, updated_at)
+      VALUES ('t', 'p', 'old', 'review', 0, 'x', 'x');
+      INSERT INTO media (id, task_id, kind, source, path, created_at) VALUES ('m', 't', 'image', 'agent', '/m.png', 'x');
+      INSERT INTO annotations (id, media_id, strokes, comment, rendered_path, sent_at)
+      VALUES ('a', 'm', '[]', 'old comment', '/r.png', '2026-01-01T00:00:00.000Z')`)
+    v6.close()
+    const upgraded = openStore({ home: upgradeHome })
+    try {
+      const added = upgraded.annotations.createSentInstruction('t', 'new comment')
+      expect(upgraded.annotations.listSentByTask('t')).toEqual([
+        { id: 'a', mediaId: 'm', comment: 'old comment', sentAt: '2026-01-01T00:00:00.000Z' },
+        added,
+      ])
+      upgraded.tasks.delete('t')
+      expect(upgraded.annotations.listSentByTask('t')).toEqual([])
+    } finally {
+      upgraded.close()
+    }
+    store = openStore({ home })
+  })
+
+  it('upgrades a v7 database giving existing projects the default shared files', () => {
+    store.close()
+    const upgradeHome = path.join(home, 'upgrade-v7')
+    const v7 = openDatabase(upgradeHome, migrations.filter((m) => m.version <= 7))
+    v7.exec(`INSERT INTO projects (id, name, path, source) VALUES ('p', 'p', '/p', 'manual')`)
+    v7.close()
+    const upgraded = openStore({ home: upgradeHome })
+    try {
+      expect(upgraded.projects.get('p')?.sharedFiles).toEqual(['.env'])
     } finally {
       upgraded.close()
     }

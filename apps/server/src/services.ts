@@ -6,6 +6,7 @@ import { createContextStore, type ContextStore } from './ai/context-store.js'
 import { createRoleStore, type RoleStore } from './ai/roles.js'
 import { runAgent as defaultRunAgent, type RunAgent } from './ai/runner.js'
 import { GithubTaskSync } from './github/index.js'
+import { createFinishService, type FinishService } from './git/finish.js'
 import { createGithubCli, createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
@@ -27,6 +28,7 @@ export interface AppServices {
   notifier: ReturnType<typeof createNotifier>
   play: PlayService
   worktrees: WorktreeService
+  finish: FinishService
   media: MediaStorage
   attachments: AttachmentStorage
   attachmentPrompts: AttachmentPromptBuilder
@@ -121,6 +123,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const status = new StatusEngine({ store, sessions, notifier })
   const play = new PlayService({ store })
   const worktrees = createWorktreeService()
+  const finish = createFinishService()
   const media = new MediaStorage(store)
   const attachments = new AttachmentStorage(store)
   const attachmentPrompts = new AttachmentPromptBuilder(store, attachments)
@@ -133,7 +136,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   })
   const orchestration = new OrchestrationService({
     store, sessions, worktrees, integration: createIntegrationService(),
-    noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.orchestrationLaunchTiming,
+    noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.orchestrationLaunchTiming, orchestrationSettings,
   })
   const github = new GithubTaskSync({
     store, media, cli: createGithubCli(options.githubRunners), publish: (message) => events.publish(message),
@@ -153,6 +156,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const unsubscribers = [
     sessions.onStatus((session) => events.publish({ type: 'session:status', session })),
     status.onTaskMoved((moved) => events.publish({ type: 'task:moved', ...moved })),
+    status.onTaskProgress((progress) => events.publish({ type: 'task:progress', ...progress })),
     play.onState((state) => events.publish({ type: 'play:state', play: state })),
     notifier.onNotice((notice) => events.publish({ type: 'notify', ...notice })),
     feedback.onTaskMoved((moved) => events.publish({ type: 'task:moved', ...moved })),
@@ -198,7 +202,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, github, orchestrationSettings, ai,
+    store, events, sessions, status, notifier, play, worktrees, finish, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, github, orchestrationSettings, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }

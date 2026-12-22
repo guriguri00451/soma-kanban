@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource,
-  OrchestrationState, ProjectGithubSettings, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskGithubError, TaskRole,
+  Annotation, AgentPreset, Media, MediaKind, MediaSource, PlayConfig, Project, ProjectSource, TaskAnnotation,
+  FinishMode, OrchestrationState, ProjectChatEntry, ProjectGithubSettings, ScanRoot, Session, TaskAttachment, AttachmentMime, SessionLog, SessionStatus, Stroke, Task, TaskColumn, TaskGithubError, TaskRole,
 } from '@soma-kanban/shared'
 import { DEFAULT_GITHUB_SETTINGS } from '@soma-kanban/shared'
 import { transaction, type Db } from './db.js'
@@ -15,7 +15,8 @@ const nul = <T>(value: T | undefined): T | null => (value === undefined ? null :
 const ORPHANABLE: SessionStatus[] = ['starting', 'running', 'waiting']
 
 const toProject = (r: Row): Project => ({
-  id: r.id, name: r.name, path: r.path, source: r.source, isActive: r.is_active === 1,
+  id: r.id, name: r.name, path: r.path, source: r.source, isActive: r.is_active === 1, finishMode: r.finish_mode,
+  sharedFiles: JSON.parse(r.shared_files),
   ...(r.root_id !== null && { rootId: r.root_id }),
 })
 const toPreset = (r: Row): AgentPreset => ({
@@ -50,12 +51,46 @@ const toMedia = (r: Row): Media => ({
 })
 const toAttachment = (r: Row): TaskAttachment => ({
   id: r.id, taskId: r.task_id, fileName: r.file_name, mime: r.mime, sizeBytes: r.size_bytes, createdAt: r.created_at,
+  ...(r.edited_mime !== null && {
+    edited: { mime: r.edited_mime, sizeBytes: r.edited_size_bytes, revision: r.edited_revision, editedAt: r.edited_at },
+  }),
 })
 const toAnnotation = (r: Row): Annotation => ({
   id: r.id, mediaId: r.media_id, ...(r.frame_ms !== null && { frameMs: r.frame_ms }),
   strokes: JSON.parse(r.strokes), comment: r.comment, renderedPath: r.rendered_path,
   ...(r.sent_at !== null && { sentAt: r.sent_at }),
 })
+
+const toChatEntry = (r: Row): ProjectChatEntry => ({
+  id: r.id, role: r.role, content: r.content,
+  ...(r.drafts !== null && { drafts: JSON.parse(r.drafts) }),
+  ...(r.usage !== null && { usage: JSON.parse(r.usage) }),
+  createdAt: r.created_at,
+})
+
+export type NewChatEntry = Pick<ProjectChatEntry, 'role' | 'content' | 'drafts' | 'usage'>
+
+export function createProjectChatRepo(db: Db) {
+  const insert = (projectId: string, entry: NewChatEntry): ProjectChatEntry => {
+    const saved: ProjectChatEntry = { id: randomUUID(), ...entry, createdAt: now() }
+    db.prepare('INSERT INTO project_chat_entries (id, project_id, role, content, drafts, usage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(saved.id, projectId, saved.role, saved.content,
+        saved.drafts ? JSON.stringify(saved.drafts) : null, saved.usage ? JSON.stringify(saved.usage) : null, saved.createdAt)
+    return saved
+  }
+
+  return {
+    list: (projectId: string): ProjectChatEntry[] =>
+      (db.prepare('SELECT * FROM project_chat_entries WHERE project_id = ? ORDER BY seq').all(projectId) as Row[]).map(toChatEntry),
+    /** 発言と返答は必ず組で残す（片方だけの履歴を作らない） */
+    addExchange(projectId: string, user: NewChatEntry, assistant: NewChatEntry): [ProjectChatEntry, ProjectChatEntry] {
+      return transaction(db, () => [insert(projectId, user), insert(projectId, assistant)])
+    },
+    clear(projectId: string): void {
+      db.prepare('DELETE FROM project_chat_entries WHERE project_id = ?').run(projectId)
+    },
+  }
+}
 
 export function createProjectRepo(db: Db) {
   return {
@@ -74,8 +109,13 @@ export function createProjectRepo(db: Db) {
         .run(id, input.name, input.path, input.source, nul(input.rootId), (input.isActive ?? true) ? 1 : 0)
       return this.get(id)!
     },
-    setActive(id: string, isActive: boolean): Project | undefined {
-      db.prepare('UPDATE projects SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id)
+    /** 指定した項目だけを変える */
+    update(id: string, changes: { isActive?: boolean; finishMode?: FinishMode; sharedFiles?: string[] }): Project | undefined {
+      const isActive = changes.isActive === undefined ? null : Number(changes.isActive)
+      const sharedFiles = changes.sharedFiles === undefined ? null : JSON.stringify(changes.sharedFiles)
+      db.prepare(`UPDATE projects SET is_active = COALESCE(?, is_active), finish_mode = COALESCE(?, finish_mode),
+        shared_files = COALESCE(?, shared_files) WHERE id = ?`)
+        .run(isActive, nul(changes.finishMode), sharedFiles, id)
       return this.get(id)
     },
     delete(id: string): boolean {
@@ -388,6 +428,15 @@ export function createAttachmentRepo(db: Db) {
       const row = db.prepare('SELECT * FROM task_attachments WHERE id = ?').get(id) as Row | undefined
       return row && toAttachment(row)
     },
+    setEdited(id: string, edited: { mime: AttachmentMime; sizeBytes: number }): TaskAttachment | undefined {
+      db.prepare('UPDATE task_attachments SET edited_mime = ?, edited_size_bytes = ?, edited_at = ?, edited_revision = edited_revision + 1 WHERE id = ?')
+        .run(edited.mime, edited.sizeBytes, now(), id)
+      return this.get(id)
+    },
+    clearEdited(id: string): TaskAttachment | undefined {
+      db.prepare('UPDATE task_attachments SET edited_mime = NULL, edited_size_bytes = NULL, edited_at = NULL WHERE id = ?').run(id)
+      return this.get(id)
+    },
     delete(id: string): boolean {
       return Number(db.prepare('DELETE FROM task_attachments WHERE id = ?').run(id).changes) > 0
     },
@@ -421,6 +470,30 @@ export function createAnnotationRepo(db: Db) {
       const row = db.prepare('SELECT * FROM annotations WHERE id = ?').get(id) as Row | undefined
       return row && toAnnotation(row)
     },
+    listSentByTask(taskId: string): TaskAnnotation[] {
+      const rows = db.prepare(`
+        SELECT a.id, a.media_id, a.frame_ms, a.comment, a.sent_at, a.rowid AS seq FROM annotations a
+        JOIN media m ON m.id = a.media_id
+        WHERE m.task_id = ? AND a.sent_at IS NOT NULL
+        UNION ALL
+        SELECT id, NULL, NULL, comment, sent_at, rowid FROM task_instructions WHERE task_id = ?
+        ORDER BY sent_at, seq
+      `).all(taskId, taskId) as Row[]
+      return rows.map((r) => ({
+        id: r.id as string,
+        ...(r.media_id !== null && { mediaId: r.media_id as string }),
+        ...(r.frame_ms !== null && { frameMs: r.frame_ms as number }),
+        comment: r.comment as string,
+        sentAt: r.sent_at as string,
+      }))
+    },
+    /** 送信できた文章だけの差し戻しを残す。未送信の状態は持たない */
+    createSentInstruction(taskId: string, comment: string): TaskAnnotation {
+      const instruction = { id: randomUUID(), comment, sentAt: now() }
+      db.prepare('INSERT INTO task_instructions (id, task_id, comment, sent_at) VALUES (?, ?, ?, ?)')
+        .run(instruction.id, taskId, instruction.comment, instruction.sentAt)
+      return instruction
+    },
     markSent(id: string): Annotation | undefined {
       db.prepare('UPDATE annotations SET sent_at = ? WHERE id = ?').run(now(), id)
       return this.get(id)
@@ -428,6 +501,7 @@ export function createAnnotationRepo(db: Db) {
   }
 }
 
+export type ProjectChatRepo = ReturnType<typeof createProjectChatRepo>
 export type ProjectRepo = ReturnType<typeof createProjectRepo>
 export type ScanRootRepo = ReturnType<typeof createScanRootRepo>
 export type PresetRepo = ReturnType<typeof createPresetRepo>

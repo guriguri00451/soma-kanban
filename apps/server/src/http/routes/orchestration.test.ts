@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { API_PATHS, type Task } from '@soma-kanban/shared'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_PATHS, PLAN_END_MARKER, PLAN_START_MARKER, type Task } from '@soma-kanban/shared'
 import { assertAllowedIntegrationGit, assertIntegrationBranch } from '../../git/index.js'
 import { BLOCKED_CHILDREN_STOP_THRESHOLD, MAX_CONCURRENT_CHILDREN } from '../../sessions/index.js'
 import { createHarness, git, initRepo, LONG_RUNNING_SCRIPT, nodePreset, useIsolatedGit, type Harness } from './test-harness.js'
@@ -154,6 +154,16 @@ async function childWithCommit(title: string, file: string, content: string): Pr
   return child
 }
 
+describe('shared files for child worktrees', () => {
+  it('links .env from the main checkout into a child worktree', async () => {
+    fs.writeFileSync(path.join(repo, '.env'), 'DUMMY=1\n')
+    const res = await createChild(parentToken, parent.id, { createWorktree: true })
+    expect(res.status).toBe(201)
+    const child = res.body.task as Task
+    expect(fs.readlinkSync(path.join(child.worktreePath!, '.env'))).toBe(fs.realpathSync(path.join(repo, '.env')))
+  })
+})
+
 describe('merge into the integration branch', () => {
   it('merges children into orch/<name> and leaves main untouched', async () => {
     const mainBefore = git(repo, 'rev-parse', 'main')
@@ -294,5 +304,146 @@ describe('orchestration settings', () => {
     expect((await h.call('GET', API_PATHS.orchestrationSettings, { token: parentToken })).status).toBe(401)
     expect((await h.call('PUT', API_PATHS.orchestrationSettings, { token: parentToken, body: { presets: {} } })).status).toBe(401)
     expect((await h.call('GET', API_PATHS.orchestrationSettings, { token: null })).status).toBe(401)
+  })
+})
+
+describe('orchestration settings: models', () => {
+  const put = (body: Record<string, unknown>) => h.call('PUT', API_PATHS.orchestrationSettings, { body })
+
+  it('saves models and returns them on the next GET', async () => {
+    expect((await put({ presets: { worker: presetId }, models: { worker: 'sonnet', final_review: 'claude-opus-5-5' } })).status).toBe(200)
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({
+      presets: { worker: presetId }, models: { worker: 'sonnet', final_review: 'claude-opus-5-5' },
+    })
+  })
+
+  it('keeps saved models when a client sends presets only', async () => {
+    await put({ presets: {}, models: { worker: 'opus' } })
+    await put({ presets: { worker: presetId } })
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body.models).toEqual({ worker: 'opus' })
+  })
+
+  it('clears a model when models omits the slot', async () => {
+    await put({ presets: {}, models: { worker: 'opus' } })
+    await put({ presets: {}, models: {} })
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: {} })
+  })
+
+  it.each([
+    ['shell metacharacters', { worker: 'opus; ls' }],
+    ['leading space', { worker: ' opus' }],
+    ['too long', { worker: 'a'.repeat(65) }],
+    ['empty', { worker: '' }],
+    ['non-string', { worker: 1 }],
+    ['unknown slot', { boss: 'opus' }],
+  ])('rejects %s with a fixed 400 and saves nothing', async (_name, models) => {
+    const res = await put({ presets: {}, models })
+    expect(res.status).toBe(400)
+    expect(res.body.error.message).toBe('models の枠またはモデル名が正しくありません')
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: {} })
+  })
+
+  it('rejects models that is not an object', async () => {
+    expect((await put({ presets: {}, models: ['opus'] })).status).toBe(400)
+  })
+
+  it('reads a legacy settings file without models', async () => {
+    fs.writeFileSync(path.join(h.services.store.home, 'orchestration-settings.json'), JSON.stringify({ presets: { worker: presetId } }))
+    expect((await h.call('GET', API_PATHS.orchestrationSettings)).body).toEqual({ presets: { worker: presetId } })
+  })
+
+  it('passes the role model to the session start when launching a child', async () => {
+    await put({ presets: { investigator: presetId }, models: { worker: 'sonnet', investigator: 'opus' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId, role: 'investigator' })
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ presetId, model: 'opus' }))
+  })
+
+  it('starts a child without model when none is configured for the role', async () => {
+    await put({ presets: {}, models: { worker: 'sonnet' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId, role: 'investigator' })
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('model')
+  })
+
+  it('does not apply the role model when the parent picks a different preset than the one set for the slot', async () => {
+    const otherPresetId = h.services.store.presets.create({ ...nodePreset(LONG_RUNNING_SCRIPT), name: 'other' }).id
+    await put({ presets: { worker: presetId }, models: { worker: 'sonnet' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId: otherPresetId, role: 'worker' })
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('model')
+  })
+
+  it('applies the role model when the parent picks the preset set for the slot', async () => {
+    await put({ presets: { worker: presetId }, models: { worker: 'sonnet' } })
+    const spy = vi.spyOn(h.services.sessions, 'start')
+    await createChild(parentToken, parent.id, { presetId, role: 'worker' })
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ presetId, model: 'sonnet' }))
+  })
+})
+
+describe('plan section in the parent description', () => {
+  // token は null で「付けない」。省略するとハーネスがマスタートークンを付ける
+  const putPlan = (token: string | null, taskId: string, plan: unknown) => h.call('PUT', API_PATHS.taskPlan(taskId), { token, body: { plan } })
+  const getPlan = (token: string | null, taskId: string) => h.call('GET', API_PATHS.taskPlan(taskId), { token })
+
+  it('returns null before the parent writes a plan', async () => {
+    expect((await getPlan(parentToken, parent.id)).body).toEqual({ plan: null })
+  })
+
+  it('writes the plan below the request and keeps the request text', async () => {
+    h.services.store.tasks.update(parent.id, { description: '子の並べ替えを作りたい' })
+    const res = await putPlan(parentToken, parent.id, '## 計画\n### T-001')
+    expect(res.status).toBe(200)
+    expect(h.services.store.tasks.get(parent.id)!.description).toBe(`子の並べ替えを作りたい\n\n${PLAN_START_MARKER}\n## 計画\n### T-001\n${PLAN_END_MARKER}`)
+  })
+
+  it('reads back a plan the human edited in the description', async () => {
+    await putPlan(parentToken, parent.id, '親の計画')
+    const edited = h.services.store.tasks.get(parent.id)!.description.replace('親の計画', '人が直した計画')
+    // 編集ダイアログと同じく、タイトルと概要をセットで送る
+    await h.call('PATCH', API_PATHS.task(parent.id), { body: { title: parent.title, description: edited } })
+    expect((await getPlan(parentToken, parent.id)).body).toEqual({ plan: '人が直した計画' })
+  })
+
+  it("rejects a hook token of another task's session", async () => {
+    const other = newParent('別の親')
+    expect((await putPlan(other.token, parent.id, '乗っ取り')).status).toBe(403)
+    expect((await getPlan(other.token, parent.id)).status).toBe(403)
+    expect(h.services.store.tasks.get(parent.id)!.description).toBe('')
+  })
+
+  it('does not let a child task hold a plan', async () => {
+    const child = (await createChild(parentToken, parent.id, { presetId })).body.task as Task
+    const childToken = h.auth.hookTokens.issue(h.services.store.sessions.list({ taskId: child.id }).at(-1)!.id)
+    expect((await putPlan(childToken, child.id, '子の計画')).status).toBe(403)
+  })
+
+  it('rejects requests without a token', async () => {
+    expect((await putPlan(null, parent.id, '計画')).status).toBe(401)
+  })
+
+  it('keeps the hook token away from the general task update route', async () => {
+    expect((await h.call('PATCH', API_PATHS.task(parent.id), { token: parentToken, body: { title: 't', description: 'x' } })).status).toBe(401)
+  })
+
+  it('refuses to guess when the human broke the markers and leaves the description as is', async () => {
+    const broken = `依頼\n${PLAN_START_MARKER}\n計画`
+    h.services.store.tasks.update(parent.id, { description: broken })
+    expect((await putPlan(parentToken, parent.id, '新しい計画')).status).toBe(409)
+    expect((await getPlan(parentToken, parent.id)).status).toBe(409)
+    expect(h.services.store.tasks.get(parent.id)!.description).toBe(broken)
+  })
+
+  it.each([
+    ['a plan that contains a marker', `計画 ${PLAN_END_MARKER}`],
+    ['a non-string plan', 1],
+  ])('rejects %s with 400', async (_label, plan) => {
+    expect((await putPlan(parentToken, parent.id, plan)).status).toBe(400)
+  })
+
+  it('rejects a plan that would push the description over its limit', async () => {
+    expect((await putPlan(parentToken, parent.id, 'a'.repeat(10_000))).status).toBe(400)
+    expect(h.services.store.tasks.get(parent.id)!.description).toBe('')
   })
 })

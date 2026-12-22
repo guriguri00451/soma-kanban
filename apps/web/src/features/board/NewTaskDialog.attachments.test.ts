@@ -38,6 +38,6 @@ describe('NewTaskDialog attachments', () => {
     document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
 
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    expect(onSubmit.mock.calls[0]![1]).toEqual([file])
+    expect(onSubmit.mock.calls[0]![1]).toEqual([{ original: file }])
   })
 })

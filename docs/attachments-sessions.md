@@ -28,6 +28,9 @@ PTY に画像バイナリや貼り付けシーケンスを流す方式は、端�
 - `.soma/` は `ensureSomaExcluded` で git の除外に入れる（失敗しても続行）
 - 掃除: 添付の削除（`DELETE /api/tasks/:id/attachments/:attachmentId`）とタスクの削除でコピーも消す。worktree の削除では `.soma` ごと消える
 - 1 枚でもコピーに失敗したら、画像は 1 枚も渡さない（足りないまま作業が始まるのを防ぐ）
+- 赤ペンで置き換えた添付（`PUT/DELETE /api/tasks/:id/attachments/:attachmentId/edited`）は、渡すのも編集後の画像で、コピー名は `<添付ID>-edited-<版>.png`。
+  同じ名前なら中身も同じとしてコピー済みを流用するため、版ごとに名前を変える。
+  置き換え・元に戻しのときに前の版のコピーがあれば新しい版に差し替える（無ければ何もしない）。エージェントへ送り直しはしない
 
 ## 渡し方
 

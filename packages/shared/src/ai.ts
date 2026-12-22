@@ -1,3 +1,4 @@
+import type { GetProjectChatResponse, PostProjectChatRequest, PostProjectChatResponse } from './api.js'
 import { isChildTaskRole, type ChildTaskRole } from './models.js'
 
 /** タスクの title / description の長さ上限。apps/server/src/http/routes/tasks.ts の定数と同じ値に揃える */
@@ -10,6 +11,25 @@ export type TaskChatRole = (typeof TASK_CHAT_ROLES)[number]
 export interface TaskChatMessage {
   role: TaskChatRole
   content: string
+}
+
+/** `claude -p` の 1 回分のトークン使用量 */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+}
+
+/** サーバが保存する相談 AI の 1 発言 */
+export interface ProjectChatEntry {
+  id: string
+  role: TaskChatRole
+  content: string
+  drafts?: TaskDraft[]
+  /** CLI が usage を返さないときは無い（画面は「不明」と出す） */
+  usage?: TokenUsage
+  createdAt: string
 }
 
 /** 親 1 つにつきの子の上限。並行実行の暴走を防ぐ */
@@ -93,6 +113,55 @@ export function isTaskDraft(value: unknown): value is TaskDraft {
     value.children.length <= MAX_DRAFT_CHILDREN &&
     value.children.every(isChildTaskDraft)
   )
+}
+
+const isTokenCount = (value: unknown): boolean => Number.isInteger(value) && (value as number) >= 0
+
+export function isTokenUsage(value: unknown): value is TokenUsage {
+  return (
+    isRecord(value) &&
+    isTokenCount(value.inputTokens) &&
+    isTokenCount(value.outputTokens) &&
+    isTokenCount(value.cacheReadTokens) &&
+    isTokenCount(value.cacheCreationTokens)
+  )
+}
+
+export function isProjectChatEntry(value: unknown): value is ProjectChatEntry {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    value.id.length > 0 &&
+    isTaskChatMessage(value) &&
+    typeof value.createdAt === 'string' &&
+    (value.drafts === undefined || (Array.isArray(value.drafts) && value.drafts.every(isTaskDraft))) &&
+    (value.usage === undefined || isTokenUsage(value.usage))
+  )
+}
+
+export function isGetProjectChatResponse(value: unknown): value is GetProjectChatResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.entries) &&
+    value.entries.every(isProjectChatEntry) &&
+    isTokenCount(value.totalTokens)
+  )
+}
+
+export function isPostProjectChatRequest(value: unknown): value is PostProjectChatRequest {
+  return (
+    isRecord(value) &&
+    typeof value.presetId === 'string' &&
+    value.presetId.length > 0 &&
+    typeof value.content === 'string' &&
+    value.content.trim().length > 0
+  )
+}
+
+export function isPostProjectChatResponse(value: unknown): value is PostProjectChatResponse {
+  if (!isGetProjectChatResponse(value)) return false
+  const [user, assistant] = value.entries
+  return value.entries.length === 2 && user?.role === 'user' && assistant?.role === 'assistant'
 }
 
 export function isAiRole(value: unknown): value is AiRole {

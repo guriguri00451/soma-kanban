@@ -4,11 +4,43 @@ import type { ChildTaskRole, Session, Task } from './models.js'
 export const ORCHESTRATION_PRESET_SLOTS = ['coordinator', 'worker', 'investigator', 'final_review'] as const
 export type OrchestrationPresetSlot = (typeof ORCHESTRATION_PRESET_SLOTS)[number]
 
-/**
- * 枠ごとに使う AgentPreset の ID。未指定の枠は UI で選ぶまで起動しない。
- * モデルの切り替えは既存方式のまま、プリセットの args に `--model <id>` を入れて行う（スキーマ変更なし）
- */
+/** 枠ごとに使う AgentPreset の ID。未指定の枠は UI で選ぶまで起動しない */
 export type OrchestrationPresetSettings = Partial<Record<OrchestrationPresetSlot, string>>
+
+/** 枠ごとのモデル指定。起動時に claude プリセットの args へ `--model <値>` として足す。未指定はプリセットのまま */
+export type OrchestrationModelSettings = Partial<Record<OrchestrationPresetSlot, string>>
+
+/** コマンドライン引数に入るので、英数と `._:-` だけに絞る。先頭の `-` は別のフラグとして読まれうるので許さない */
+const MODEL_NAME_PATTERN = /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,63}$/
+
+export function isValidModelName(value: unknown): value is string {
+  return typeof value === 'string' && MODEL_NAME_PATTERN.test(value)
+}
+
+/** `--model` の書式を確認できているのは claude だけ。codex / gemini 等には足さない */
+export function supportsModelOverride(command: string): boolean {
+  return (command.split(/[\\/]/).pop() ?? '') === 'claude'
+}
+
+/**
+ * args の `--model X` / `--model=X` を取り除いて `--model <model>` を足す（配列のまま。シェルは通さない）。
+ * `--` があるとそれ以降は位置引数になるので、その手前に入れる
+ */
+export function applyModelToArgs(args: readonly string[], model: string): string[] {
+  const kept: string[] = []
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] as string
+    if (arg === '--model') {
+      index += 1
+      continue
+    }
+    if (arg.startsWith('--model=')) continue
+    kept.push(arg)
+  }
+  const separatorIndex = kept.indexOf('--')
+  if (separatorIndex === -1) return [...kept, '--model', model]
+  return [...kept.slice(0, separatorIndex), '--model', model, ...kept.slice(separatorIndex)]
+}
 
 export const ORCHESTRATION_MODEL_FAMILIES = ['sonnet', 'opus'] as const
 export type OrchestrationModelFamily = (typeof ORCHESTRATION_MODEL_FAMILIES)[number]
@@ -92,9 +124,22 @@ export interface MergeChildrenResponse {
   outcomes: MergeChildOutcome[]
 }
 
+/** GET /api/tasks/:id/plan（親の計画欄。人が編集した内容もここから読む） */
+export interface GetTaskPlanResponse {
+  /** 計画欄が無ければ null */
+  plan: string | null
+}
+/** PUT /api/tasks/:id/plan（概要の計画欄だけを差し替える。依頼文は変えない） */
+export interface UpdateTaskPlanRequest {
+  plan: string
+}
+export type UpdateTaskPlanResponse = { task: Task; plan: string }
+
 /** GET・PUT /api/orchestration/settings */
 export interface OrchestrationSettings {
   presets: OrchestrationPresetSettings
+  /** 無くてもよい（古い設定ファイル・クライアントとの後方互換） */
+  models?: OrchestrationModelSettings
 }
 export type GetOrchestrationSettingsResponse = OrchestrationSettings
 export type UpdateOrchestrationSettingsRequest = OrchestrationSettings

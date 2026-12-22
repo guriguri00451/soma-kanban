@@ -63,7 +63,7 @@ export async function generateOverview(input: GenerateOverviewInput): Promise<Ge
     if (!force && !shouldRegenerate(current, headSha)) {
       return { kind: 'skipped', context: current }
     }
-    const output = (await runAgent({ preset, cwd: project.path, prompt: OVERVIEW_PROMPT })).trim()
+    const output = (await runAgent({ preset, cwd: project.path, prompt: OVERVIEW_PROMPT })).text.trim()
     if (output === '') throw new EmptyOverviewError()
     // 返す値は生成中フラグを下ろした後の状態にしたいので、saveGenerated の戻り値（read 相当）を使う
     const context = await contextStore.saveGenerated(project.id, output.slice(0, MAX_OVERVIEW_LENGTH), headSha)

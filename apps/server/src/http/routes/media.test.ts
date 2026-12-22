@@ -211,6 +211,22 @@ describe('annotations (feedback)', () => {
       expect(delay).toBeGreaterThanOrEqual(launchTiming.quietMs - 30)
     })
 
+    it('shares one launch between text-only and image feedback sent concurrently', async () => {
+      await startFinishedSession(readingRun())
+      const media = await seedMedia()
+      const responses = await Promise.all([
+        h.call('POST', API_PATHS.taskFeedback(taskId), { body: { comment: '文章の指示' } }),
+        h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: '画像の指示' }) }),
+      ])
+      expect(responses.map((r) => r.status)).toEqual([201, 201])
+      expect(responses.filter((r) => r.body.startedSessionId !== undefined)).toHaveLength(1)
+      expect(sessionCount()).toBe(2)
+      await expect.poll(() => {
+        const text = fs.existsSync(received) ? fs.readFileSync(received, 'utf8') : ''
+        return ['文章の指示', '画像の指示'].every((comment) => text.includes(comment))
+      }).toBe(true)
+    })
+
     it('fails every concurrent request with 409 when the new session exits right away, leaving no png, session or card move', async () => {
       await startFinishedSession("console.log('boom'); process.exit(3)")
       const media = await seedMedia()
@@ -314,6 +330,74 @@ describe('annotations (feedback)', () => {
     expect(res.status).toBe(400)
     expect(JSON.stringify(res.body)).not.toContain(h.root)
     expect(fs.readdirSync(outside)).toEqual([])
+  })
+})
+
+describe('text-only feedback', () => {
+  const post = (comment: unknown, options: Record<string, unknown> = {}) =>
+    h.call('POST', API_PATHS.taskFeedback(taskId), { body: { comment }, ...options })
+
+  it('sends to the PTY for a task without media and shows up in the history', async () => {
+    await startLongSession()
+    const res = await post('余白を詰めて')
+
+    expect(res.status).toBe(201)
+    expect(res.body.instruction).toMatchObject({ comment: '余白を詰めて' })
+    expect((await h.call('GET', API_PATHS.taskAnnotations(taskId))).body.annotations).toEqual([res.body.instruction])
+  })
+
+  it.each([['blank', '  \n '], ['too long', 'a'.repeat(10_001)], ['NUL', 'a\0b'], ['not a string', 1]])(
+    'answers 400 for a %s comment', async (_label, comment) => {
+      expect((await post(comment)).status).toBe(400)
+    })
+
+  it('answers 409 when there is no session to restart', async () => {
+    const res = await post('x')
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('session_not_running')
+  })
+
+  it('answers 404 for an unknown task and 401 without a token', async () => {
+    expect((await h.call('POST', API_PATHS.taskFeedback('nope'), { body: { comment: 'x' } })).status).toBe(404)
+    expect((await post('x', { token: null })).status).toBe(401)
+  })
+})
+
+describe('annotation history', () => {
+  const sendTo = async (mediaId: string, comment: string, overrides: Record<string, unknown> = {}) =>
+    expect((await h.call('POST', API_PATHS.annotations, { body: annotationBody(mediaId, { comment, ...overrides }) })).status).toBe(201)
+
+  it('lists only the sent annotations of the task, oldest first, without server paths', async () => {
+    await startLongSession()
+    const media = await seedMedia()
+    await sendTo(media.id, '一回目')
+    await sendTo(media.id, '二回目', { frameMs: 1500 })
+    // 送信前（sent_at なし）の行は履歴に出さない
+    h.services.store.annotations.create({ mediaId: media.id, strokes: [], comment: '未送信', renderedPath: '/secret/x.png' })
+
+    const res = await h.call('GET', API_PATHS.taskAnnotations(taskId))
+
+    expect(res.status).toBe(200)
+    expect(res.body.annotations).toEqual([
+      { id: expect.any(String), mediaId: media.id, comment: '一回目', sentAt: expect.any(String) },
+      { id: expect.any(String), mediaId: media.id, frameMs: 1500, comment: '二回目', sentAt: expect.any(String) },
+    ])
+  })
+
+  it('does not include annotations of another task', async () => {
+    await startLongSession()
+    await sendTo((await seedMedia()).id, '指摘')
+    const otherId = (await h.call('POST', API_PATHS.tasks, { body: { projectId, title: 'other' } })).body.task.id
+
+    expect((await h.call('GET', API_PATHS.taskAnnotations(otherId))).body.annotations).toEqual([])
+  })
+
+  it('answers 404 for an unknown task', async () => {
+    expect((await h.call('GET', API_PATHS.taskAnnotations('nope'))).status).toBe(404)
+  })
+
+  it('requires authentication', async () => {
+    expect((await h.call('GET', API_PATHS.taskAnnotations(taskId), { token: null })).status).toBe(401)
   })
 })
 

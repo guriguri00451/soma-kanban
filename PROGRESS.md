@@ -79,6 +79,70 @@
 | 2026-11-29 | orch 5/5 ボード親子表示・設定UI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 添付UIと衝突→ワーカーが解消。web457。`ade76f1`。確認: `?mock&orch=family|empty|loading|error`、375px/1280px |
 | 備考 | | | | | `ai/runner.test.ts`「kills the whole process group on timeout」が単独でも5回に1回ほど落ちる（C-002 由来・今回の変更とは無関係の不安定さ）。要調査 |
 
+## 新 UI（PLAN-new-ui.md / 統合 orch/new-ui）
+| 日時 | タスク | 担当 | 段階 | 結果 | メモ |
+|---|---|---|---|---|---|
+| 2026-12-06 | 実行ループ開始 | 指示役 | - | - | 計画の仮定1〜7は人間が承認（実行ループの開始指示）。判断: 古い `projectTaskChat` ルートは NewTaskDialog のチャットも使うので N-002 では削除せず、N-020 以降で扱う |
+| 2026-12-06 | N-001 shared 契約 | Sonnet | 第1段階 | completed | typecheck/test(964+666+299)/build 通過。N-010 は接続断で一度停止→再開依頼 |
+| 2026-12-06 | N-010 3列の土台 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test/build 通過。`/?mock` 1280px・1920px で横はみ出し・コンソールエラーなし。旧 UI のテスト（App.flow / App.battle / FlowShell / App の一部）を削除（承認済みの一本化の範囲）。新規タスク作成・編集は N-011 / N-012a まで画面に無い |
+| 2026-12-06 | 順序の変更 | 指示役 | - | - | N-012a は N-011 の状態判定関数を使うので、N-011 の後にする |
+| 2026-12-06 | N-002 相談 AI の履歴・使用量・リセット | Sonnet | 第1段階 | completed | typecheck/test(shared299・web666・server997)/build 通過、server 3回連続で失敗0。実機 `claude -p --output-format json` の形はワーカーが確認。migration v5。e2e のダミー claude は平文出力のままなので N-021 で JSON 化する |
+| 2026-12-06 | **仮定1の訂正（人間の確認がほしい）** | 指示役 | - | - | サーバは入力待ちで列を review に移すため「waiting=許可待ち」だとレビュー待ちが出ない。優先順位を done > 許可ダイアログ(permission) > review > todo/in_progress の waiting > in_progress > todo にした。制限: permission は WS の進捗だけなので、再読み込み直後の review 列の許可待ちはレビュー待ちに出る |
+| 2026-12-06 | N-013 の質問 | 指示役 | - | - | 親子ドラフトは今の挙動どおり親1件だけ作成（子は表示のみ）。**子の作成を新 UI で対応するかは人間の判断** |
+| 2026-12-06 | N-011 タスク一覧 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test/build 通過。`/?mock` 1280px で5状態・親子の字下げ・完了の畳みを確認。親子は家族内で最も急ぐ状態のグループに入る。完了行の右端（PR/マージ結果）はデータが無く空。長い件名は行が縦に伸びる |
+| 2026-12-06 | N-013 相談 AI | Sonnet | 第1段階→第2段階 | **needs-human-review** | 統合時の衝突は mock-api.ts の登録2行（両方残した）。統合後 shared299・web709・server997・build 通過。`/?mock#/p/p-game/chat` 1280px で送信・使用量・案の表示を確認。**未確認**: 実サーバ（N-002）との接続（最終確認で行う） |
+| 2026-12-06 | N-012a の質問（ログ欄） | 人間 | - | - | 開いている間に届いた「いま」の行をためて表示する（開き直すと空） |
+| 2026-12-06 | N-012a タスク画面 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test(web737)/build 通過。`#/p/p-site/tasks/t/t-5`・`#/p/p-game/tasks/t/t-6` 1280px 確認。ログ欄は開いている間の「いま」の行（人間の判断）。**旧 UI にあって新 UI に無い操作**: タスク削除・列の手動移動・セッション停止/追加/分割・Play・親の子一覧（人間の判断待ち） |
+| 2026-12-06 | N-003 最終レビュー | Opus | 最終レビュー | OK（high なし、medium 4） | ①相対 core.hooksPath だとタスクブランチの hook がサーバ権限で動く ②メインのチェックアウトが base を開いていると merge が常に blocked ③大きいリポジトリで一時 worktree が 60 秒超 ④preview で衝突が分からない。①③④は merge-tree/commit-tree 方式で解消できる。②は仕様の判断待ち。**N-003 は未マージ** |
+| 2026-12-06 | 人間の決定 | 人間 | - | - | ① merge: base 使用中はリモートだけ更新 ② merge は hook を動かさない方式 ③ 新 UI に Play・タスク削除・セッション停止/追加を足す（N-012d）。手動の状態変更・分割表示・子一覧は足さない。**PR 経路の pre-push hook の穴は今回対象外で残る** |
+| 2026-12-06 | N-003-fix1 | Sonnet | - | dispatched | 元の N-003 ワーカーに依頼。完了後 Opus 再レビュー |
+| 2026-12-06 | N-012b の質問（指示の履歴） | 指示役 | - | - | 読み出し API が無いので、承認済みの仮定2に沿って GET /api/tasks/:id/annotations を N-012b に追加（範囲拡大） |
+| 2026-12-06 | N-012b レビュー画面 | Sonnet | 第1段階→第2段階 | **needs-human-review** | typecheck/test(server1001・web744)/build 通過。`#/p/p-site/tasks/t/t-7` 1280px で成果物・OK・差し戻し欄と履歴を確認。GET /api/tasks/:id/annotations を追加。**制約**: 差し戻しは画像の添付が必須（文章だけは不可、旧 UI と同じ API）、複数添付は1枚ずつ別の指示になる、履歴は差し戻し API で送った分だけ。実サーバ・実エージェントは未確認 |
+| 2026-12-06 | 人間の決定 | 人間 | - | - | 文章だけの差し戻しを足す（N-012e。N-003 のマージ後、Opus レビュー対象） |
+| 2026-12-06 | 人間の決定 | 人間 | - | - | タスク削除はサーバも直す（N-004: セッション停止→worktree 削除の順）。UI は実行中でも削除可、確認文に消えるもの/残るものを明記 |
+| 2026-12-06 | N-003 再レビュー | Opus | 最終レビュー | 要修正（medium 1） | 未追跡 .gitattributes で衝突が消える/merge driver が動く→ N-003-fix2（--attr-source）を依頼。**別件の low（今回未対応・PR モードも同じ）**: リポジトリ設定を書き換えられると uploadpack/receivepack/sshCommand などで任意コマンドが動く |
+| 2026-12-06 | N-012d | Sonnet | - | fix1 依頼 | 削除の確認文を N-004 後の挙動に合わせる |
+| 2026-12-06 | N-012d 第2段階 | 指示役 | 第2段階 | 差し戻し | 第1段階は通過（web762）。長いブランチ名で「削除」ボタンが2行に折れる → fix2 依頼。確認文の表示は OK |
+| 2026-12-06 | N-003 完了処理 merge/PR | Sonnet/Opus | 第1段階・最終レビュー | completed | fix2 の差分は指示役が確認（回帰テストは修正前に失敗）、3回目の Opus は省略。統合の衝突は repos.ts の型 import（両方残した）。server1026・3回連続0失敗。git 2.43 以上が必要。**残る既知のリスク**: $GIT_DIR/info/attributes・core.attributesFile・リモート設定を書き換えられる場合のコマンド実行（PR モードも同様）、PR モードの pre-push |
+| 2026-12-06 | 負荷依存テスト | - | - | - | media.test.ts の並行差し戻し（225行、sessions 3件）が1回だけ失敗（N-003 のワーカー）。再発したら調査 |
+| 2026-12-06 | N-004 削除の順序 | Sonnet/Opus | 第1段階・最終レビュー | completed | server1035 を3回0失敗。Opus: high なし。残り: **POST /api/worktrees/cleanup と孤児掃除が status.showUntrackedFiles=no だと未追跡ファイルごと消す（以前からの問題・再現済み）**、Play は停止タイムアウトを検知できない、locked/submodule は停止後に拒否 |
+| 2026-12-06 | N-012d 最終レビュー | Opus | 最終レビュー | 要修正（文言） | 削除ダイアログの注記を直す fix3 を依頼 |
+| 2026-12-07 | N-012d Play・削除・停止/追加 | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | 文言修正後、N-004 統合で server1035・web762 通過。`#/p/p-game/tasks/t/t-6` 1280px で見出し・削除ダイアログを確認 |
+| 2026-12-07 | N-012c 完了処理 merge/PR・設定 | Sonnet | 第1段階→第2段階 | **needs-human-review** | 統合後 shared302・web775・server1035・build 通過（1回目は既知の不安定な runner.test.ts のタイムアウトで1件失敗、再実行で0）。`?mock&finish=ok/merge/merge-blocked/mismatch#/p/p-site/tasks/t/t-7` 1280px で横はみ出し・コンソールエラーなし。**制約**: PR URL・マージ結果はサーバに保存されず、再読み込み後は「完了しました」だけ。範囲外の最小変更: App.svelte（モックの import）・ProjectPane（見出しのモード表示）・DoneBody/ReviewBody |
+| 2026-12-07 | N-005 worktree 整理の未追跡ファイル | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: typecheck/test(shared302・web744・server1040)/build 通過、server 3回連続0失敗。`3422c8d`（未マージ） |
+| 2026-12-07 | N-012e 文章だけの差し戻し | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: shared302・web748・server1046・build 通過、server 3回連続0失敗。client.ts に1メソッド追加（範囲外の最小変更）。`1dc601d`（未マージ）。両ワーカーとも途中で ENOTFOUND（ネットワーク断）で一度停止→再開 |
+| 備考 | | | | | 指示役のセッションが Run に結び付いておらず worker_done で起こされなかった → `run-use --id run_3798f07154ba` で復旧 |
+| 2026-12-07 | N-005 最終レビュー | Opus | 最終レビュー | OK（high なし、medium 2） | ①確認〜削除の間に作られた未追跡ファイルが消える→fix1（-c status.showUntrackedFiles=normal）②ignored（.env など）は確認なしで消える＝**人間の判断待ち**。low: detached HEAD のコミット喪失・info/exclude ですり抜け（人間の判断待ち）、skipped に git の stderr が出る→fix1 |
+| 2026-12-07 | N-012e 文章だけの差し戻し | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | Opus: OK（high なし）。medium 1 は既存と同じ挙動（許可ダイアログ待ちのセッションにも送るので末尾の CR で既定の選択肢が確定しうる。画像つき経路も同じ）。low: DB の文章と送った文章の差・記録失敗時の二重送信・履歴の並び順。統合の衝突は mock-api.ts の登録行（両方残した）。統合後 server1055（3回0失敗）・web779・shared302・build 通過。`#/p/p-site/tasks/t/t-7` 1280px で文章だけ送信→実行中に戻るのを確認 |
+| 2026-12-07 | N-005 worktree 整理の未追跡ファイル | Sonnet/Opus | 第1段階・最終レビュー | completed | fix1（-c status.showUntrackedFiles=normal、skipped は固定文言のみ）を指示役が差分確認。統合後 server1062 を3回連続0失敗（その前の1回は既知の runner.test.ts と auto-run.test.ts:117 が負荷で失敗）・web779・build 通過。**人間の判断待ち**: ignored ファイル（.env 等）は確認なしで消える／detached HEAD のコミット喪失／info/exclude ですり抜け |
+| 2026-12-07 | worktree 片付け | 指示役 | - | - | newui-n003・n004・n005 を削除（completed・マージ済み・クリーン）。ブランチは残す |
+| 2026-12-07 | 人間の決定 | 人間 | - | - | ignored ファイル（.env 等）は worktree 削除で消える仕様のまま。代わりにメインのチェックアウトから共有する仕組みを足す → Issue #28 |
+| 2026-12-07 | Issue 作成 | 指示役 | - | - | #28 .env の共有、#29 dev 再起動でタブが増える・401（自動で開く機能は既にあったので内容を直した） |
+
+## Issue #28 / #29（Issue 番号指定モード。統合ブランチは作らず Issue ごとのブランチ。土台は orch/new-ui）
+| 日時 | タスク | 担当 | 段階 | 結果 | メモ |
+|---|---|---|---|---|---|
+| 2026-12-07 | 人間の決定 | 人間 | - | - | #28: symlink で共有・既定は `.env` だけ・新しく作る worktree だけ。#29: 案 A・B・C を全部（C は Opus に先に設計させる） |
+| 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | - | dispatched | worktree issue-28-env-share。migration v8（作るだけ）。Opus レビュー対象（秘密情報・symlink） |
+| 2026-12-07 | I29 設計 | Opus | - | dispatched | worktree issue-29-dev-auth。A・B・C の方式と、C を安全に作れるかの判定。その後 Sonnet が実装→Opus レビュー |
+| 2026-12-07 | I28-01 の質問 | 指示役 | - | - | worktree.create の呼び出し元（tasks.ts・sessions/orchestration.ts）に sharedFiles を1行ずつ足すのを許可（範囲拡大・最小限） |
+| 2026-12-07 | I29 設計 | Opus | 設計 | 完了 | `docs/reviews/issue-29-dev-auth-design.md`（0264ae7）。A: dev スクリプトが乱数の run ID を渡し 2回目以降は open しない。B: トークン本体でなくダイジェストだけを `<home>/dev-auth/state.json`（0600・O_NOFOLLOW・所有者確認）に保存、run 変更と12時間で失効、本番は無効。C: 新しい経路は作らず、open で開いたタブが入れたトークンを古いタブが storage イベントで拾って reload（clear の競合修正が必須）。**範囲外**: 5173 を他プロセスが先に取ると起動コードがそこへ渡る |
+| 2026-12-07 | I29-S サーバ（A+B） | Sonnet | - | dispatched | worktree issue-29-dev-auth |
+| 2026-12-07 | I29-W web（C+案内文） | Sonnet | - | dispatched | worktree issue-29-dev-auth-web。終わったら指示役が issue-29-dev-auth へマージ→Opus レビュー |
+| 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet | 第1段階 | 通過→Opus レビュー中 | 指示役が実行: shared326・web786・server1086・build 通過、server 3回連続0失敗（その前に既知の runner.test.ts が負荷で1回失敗）。`01877ab`。**気になる点**: git に worktree 専用の exclude が無いため、共有の .git/info/exclude に `/.env` などを追記する（メインのチェックアウトの status からも消える）→ レビューで確認 |
+| 2026-12-07 | I29-W web（C+案内文） | Sonnet | - | 報告あり | `fff43a6`。S の完了後に issue-29-dev-auth へマージして第1段階 |
+| 2026-12-07 | I28-01 .env の symlink 共有 | Sonnet/Opus | 第1〜2段階・最終レビュー | **needs-human-review** | Opus: OK（high/medium なし、low 4: exclude したパスの通常ファイルは確認をすり抜けて消える／共有 exclude の行がメインの status からも隠して後で消されない／代案: exclude に書かず remove 直前に readlink が一致する symlink だけ unlink／exclude 追記に失敗すると worktree を消せなくなる）。設定画面 `/?mock`→設定 1280px で追加・表示を確認。ブランチ guriguri00451/issue-28-env-share（01877ab）。push・PR はしない |
+| 2026-12-07 | I29-S + I29-W | Sonnet | 第1段階 | 通過→Opus レビュー中 | W を issue-29-dev-auth へマージ（衝突なし）。shared302・web799・server1103（3回連続0失敗）・build 通過 |
+| 2026-12-07 | I29 dev 認証の引き継ぎ（A+B+C） | Sonnet/Opus | 第1段階・最終レビュー | **needs-human-review** | Opus: OK（high/medium なし）。low: L1 run ID がエージェントの PTY に引き継がれる（manager.ts の buildEnv で落とすのを推奨）／L2 同じ home で dev を2つ同時に動かすと state.json を奪い合う／L3 removeItem だけ失敗する環境での理論上の reload ループ／L4 dev 中のメモリ上のセッションに期限なし／L5 初回起動が失敗すると次の再起動でブラウザが開かない／L6 テスト不足（ディレクトリの symlink・main.ts の分岐）。ブランチ guriguri00451/issue-29-dev-auth。実機確認は人間 |
+| 2026-12-07 | 人間の決定 | 人間 | - | - | #28 は Opus 案（exclude をやめ、削除直前に一致する symlink だけ外す）へ → I28-01-fix1。#29 の L1（run ID を PTY に渡さない）を直す → I29-S-fix1。5173 の件は Issue 化 |
+| 2026-12-07 | I28-01-fix1 再レビュー | Opus | 最終レビュー | OK（high/medium なし、前回 low 4件は解消） | 残る low: ①メインの元ファイルが消えた・移った後は宙に浮いたリンクのせいでタスクを消せず、エラーから原因が分かりにくい ②再確認〜unlink の間に途中のディレクトリを差し替えられると外のファイルを unlink しうる（窓はごく短く、新しい権限ではない）。3回連続のテストは I29-S-fix1 の完了後に取り直す |
+| 2026-12-07 | I28 / I29 第1段階の取り直し | 指示役 | 第1段階 | **条件付き** | 2つとも、typecheck・web・shared・build は毎回通過。server は `src/ai/runner.test.ts`「kills the whole process group on timeout」だけが約3回に1回失敗し、3回連続0失敗を取れなかった（ワーカーがいない状態でも load 約30。base でも以前から同じ失敗）。他の server テストは毎回すべて通過。**条件をゆるめず、人間に扱いを聞く** |
+| 2026-12-07 | I29-S-fix1 | Sonnet | - | 差分確認 | bf160e1。buildEnv から SOMA_KANBAN_DEV_RUN_ID を除くだけ（指示役が差分を確認）。テストは上の取り直しに含む |
+| 2026-12-08 | I30 5173 の確認 | Opus（直接） | 第1段階 | **needs-human-review** | 案A。#29 の上に guriguri00451/issue-30-dev-port（d31a0d4、push 済み・PR なし）。乱数入りの探り `/api/dev-probe` が Vite の proxy 経由でサーバ自身に届いたときだけ URL を表示・オープン。応答は 401 のまま（公開 API を増やさない）。実機: 通常起動は開く／5173 を別プロセスで塞ぐと URL を出さず理由を表示。typecheck・shared302・web799・server1118・build 通過。server 全体の連続実行は load 25 で無関係の PTY 系（runner・ws/connection・auto-run）が時々落ち、該当ファイルの単体3回は0失敗。既知の限界: 5173 の相手が探りを 4317 へ転送すると見分けられない（同じユーザーのプロセス） |
+| 2026-12-08 | I31 赤ペン編集の置き換え・元に戻す | Opus（直接） | 第1〜2段階 | **needs-human-review** | 人間の決定: 案A（元＋編集後の2ファイル）・再編集は編集後に重ねる・送信後の置き換えは送り直さない。guriguri00451/issue-31-attachment-replace（5750b7b、push・PR なし）。`PUT/DELETE /api/tasks/:id/attachments/:attachmentId/edited`。作業ディレクトリのコピー名は版ごと（`<id>-edited-<版>.png`）で、前の版を渡していたときだけ差し替え。未保存の添付も元画像を持ち、作成後は元→置き換えの順で送る。上限ちょうどでも編集できる（Annotator の blockedReason は使い道が無くなったので削除）。typecheck・shared302・web795・server1077（3回連続0失敗）・build 通過。`/?mock#/p/p-game/tasks/t/t-4` の編集ダイアログ 1280/375px で「編集済み」「元に戻す」を確認（はみ出し・コンソールエラーなし）。**注意**: migration は v9（v8 は #28）。**#28 より先にマージすると v8 が飛ばされる**ので順番を守る。`npm run e2e` は土台でも4本とも旧ボード前提で落ちる（N-021 未着手）ので、e2e の文言だけ直して未実行。**人間の確認**: 描き心地・バッジの見た目、実機エージェントが編集後の画像を読むか |
+| 2026-12-08 | 人間の決定 | 人間 | - | - | #28 の扱い（runner.test の不安定さで条件付きだった件）を含め、マージは指示役に任せる。#28 → #31 の順 |
+| 2026-12-08 | #28・#31 統合 | 指示役 | 統合 | completed | `orch/new-ui` を初めて push。PR #32（#28）→ #33（#31）の順に orch/new-ui へマージ。衝突は migrations.ts の末尾だけ（v8 と v9 を両方残した）。統合後 typecheck・shared326・web802・server1105・build 通過。server 全体の連続実行は load 約20で `ai/runner.test.ts`・`play/play.test.ts` が1回ずつ落ちた（どちらも変更範囲外。単体では大半が通過）。Issue #28・#31 はクローズ。worktree issue-28-env-share・issue-31-attachment-replace は削除（ブランチは残す）。#29・#30 は未マージ |
+| 2026-12-08 | #29・#30 統合 | 指示役 | 統合 | completed | 人間の指示で取り込み。PR #34（#29）→ #35（#30、issue-30-dev-port の d31a0d4）の順に orch/new-ui へマージ。衝突なし。統合後 typecheck・shared326・web822・server1161・build 通過。server 全体3回のうち1回 `ws/connection.test.ts` の backpressure が落ちた（変更範囲外、単体5回は0失敗、load 約15）。Issue #29・#30 はクローズ。worktree issue-29-dev-auth・issue-29-dev-auth-web・issue-30-dev-port は削除（ブランチは残す）。リモートの別案 `issue-30-dev-origin-probe`（a409ab6）は使っていない。**残る人間の確認**: dev 再起動でタブが増えない・古いタブが戻ること（#29 の実機） |
 ## GitHub Issue / PR 連携（プロジェクト単位の設定）
 | 日時 | タスク | 担当 | 結果 | メモ |
 |---|---|---|---|---|

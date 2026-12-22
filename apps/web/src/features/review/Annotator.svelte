@@ -33,10 +33,9 @@
     /** `saver` を渡さない通常の差し戻しでは必須 */
     api?: Pick<ApiClient, 'createAnnotation'>
     /**
-     * 差し戻しではなく、合成した PNG を呼び出し側に渡して保存する（添付画像の編集用）。
-     * コメント欄は出さず、`blockedReason` があるあいだは保存を止めて理由を見せる
+     * 差し戻しではなく、合成した PNG を呼び出し側に渡して保存する（添付画像の編集用）。コメント欄は出さない
      */
-    saver?: { label: string; blockedReason?: string; save: (png: Blob) => Promise<void> }
+    saver?: { label: string; save: (png: Blob, strokes: Stroke[]) => Promise<void> }
     onSent?: (annotation: Annotation) => void
     /** 書き込みをやめて、ビューアに戻る */
     onClose: () => void
@@ -249,7 +248,7 @@
     try {
       if (saver) {
         const strokes = $state.snapshot(history.present) as Stroke[]
-        await saver.save(await renderAnnotatedPng(target.source, target.width, target.height, strokes))
+        await saver.save(await renderAnnotatedPng(target.source, target.width, target.height, strokes), strokes)
         return
       }
       if (!api) throw new Error('差し戻し先の API が渡されていません')
@@ -380,8 +379,7 @@
 
   {#if saver}
     <div class="form saver">
-      {#if saver.blockedReason}<p class="notice" role="status">{saver.blockedReason}</p>{/if}
-      <button type="button" class="primary" disabled={isSending || !!saver.blockedReason} onclick={() => void send()}>
+      <button type="button" class="primary" disabled={isSending} onclick={() => void send()}>
         {isSending ? '保存中…' : saver.label}
       </button>
     </div>
@@ -523,9 +521,6 @@
     justify-content: flex-end;
     align-items: center;
     flex-wrap: wrap;
-  }
-  .form.saver .notice {
-    margin: 0;
   }
   .comment {
     flex: 1;

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>soma-kanban 新UI モック</title>
+<!-- 色・余白は本体と同じトークンを使う。モックなので外部読み込みはしない -->
+<link rel="stylesheet" href="../../apps/web/src/styles/tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: var(--font-size-md)/var(--line-height-tight) var(--font-sans); background: var(--color-bg); color: var(--color-text); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  a { color: inherit; text-decoration: none; }
+  .muted { color: var(--color-text-muted); }
+  .sm { font-size: var(--font-size-sm); }
+  .mono { font-family: var(--font-mono); }
+
+  .mockbar { background: var(--color-warning-bg); color: var(--color-warning); padding: var(--space-2) var(--space-4); font-size: var(--font-size-sm); display: flex; gap: var(--space-4); flex-wrap: wrap; }
+  .mockbar a { text-decoration: underline; }
+
+  /* 上部: プロジェクトタブ。プロジェクトはここだけで選ぶ */
+  .tabs { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-4); background: var(--color-surface); border-bottom: var(--border-width) solid var(--color-border); }
+  .tab { padding: var(--space-3) var(--space-4); border-bottom: 3px solid transparent; display: flex; align-items: center; gap: var(--space-2); }
+  .tab.on { border-color: var(--color-accent); font-weight: var(--font-weight-bold); background: var(--color-surface-sunken); }
+  .dot { width: 0.6rem; height: 0.6rem; border-radius: var(--radius-pill); background: var(--color-text-muted); display: inline-block; }
+  .spacer { flex: 1; }
+  .badge { background: var(--color-unread); color: var(--color-accent-text); border-radius: var(--radius-pill); font-size: var(--font-size-xs); padding: 0 var(--space-2); }
+
+  /* プロジェクト画面: 左ボード + 右に常駐の相談 AI */
+  .project { display: grid; grid-template-columns: 1fr var(--dialog-width); gap: var(--space-4); padding: var(--space-4); height: calc(100vh - 7rem); }
+  .panel { background: var(--window-bg); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-lg); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .panel > header { padding: var(--space-3) var(--space-4); border-bottom: var(--border-width) solid var(--color-border); display: flex; align-items: center; gap: var(--space-3); }
+  .panel > header h2 { margin: 0; font-size: var(--font-size-lg); }
+  .scroll { overflow: auto; min-height: 0; flex: 1; padding: var(--space-4); }
+
+  /* タスクは縦に並べ、1件ずつ折りたたみ/展開する。状態は行頭のピルで示す */
+  .group { margin-bottom: var(--space-4); }
+  .group > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); padding: var(--space-1) 0 var(--space-2); }
+  .group > summary::before { content: '▸'; color: var(--color-text-muted); transition: transform var(--duration-fast) var(--ease-standard); }
+  .group[open] > summary::before { transform: rotate(90deg); }
+  .row { background: var(--color-surface); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-2); }
+  .row[open] { border-color: var(--color-accent); }
+  .row > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+  .row > summary:hover { background: var(--color-surface-hover); }
+  .row > summary::-webkit-details-marker, .group > summary::-webkit-details-marker { display: none; }
+  .row .chev { color: var(--color-text-muted); transition: transform var(--duration-fast) var(--ease-standard); }
+  .row[open] .chev { transform: rotate(90deg); }
+  .row .t { font-weight: var(--font-weight-medium); }
+  .row .hint { margin-left: auto; text-align: right; }
+  .row .body { padding: var(--space-3) var(--space-4) var(--space-4); border-top: var(--border-width) solid var(--color-border); }
+  .pill { font-size: var(--font-size-xs); border-radius: var(--radius-pill); padding: 0 var(--space-2); display: inline-block; white-space: nowrap; }
+  .s-wait { background: var(--color-status-waiting-bg); color: var(--color-status-waiting); }
+  .s-review { background: var(--color-accent-bg); color: var(--color-accent); }
+  .s-run { background: var(--color-status-running-bg); color: var(--color-status-running); }
+  .s-done { background: var(--color-status-exited-bg); color: var(--color-status-exited); }
+  /* 差し戻しはタスク専用のチャット。相談 AI（プロジェクト共通）とは別に、そのタスクの実行 AI へ直す点を伝える */
+  .rework { margin-top: var(--space-3); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-sunken); padding: var(--space-3); }
+  .rework .msg { margin-bottom: var(--space-2); }
+  .rework .composer { padding: 0; border: 0; margin-top: var(--space-2); }
+  .toolbar { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
+
+  .section { margin-bottom: var(--space-3); }
+  .section h3 { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); color: var(--color-text-muted); }
+  .now { background: var(--color-status-running-bg); color: var(--color-status-running); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }
+  .log { background: var(--color-preview-bg); color: var(--color-text); border-radius: var(--radius-md); padding: var(--space-3); font-family: var(--font-mono); font-size: var(--font-size-sm); }
+  .ask { background: var(--color-warning-bg); border: var(--border-width) solid var(--color-warning); border-radius: var(--radius-md); padding: var(--space-4); }
+  .actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+  .media { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+  .shot { background: var(--color-preview-bg); border-radius: var(--radius-md); aspect-ratio: 16/10; display: grid; place-items: center; color: var(--color-text-muted); }
+  .result { background: var(--color-success-bg); color: var(--color-success); border-radius: var(--radius-md); padding: var(--space-4); }
+
+  /* 相談 AI */
+  .usage { margin-left: auto; text-align: right; font-size: var(--font-size-xs); color: var(--color-text-muted); }
+  .btn { border: var(--border-width) solid var(--color-border); background: var(--color-surface); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+  .btn.primary { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
+  .btn.danger { color: var(--color-danger); }
+  .msg { max-width: 85%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); margin-bottom: var(--space-3); }
+  .msg.me { margin-left: auto; background: var(--color-accent); color: var(--color-accent-text); }
+  .msg.ai { background: var(--color-surface-sunken); }
+  .msg .u { display: block; font-size: var(--font-size-xs); opacity: .7; margin-top: var(--space-1); }
+  .proposal { border: var(--border-width) solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-3); margin-bottom: var(--space-3); background: var(--color-surface); }
+  .proposal label { display: flex; gap: var(--space-2); font-weight: var(--font-weight-medium); }
+  .composer { padding: var(--space-3) var(--space-4); border-top: var(--border-width) solid var(--color-border); display: flex; gap: var(--space-2); }
+  .composer textarea { flex: 1; font: inherit; background: var(--color-surface-sunken); color: var(--color-text); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-2); resize: none; height: 3.5rem; }
+
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="mockbar">
+  <strong>MOCK</strong> 見た目の叩き台（動かない部分あり）。
+  <a href="#/project">プロジェクト画面</a>
+</div>
+
+<nav class="tabs">
+  <a class="tab" href="#/all">すべて</a>
+  <a class="tab on" href="#/project"><span class="dot" style="background:var(--color-project-1)"></span>space-shooter</a>
+  <a class="tab" href="#/project"><span class="dot" style="background:var(--color-project-5)"></span>portfolio-site</a>
+  <a class="tab" href="#/project"><span class="dot" style="background:var(--color-project-3)"></span>godot-platformer</a>
+  <span class="spacer"></span>
+  <span class="sm muted">通知 <span class="badge">2</span></span>
+</nav>
+
+<!-- ===== プロジェクト画面 ===== -->
+<main id="view-project" class="project">
+  <section class="panel">
+    <header><h2>タスク</h2><span class="muted sm">space-shooter ・ 完了処理: PR</span>
+      <span class="spacer"></span>
+      <button class="btn sm" onclick="setAll(true)">すべて展開</button>
+      <button class="btn sm" onclick="setAll(false)">すべて折りたたむ</button>
+    </header>
+    <div class="scroll">
+
+      <details class="group" open>
+        <summary><span class="pill s-wait">許可待ち</span> 1</summary>
+        <details class="row" open>
+          <summary><span class="chev">▸</span><span class="t">敵の弾幕パターンを追加</span><span class="hint sm muted">「npm test」の実行を待っています</span></summary>
+          <div class="body">
+            <div class="section"><h3>初期プロンプト</h3><div>既存の enemy.ts に弾幕パターンを 3 つ追加する。テストも書く。</div></div>
+            <div class="ask"><strong>許可が必要です</strong><div class="mono sm" style="margin-top:var(--space-2)">npm test</div>
+              <div class="actions"><button class="btn primary">許可して続ける</button><button class="btn">拒否</button></div></div>
+          </div>
+        </details>
+      </details>
+
+      <details class="group" open>
+        <summary><span class="pill s-review">レビュー待ち</span> 2</summary>
+        <details class="row">
+          <summary><span class="chev">▸</span><span class="t">ステージ選択画面の演出</span><span class="hint sm muted">画像 2 枚</span></summary>
+          <div class="body">
+            <div class="section"><h3>成果物（クリックで拡大）</h3><div class="media"><div class="shot">画像 1</div><div class="shot">画像 2</div></div></div>
+            <div class="section"><h3>AI のまとめ</h3><div>ステージ選択に拡大アニメーションを追加しました。既存テストは通っています。</div></div>
+            <div class="actions"><button class="btn primary">OK（完了処理へ）</button><button class="btn" onclick="toggleRework(this)">差し戻し</button></div>
+            <div class="rework hidden">
+              <h3 class="sm muted" style="margin:0 0 var(--space-2)">差し戻し: このタスクの AI に直す点を伝える</h3>
+              <div class="msg me">拡大アニメーションが速すぎる。0.4 秒くらいに</div>
+              <div class="msg ai">0.4 秒に直して再実行しました。もう一度確認してください。</div>
+              <div class="composer">
+                <textarea placeholder="どこをどう直すか（Cmd+Enter で差し戻す）"></textarea>
+                <button class="btn primary">差し戻す</button>
+              </div>
+            </div>
+          </div>
+        </details>
+        <details class="row">
+          <summary><span class="chev">▸</span><span class="t">被弾エフェクト</span><span class="hint sm muted">動画 1 本</span></summary>
+          <div class="body">
+            <div class="section"><h3>成果物</h3><div class="shot">動画</div></div>
+            <div class="actions"><button class="btn primary">OK（完了処理へ）</button><button class="btn" onclick="toggleRework(this)">差し戻し</button></div>
+            <div class="rework hidden">
+              <h3 class="sm muted" style="margin:0 0 var(--space-2)">差し戻し: このタスクの AI に直す点を伝える</h3>
+              <div class="composer">
+                <textarea placeholder="どこをどう直すか（Cmd+Enter で差し戻す）"></textarea>
+                <button class="btn primary">差し戻す</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </details>
+
+      <details class="group" open>
+        <summary><span class="pill s-run">実行中</span> 1</summary>
+        <details class="row">
+          <summary><span class="chev">▸</span><span class="t">スコア保存をローカルに</span><span class="hint sm muted">いま: save.ts を書いています</span></summary>
+          <div class="body">
+            <div class="section"><div class="now">いま: save.ts にスコア保存を書いています</div></div>
+            <div class="section"><h3>ログ</h3><div class="log">$ edit src/save.ts<br>$ edit src/score.ts<br>$ npm run typecheck … ok</div></div>
+          </div>
+        </details>
+      </details>
+
+      <details class="group">
+        <summary><span class="pill s-done">完了</span> 1</summary>
+        <details class="row">
+          <summary><span class="chev">▸</span><span class="t">タイトル画面のロゴ差し替え</span><span class="hint sm muted">PR #31 を作成済み</span></summary>
+          <div class="body"><div class="result"><strong>完了処理が済みました</strong>
+            <div class="sm" style="margin-top:var(--space-1)">commit → push → PR #31 を作成。プロジェクト設定が「merge」なら直接マージ。</div></div></div>
+        </details>
+      </details>
+
+    </div>
+  </section>
+
+  <section class="panel">
+    <header>
+      <h2>相談 AI</h2>
+      <div class="usage">
+        <div>直近 3.2k tokens</div>
+        <div>会話全体 18.4k tokens</div>
+      </div>
+      <button class="btn danger" title="会話を空にする。作ったタスクは消えない">リセット</button>
+    </header>
+    <div class="scroll">
+      <div class="msg me">敵の弾幕を増やしたい。あとスコアも残したい</div>
+      <div class="msg ai">2 つに分けました。作りたいものにチェックしてください。<span class="u">+2.1k tokens（コードを読みました）</span></div>
+      <div class="proposal"><label><input type="checkbox" checked> 敵の弾幕パターンを追加</label><div class="sm muted">既存の enemy.ts に 3 パターン足す。</div></div>
+      <div class="proposal"><label><input type="checkbox" checked> スコア保存をローカルに</label><div class="sm muted">localStorage に最高スコアを保存する。</div></div>
+      <button class="btn primary">選んだ 2 件を作成</button>
+    </div>
+    <div class="composer">
+      <textarea placeholder="作りたいものを伝えてください（Cmd+Enter で送信）"></textarea>
+      <button class="btn primary">送信</button>
+    </div>
+  </section>
+</main>
+
+<script>
+  // 差し戻しボタンで、そのタスクのチャット欄を開閉する
+  function toggleRework(button) { button.closest('.body').querySelector('.rework').classList.toggle('hidden'); }
+  // すべて展開 / 折りたたみ（グループは開いたまま、タスク行だけ切り替える）
+  function setAll(isOpen) { document.querySelectorAll('details.row').forEach((row) => { row.open = isOpen; }); }
+</script>
+</body>
+</html>

@@ -1,12 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { PTY_SIZE_MAX, PTY_SIZE_MIN, type AgentPreset, type Session } from '@soma-kanban/shared'
+import { PTY_SIZE_MAX, PTY_SIZE_MIN, applyModelToArgs, isValidModelName, supportsModelOverride, type AgentPreset, type Session } from '@soma-kanban/shared'
+import { DEV_RUN_ID_ENV } from '../dev-auth.js'
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
 import { nodePtyFactory, reapOrphanedProcessGroup, type PtyFactory, type PtyProcess } from './pty.js'
 import { ensureReviewDirSync } from './review-dir.js'
 import { RingBuffer } from './ring-buffer.js'
 import type { HookTokenIssuer } from './types.js'
+
+// エージェントが自分で server を dev 起動すると、引き継いだ run ID で同じ home の dev-auth/state.json を
+// 「同じ run の再起動」と見なし、人間のセッションを復元・上書きしてしまうため渡さない
+const ENV_KEYS_NOT_INHERITED = new Set([DEV_RUN_ID_ENV])
 
 const DEFAULT_RING_BUFFER_BYTES = 256 * 1024
 const INITIAL_COLS = 120
@@ -36,6 +41,8 @@ export interface SessionManagerOptions {
   ringBufferBytes?: number
   /** DB に保存するログのセッションごとの上限。既定 16MB */
   logLimitBytes?: number
+  /** SIGHUP / SIGKILL の後に終了を待つ時間。テストで縮める */
+  killGraceMs?: number
 }
 
 export type SessionEvent = { type: 'data'; data: string } | { type: 'status'; session: Session }
@@ -45,6 +52,9 @@ export class SessionNotRunningError extends Error {
 }
 export class SessionStartError extends Error {
   override name = 'SessionStartError'
+}
+export class SessionStopError extends Error {
+  override name = 'SessionStopError'
 }
 
 interface LiveSession {
@@ -65,6 +75,8 @@ interface LiveSession {
   exited: Promise<void>
   markExited: () => void
   isFinished: boolean
+  /** PTY から終了通知が実際に届いた。isFinished はタイムアウトで打ち切った場合も true になる */
+  isExitConfirmed: boolean
 }
 
 export class SessionManager {
@@ -75,7 +87,11 @@ export class SessionManager {
   private readonly prepareWorkdir?: (cwd: string) => void
   private readonly ringBufferBytes: number
   private readonly logLimitBytes: number
+  private readonly killGraceMs: number
   private readonly live = new Map<string, LiveSession>()
+  /** 終了を確認できないまま打ち切ったもの。プロセスが残っている可能性がある */
+  private readonly unconfirmed = new Set<LiveSession>()
+  private readonly startBlockedTaskIds = new Set<string>()
   private readonly statusListeners = new Set<(session: Session) => void>()
   private readonly outputListeners = new Set<(sessionId: string, data: string) => void>()
   private isShutDown = false
@@ -88,6 +104,7 @@ export class SessionManager {
     this.prepareWorkdir = options.prepareWorkdir
     this.ringBufferBytes = options.ringBufferBytes ?? DEFAULT_RING_BUFFER_BYTES
     this.logLimitBytes = options.logLimitBytes ?? DEFAULT_LOG_LIMIT_BYTES
+    this.killGraceMs = options.killGraceMs ?? KILL_GRACE_MS
   }
 
   recoverOnStartup(): number {
@@ -102,8 +119,13 @@ export class SessionManager {
     return this.store.sessions.markRunningAsOrphaned()
   }
 
-  start(input: { taskId: string; presetId: string }): Session {
+  /** model は枠ごとの指定。claude プリセットにだけ `--model` として反映する（他は書式未確認なので無視） */
+  start(input: { taskId: string; presetId: string; model?: string }): Session {
     if (this.isShutDown) throw new SessionStartError('session manager is shut down')
+    // 呼び出し元の検証に頼らず、argv に入る直前でも必ず検証する。メッセージに値は含めない
+    if (input.model !== undefined && !isValidModelName(input.model)) throw new SessionStartError('model name is invalid')
+    // 全ての起動経路（API・自動実行・差し戻し・親子）がここを通るので、削除中の起動はここで止める
+    if (this.startBlockedTaskIds.has(input.taskId)) throw new SessionStartError('タスクの削除中はセッションを起動できません')
     const task = this.store.tasks.get(input.taskId)
     if (!task) throw new SessionStartError(`task not found: ${input.taskId}`)
     const project = this.store.projects.get(task.projectId)
@@ -123,8 +145,10 @@ export class SessionManager {
       throw new SessionStartError(`failed to prepare working directory ${cwd}: ${errorMessage(error)}`)
     }
 
-    const created = this.store.sessions.create(input)
-    const args = isClaudeCommand(preset.command) ? ['--settings', buildClaudeHooksSettings(), ...preset.args] : [...preset.args]
+    const created = this.store.sessions.create({ taskId: input.taskId, presetId: input.presetId })
+    const isClaude = supportsModelOverride(preset.command)
+    const presetArgs = isClaude && input.model !== undefined ? applyModelToArgs(preset.args, input.model) : preset.args
+    const args = isClaude ? ['--settings', buildClaudeHooksSettings(), ...presetArgs] : [...presetArgs]
 
     let pty: PtyProcess
     try {
@@ -140,10 +164,15 @@ export class SessionManager {
     const entry: LiveSession = {
       session: running, pty, ring: new RingBuffer(this.ringBufferBytes), cols: INITIAL_COLS, rows: INITIAL_ROWS, listeners: new Set(),
       pendingLog: '', pendingLogBytes: 0, storedLogBytes: 0, isLogLimitReached: false, exited, markExited, isFinished: false,
+      isExitConfirmed: false,
     }
     this.live.set(running.id, entry)
     pty.onData((data) => this.handleData(entry, data))
-    pty.onExit((exit) => this.handleExit(entry, exit.signal ? SIGNAL_EXIT_CODE_BASE + exit.signal : exit.exitCode))
+    pty.onExit((exit) => {
+      entry.isExitConfirmed = true
+      this.unconfirmed.delete(entry)
+      this.handleExit(entry, exit.signal ? SIGNAL_EXIT_CODE_BASE + exit.signal : exit.exitCode)
+    })
     this.emitStatus(entry, running)
     return running
   }
@@ -152,6 +181,27 @@ export class SessionManager {
     const entry = this.requireLive(sessionId)
     await this.terminate(entry)
     return this.store.sessions.get(sessionId)!
+  }
+
+  /** 解除関数を返すまで、このタスクの起動を断る。すでに塞がれていれば undefined */
+  blockStarts(taskId: string): (() => void) | undefined {
+    if (this.startBlockedTaskIds.has(taskId)) return undefined
+    this.startBlockedTaskIds.add(taskId)
+    return () => void this.startBlockedTaskIds.delete(taskId)
+  }
+
+  /**
+   * タスクの全セッションを止め、終了を確認できなければ SessionStopError を投げる。
+   * stop() と違ってタイムアウトを成功扱いにしない（呼び出し側がこの後で作業フォルダを消すため）
+   */
+  async stopTaskSessions(taskId: string): Promise<void> {
+    const entries = [...this.live.values(), ...this.unconfirmed].filter((entry) => entry.session.taskId === taskId)
+    // 1 件が失敗しても、残りの停止が終わるまで待ってから返す
+    const results = await Promise.allSettled(entries.map((entry) => this.terminate(entry, { shouldGiveUp: false })))
+    const hasFailure = results.some((result) => result.status === 'rejected')
+    if (hasFailure || entries.some((entry) => !entry.isExitConfirmed)) {
+      throw new SessionStopError(`could not confirm session exit for task ${taskId}`)
+    }
   }
 
   write(sessionId: string, data: string): void {
@@ -252,7 +302,9 @@ export class SessionManager {
 
   private buildEnv(preset: AgentPreset, sessionId: string, reviewDir: string): Record<string, string> {
     const inherited = Object.fromEntries(
-      Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined),
+      Object.entries(process.env).filter(
+        (pair): pair is [string, string] => pair[1] !== undefined && !ENV_KEYS_NOT_INHERITED.has(pair[0]),
+      ),
     )
     return {
       ...inherited,
@@ -331,15 +383,18 @@ export class SessionManager {
    * SIGHUP → 猶予 → SIGKILL。シグナルはプロセスグループ全体に届く（pty.ts）。
    * 親が SIGHUP で先に死んでも、SIGHUP を無視する孫が残るので、完了の前に必ずグループへ SIGKILL を送る。
    */
-  private async terminate(entry: LiveSession): Promise<void> {
+  private async terminate(entry: LiveSession, { shouldGiveUp = true } = {}): Promise<void> {
     if (entry.isFinished) return
     entry.pty.kill('SIGHUP')
-    if (await this.waitForExit(entry, KILL_GRACE_MS)) {
+    if (await this.waitForExit(entry, this.killGraceMs)) {
       entry.pty.kill('SIGKILL')
       return
     }
     entry.pty.kill('SIGKILL')
-    if (await this.waitForExit(entry, KILL_GRACE_MS)) return
+    if (await this.waitForExit(entry, this.killGraceMs)) return
+    // live に残しておき、後で終了通知が来れば通常どおり片付くようにする
+    if (!shouldGiveUp) return
+    this.unconfirmed.add(entry)
     // SIGKILL でも終了通知が来ない場合でも、呼び出し側を待たせ続けない
     this.handleExit(entry, SIGNAL_EXIT_CODE_BASE + SIGKILL_NUMBER)
   }
@@ -397,7 +452,6 @@ function validatePreset(preset: AgentPreset): void {
   }
 }
 
-const isClaudeCommand = (command: string): boolean => path.basename(command) === 'claude'
 
 function isDirectory(target: string): boolean {
   try {
