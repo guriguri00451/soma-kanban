@@ -112,6 +112,21 @@
     if (stores.tasks.lastError === null) await stores.tasks.load()
   }
 
+  /**
+   * Todo のカードは、ドラッグで In Progress に入れたときと同じ経路（move → サーバの自動起動）で動かしてから開く。
+   * 起動はサーバが移動のレスポンス後に走らせるので、ここでは待たずにパネルを開く
+   */
+  async function handleOpenTerminal(taskId: string): Promise<void> {
+    const task = stores.tasks.items.find((item) => item.id === taskId)
+    onOpenTerminal(taskId)
+    if (task?.column !== 'todo') return
+    // order は「同じプロジェクトの列内の挿入位置」なので、末尾 = 同プロジェクトの件数（In Progress 列は review も同居）
+    const order = stores.tasks.items.filter(
+      (item) => item.projectId === task.projectId && (item.column === 'in_progress' || item.column === 'review'),
+    ).length
+    await commit({ taskId, column: 'in_progress', order })
+  }
+
   async function handleDelete(taskId: string): Promise<void> {
     const task = stores.tasks.items.find((item) => item.id === taskId)
     if (!task) return
@@ -167,7 +182,7 @@
                   attachmentCount={stores.attachments.count(task.id)}
                   {thumbnailSrc}
                   {onPlay}
-                  {onOpenTerminal}
+                  onOpenTerminal={handleOpenTerminal}
                   {onOpenReview}
                   onDelete={handleDelete}
                   {onEdit}
