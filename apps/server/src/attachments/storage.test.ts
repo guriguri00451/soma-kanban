@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES } from '@soma-kanban/shared'
+import { MAX_ATTACHMENTS_PER_TASK } from '@soma-kanban/shared'
 import { openStore, type Store } from '../store/index.js'
 import { AttachmentLimitError } from '../store/repos.js'
 import { AttachmentRejectedError, AttachmentStorage } from './storage.js'
@@ -51,11 +51,30 @@ describe('AttachmentStorage', () => {
     await expect(storage.save({ taskId, fileName: 'x.png', content: Buffer.alloc(0) })).rejects.toBeInstanceOf(AttachmentRejectedError)
   })
 
-  it('accepts exactly the size limit and rejects one byte more', async () => {
-    const atLimit = png(MAX_ATTACHMENT_BYTES - 8)
-    await expect(storage.save({ taskId, fileName: 'a.png', content: atLimit })).resolves.toBeDefined()
-    await expect(storage.save({ taskId, fileName: 'b.png', content: Buffer.concat([atLimit, Buffer.alloc(1)]) }))
-      .rejects.toMatchObject({ reason: 'too-large' })
+  it('saves an image over 10MB from a stream and records its size', async () => {
+    const sizeBytes = 11 * 1024 * 1024
+    const content = png(sizeBytes - 8)
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(content.subarray(0, 5)) // 先頭の判定が複数チャンクにまたがっても通る
+        controller.enqueue(content.subarray(5))
+        controller.close()
+      },
+    })
+    const saved = await storage.save({ taskId, fileName: 'big.png', content: stream })
+    expect(saved.sizeBytes).toBe(sizeBytes)
+    expect((await fs.stat(storage.filePath(saved))).size).toBe(sizeBytes)
+  })
+
+  it('removes the temporary file when a streamed body is not an image', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Buffer.from('GIF89a'.repeat(100)))
+        controller.close()
+      },
+    })
+    await expect(storage.save({ taskId, fileName: 'x.png', content: stream })).rejects.toMatchObject({ reason: 'unsupported-type' })
+    expect(await fs.readdir(path.join(home, 'attachments', taskId))).toEqual([])
   })
 
   it('rejects the sixth attachment and leaves no orphan file', async () => {

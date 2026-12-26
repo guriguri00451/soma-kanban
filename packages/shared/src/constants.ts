@@ -23,7 +23,6 @@ export const LAUNCH_CODE_FRAGMENT_KEY = 'code'
 
 export const MAX_ATTACHMENTS_PER_TASK = 5
 export const ATTACHMENT_MIME_TYPES: readonly AttachmentMime[] = ['image/png', 'image/jpeg']
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 /** `task:progress` の一行の最大文字数。画面の一行表示に収まる長さで、server が切り、guard も同じ値で弾く */
 export const TASK_PROGRESS_MAX_LENGTH = 200

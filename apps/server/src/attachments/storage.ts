@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import {
-  ATTACHMENT_MIME_TYPES, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES,
+  ATTACHMENT_MIME_TYPES, MAX_ATTACHMENTS_PER_TASK,
   type AttachmentMime, type TaskAttachment,
 } from '@soma-kanban/shared'
 import { sniffMediaType } from '../review/media-storage.js'
@@ -12,10 +16,14 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const DIR_MODE = 0o700
 const FILE_MODE = 0o600
 const MAX_FILE_NAME_LENGTH = 200
+const SNIFF_BYTES = 32
 const EXTENSION_BY_MIME: Readonly<Record<AttachmentMime, string>> = { 'image/png': '.png', 'image/jpeg': '.jpg' }
 
+/** 画像の本体。大きい画像でもメモリに溜めないよう、HTTP 本文はストリームのまま受ける */
+export type ImageSource = Buffer | WebReadableStream<Uint8Array>
+
 export class AttachmentRejectedError extends Error {
-  constructor(readonly reason: 'too-large' | 'unsupported-type' | 'empty') {
+  constructor(readonly reason: 'unsupported-type' | 'empty') {
     super(`attachment rejected: ${reason}`)
     this.name = 'AttachmentRejectedError'
   }
@@ -39,17 +47,24 @@ export class AttachmentStorage {
     return path.join(this.root, taskId)
   }
 
-  async save(input: { taskId: string; fileName: string; content: Buffer }): Promise<TaskAttachment> {
-    const mime = checkImage(input.content)
+  async save(input: { taskId: string; fileName: string; content: ImageSource }): Promise<TaskAttachment> {
     const id = randomUUID()
     const dir = this.taskDir(input.taskId)
     await fsp.mkdir(dir, { recursive: true, mode: DIR_MODE })
+    // 拡張子は中身を見るまで決まらないので、一時ファイルに書いてから確定名へ rename する。
     // ファイル名はユーザー入力を使わず ID と mime から作る（元のファイル名は DB の表示用だけ）
+    const temporary = path.join(dir, `${id}.upload.tmp`)
+    const { mime, sizeBytes } = await spoolImage(input.content, temporary)
     const filePath = path.join(dir, `${id}${EXTENSION_BY_MIME[mime]}`)
-    await fsp.writeFile(filePath, input.content, { flag: 'wx', mode: FILE_MODE })
+    try {
+      await fsp.rename(temporary, filePath)
+    } catch (error) {
+      await fsp.rm(temporary, { force: true })
+      throw error
+    }
     try {
       return this.store.attachments.create({
-        id, taskId: input.taskId, fileName: sanitizeFileName(input.fileName), mime, sizeBytes: input.content.length,
+        id, taskId: input.taskId, fileName: sanitizeFileName(input.fileName), mime, sizeBytes,
       }, MAX_ATTACHMENTS_PER_TASK)
     } catch (error) {
       // 上限超過などで DB に入らなかったファイルを孤児にしない
@@ -72,21 +87,20 @@ export class AttachmentStorage {
   }
 
   /** 赤ペン後の画像で置き換える。元画像は残す。再編集は前の編集後を上書きする */
-  async saveEdited(attachmentId: string, content: Buffer): Promise<TaskAttachment | undefined> {
-    const mime = checkImage(content)
+  async saveEdited(attachmentId: string, content: ImageSource): Promise<TaskAttachment | undefined> {
     const before = this.store.attachments.get(attachmentId)
     if (!before) return undefined
-    const destination = this.editedFilePath(before.taskId, before.id, mime)
     // 一時ファイル → rename で差し替え、読み手が書きかけの画像を見ないようにする
-    const temporary = `${destination}.${randomUUID()}.tmp`
-    await fsp.writeFile(temporary, content, { flag: 'wx', mode: FILE_MODE })
+    const temporary = path.join(this.taskDir(before.taskId), `${before.id}-edited.${randomUUID()}.tmp`)
+    const { mime, sizeBytes } = await spoolImage(content, temporary)
+    const destination = this.editedFilePath(before.taskId, before.id, mime)
     try {
       await fsp.rename(temporary, destination)
     } catch (error) {
       await fsp.rm(temporary, { force: true })
       throw error
     }
-    const after = this.store.attachments.setEdited(attachmentId, { mime, sizeBytes: content.length })
+    const after = this.store.attachments.setEdited(attachmentId, { mime, sizeBytes })
     if (!after) {
       // 書いている間に添付が消された。残すと孤児になる
       await fsp.rm(destination, { force: true })
@@ -121,13 +135,49 @@ export class AttachmentStorage {
 }
 
 /** クライアント申告の Content-Type や拡張子は信用せず、先頭バイトで判定する */
-function checkImage(content: Buffer): AttachmentMime {
-  if (content.length === 0) throw new AttachmentRejectedError('empty')
-  if (content.length > MAX_ATTACHMENT_BYTES) throw new AttachmentRejectedError('too-large')
-  const sniffed = sniffMediaType(content.subarray(0, 32))
+function detectMime(head: Buffer): AttachmentMime {
+  if (head.length === 0) throw new AttachmentRejectedError('empty')
+  const sniffed = sniffMediaType(head)
   const mime = ATTACHMENT_MIME_TYPES.find((allowed) => allowed === sniffed?.contentType)
   if (!mime) throw new AttachmentRejectedError('unsupported-type')
   return mime
+}
+
+/**
+ * 本体を一時ファイルへ直接書く。サイズ上限は設けない（人間の決定）が、メモリには溜めない。
+ * 先頭だけ見て形式を判定し、画像でなければ残りを読まずに中断して一時ファイルを消す。
+ */
+async function spoolImage(source: ImageSource, temporary: string): Promise<{ mime: AttachmentMime; sizeBytes: number }> {
+  const readable = Buffer.isBuffer(source) ? Readable.from([source]) : Readable.fromWeb(source)
+  let head = Buffer.alloc(0)
+  let sizeBytes = 0
+  let mime: AttachmentMime | undefined
+  const sniffer = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      sizeBytes += chunk.length
+      if (mime === undefined) {
+        head = Buffer.concat([head, chunk.subarray(0, SNIFF_BYTES - head.length)])
+        if (head.length >= SNIFF_BYTES) {
+          try { mime = detectMime(head) } catch (error) { return callback(error as Error) }
+        }
+      }
+      callback(null, chunk)
+    },
+    flush(callback) {
+      // 32 バイトに満たない本体はここで初めて判定できる
+      if (mime === undefined) {
+        try { mime = detectMime(head) } catch (error) { return callback(error as Error) }
+      }
+      callback()
+    },
+  })
+  try {
+    await pipeline(readable, sniffer, fs.createWriteStream(temporary, { flags: 'wx', mode: FILE_MODE }))
+  } catch (error) {
+    await fsp.rm(temporary, { force: true })
+    throw error
+  }
+  return { mime: mime as AttachmentMime, sizeBytes }
 }
 
 function sanitizeFileName(fileName: string): string {

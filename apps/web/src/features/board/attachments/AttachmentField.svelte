@@ -189,7 +189,7 @@
   <div class="dropzone" class:is-dragging={isDragging} class:is-full={isFull}>
     <button type="button" class="pick" disabled={isFull} onclick={() => fileInput?.click()}>画像を選択</button>
     <span class="hint">
-      {isFull ? `上限の ${MAX_ATTACHMENTS_PER_TASK} 枚に達しています` : 'ドラッグ&ドロップ / ⌘V で貼り付け（PNG・JPEG、10MBまで）'}
+      {isFull ? `上限の ${MAX_ATTACHMENTS_PER_TASK} 枚に達しています` : 'ドラッグ&ドロップ / ⌘V で貼り付け（PNG・JPEG）'}
     </span>
     <input
       bind:this={fileInput}

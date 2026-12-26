@@ -17,12 +17,10 @@ describe('checkAttachmentFiles', () => {
     expect(errors[0]).toContain('PNG / JPEG')
   })
 
-  it('accepts exactly 10MB and rejects one byte more', () => {
-    const limit = 10 * 1024 * 1024
-    expect(checkAttachmentFiles([file('ok.png', 'image/png', limit)], 0).accepted).toHaveLength(1)
-    const over = checkAttachmentFiles([file('big.png', 'image/png', limit + 1)], 0)
-    expect(over.accepted).toEqual([])
-    expect(over.errors[0]).toContain('10MB')
+  it('accepts a file over 10MB because there is no size limit', () => {
+    const result = checkAttachmentFiles([file('big.png', 'image/png', 10 * 1024 * 1024 + 1)], 0)
+    expect(result.accepted).toHaveLength(1)
+    expect(result.errors).toEqual([])
   })
 
   it('rejects an empty file', () => {

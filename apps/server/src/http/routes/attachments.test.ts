@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { API_PATHS, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES } from '@soma-kanban/shared'
+import { API_PATHS, MAX_ATTACHMENTS_PER_TASK, type UploadAttachmentResponse } from '@soma-kanban/shared'
 import { PORT, TOKEN, createHarness, initRepo, useIsolatedGit, type Harness } from './test-harness.js'
 
 beforeAll(useIsolatedGit)
@@ -57,17 +57,21 @@ describe('attachment upload', () => {
     expect((await h.call('GET', API_PATHS.taskAttachments(taskId))).body.attachments).toHaveLength(MAX_ATTACHMENTS_PER_TASK)
   })
 
-  it('rejects an oversize body by Content-Length with 413', async () => {
-    const big = Buffer.concat([PNG, Buffer.alloc(MAX_ATTACHMENT_BYTES)])
-    expect((await upload(taskId, big)).status).toBe(413)
-    expect((await h.call('GET', API_PATHS.taskAttachments(taskId))).body.attachments).toEqual([])
+  const OVER_OLD_LIMIT_BYTES = 11 * 1024 * 1024
+
+  it('accepts a body over 10MB with Content-Length', async () => {
+    const big = Buffer.concat([PNG, Buffer.alloc(OVER_OLD_LIMIT_BYTES)])
+    const res = await upload(taskId, big)
+    expect(res.status).toBe(201)
+    expect(res.body.attachment.sizeBytes).toBe(big.length)
   })
 
-  it('rejects an oversize chunked body without Content-Length with 413', async () => {
+  it('accepts a chunked body over 10MB without Content-Length and serves it back whole', async () => {
     const chunk = new Uint8Array(1024 * 1024)
     let sent = 0
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
+        if (sent === 0) controller.enqueue(PNG)
         if (sent++ > 12) return controller.close()
         controller.enqueue(chunk)
       },
@@ -78,7 +82,11 @@ describe('attachment upload', () => {
       body: stream,
       duplex: 'half',
     })
-    expect(res.status).toBe(413)
+    expect(res.status).toBe(201)
+    const { attachment } = (await res.json()) as UploadAttachmentResponse
+    expect(attachment.sizeBytes).toBeGreaterThan(10 * 1024 * 1024)
+    const served = await h.call('GET', API_PATHS.taskAttachment(taskId, attachment.id))
+    expect(served.bytes.length).toBe(attachment.sizeBytes)
   })
 
   it('answers 404 for an unknown task and 401 without a token', async () => {
@@ -205,9 +213,9 @@ describe('replacing an attachment with the red-pen edit', () => {
     expect((await h.call('GET', API_PATHS.taskAttachment(taskId, id))).bytes.equals(PNG)).toBe(true)
   })
 
-  it('rejects an oversize edit with 413', async () => {
+  it('accepts an edit over 10MB', async () => {
     const id = (await upload(taskId, PNG)).body.attachment.id
-    expect((await edit(id, Buffer.concat([PNG, Buffer.alloc(MAX_ATTACHMENT_BYTES)]))).status).toBe(413)
+    expect((await edit(id, Buffer.concat([PNG, Buffer.alloc(11 * 1024 * 1024)]))).status).toBe(200)
   })
 
   it('does not edit or revert an attachment through another task', async () => {
