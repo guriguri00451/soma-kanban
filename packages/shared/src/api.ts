@@ -66,6 +66,7 @@ export const API_PATHS = {
 
   mediaFile: (mediaId: string) => `/api/media/${mediaId}/file`,
   annotations: '/api/annotations',
+  annotationImages: '/api/annotation-images',
   taskAnnotations: (taskId: string) => `/api/tasks/${taskId}/annotations`,
   taskFeedback: (taskId: string) => `/api/tasks/${taskId}/feedback`,
 
