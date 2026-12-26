@@ -8,10 +8,12 @@ import {
   type CreateTaskFeedbackResponse,
   type ListMediaResponse,
   type ListTaskAnnotationsResponse,
+  type UploadAnnotationImageResponse,
   type Stroke,
 } from '@soma-kanban/shared'
 import { openWithin, OutsideRootError } from '../../review/safe-open.js'
-import { FeedbackError } from '../../review/index.js'
+import { AnnotationImageRejectedError, FeedbackError } from '../../review/index.js'
+import type { ImageSource } from '../../attachments/spool.js'
 import { UnsafePathError } from '../../review/safe-dir.js'
 import type { AppServices } from '../../services.js'
 import type { AppEnv } from '../app.js'
@@ -21,8 +23,7 @@ import {
 } from './validate.js'
 
 const MAX_COMMENT_LENGTH = 10_000
-// base64 の PNG 上限（20MiB 相当）に少し余裕を持たせた字数。厳密な検査は FeedbackService が行う
-const MAX_PNG_BASE64_LENGTH = 28 * 1024 * 1024
+const MAX_IMAGE_ID_LENGTH = 64
 const MAX_STROKES = 2_000
 const MAX_POINTS_PER_STROKE = 50_000
 const MAX_STROKE_TEXT_LENGTH = 2_000
@@ -58,7 +59,7 @@ function parseStroke(value: unknown, index: number): Stroke {
 function parseAnnotationRequest(body: Record<string, unknown>): CreateAnnotationRequest {
   const mediaId = idField(body, 'mediaId')
   const comment = stringField(body, 'comment', { max: MAX_COMMENT_LENGTH })
-  const renderedPngBase64 = stringField(body, 'renderedPngBase64', { min: 1, max: MAX_PNG_BASE64_LENGTH })
+  const renderedImageId = stringField(body, 'renderedImageId', { min: 1, max: MAX_IMAGE_ID_LENGTH })
   if (!Array.isArray(body.strokes) || body.strokes.length > MAX_STROKES) {
     throw badRequest(`strokes は ${MAX_STROKES} 件までの配列にしてください`)
   }
@@ -68,7 +69,7 @@ function parseAnnotationRequest(body: Record<string, unknown>): CreateAnnotation
     frameMs = finiteNumber(body.frameMs, 'frameMs')
     if (frameMs < 0) throw badRequest('frameMs は 0 以上にしてください')
   }
-  return { mediaId, ...(frameMs !== undefined && { frameMs }), renderedPngBase64, strokes, comment }
+  return { mediaId, ...(frameMs !== undefined && { frameMs }), renderedImageId, strokes, comment }
 }
 
 type ByteRange = { start: number; end: number } | 'unsatisfiable' | undefined
@@ -164,13 +165,16 @@ function toApiError(error: unknown): unknown {
     if (error.code === 'session_not_running') return new ApiRequestError(409, 'session_not_running', error.message)
     return badRequest(error.message)
   }
+  if (error instanceof AnnotationImageRejectedError) {
+    return badRequest(error.reason === 'empty' ? '画像が空です' : 'PNG の画像だけ送れます')
+  }
   // safe-dir 由来のエラーは fs のメッセージに絶対パスを含み得る。固定文言に置き換える
   if (error instanceof UnsafePathError) return badRequest(FIXED_UNSAFE_DIR_MESSAGE)
   return error
 }
 
 export function registerMediaRoutes(app: Hono<AppEnv>, services: AppServices): void {
-  const { store, feedback } = services
+  const { store, feedback, annotationImages } = services
 
   app.get(API_PATHS.taskMedia(':id'), (c) => {
     const task = found(store.tasks.get(pathId(c, 'タスク')), 'タスク')
@@ -190,6 +194,16 @@ export function registerMediaRoutes(app: Hono<AppEnv>, services: AppServices): v
     try {
       const { instruction, startedSessionId } = await feedback.sendText(taskId, comment)
       return created(c, { instruction, ...(startedSessionId && { startedSessionId }) } satisfies CreateTaskFeedbackResponse)
+    } catch (error) {
+      throw toApiError(error)
+    }
+  })
+
+  // 本文は生の PNG。サイズの上限は設けず（app.ts の UNLIMITED_BODY_ROUTES）、ストリームのままディスクへ書く
+  app.post(API_PATHS.annotationImages, async (c) => {
+    try {
+      const imageId = await annotationImages.save((c.req.raw.body as ImageSource | null) ?? Buffer.alloc(0))
+      return created(c, { imageId } satisfies UploadAnnotationImageResponse)
     } catch (error) {
       throw toApiError(error)
     }

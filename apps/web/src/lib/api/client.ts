@@ -83,6 +83,7 @@ import {
   type UpdatePresetResponse,
   type UpdateTaskRequest,
   type UpdateTaskResponse,
+  type UploadAnnotationImageResponse,
   type UploadAttachmentResponse,
 } from '@soma-kanban/shared'
 
@@ -141,6 +142,8 @@ export interface ApiClient {
   retryTaskGithub(taskId: string): Promise<Task>
 
   listMedia(taskId: string): Promise<Media[]>
+  /** 書き込み合成済みの PNG を生の本文で先に送り、差し戻しに渡す ID を受け取る（サイズの上限なし） */
+  uploadAnnotationImage(png: Blob): Promise<string>
   createAnnotation(request: CreateAnnotationRequest): Promise<Annotation>
   /** 画像なしの文章だけの差し戻し */
   createTaskFeedback(taskId: string, request: CreateTaskFeedbackRequest): Promise<CreateTaskFeedbackResponse>
@@ -324,6 +327,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       (await request<UpdatePlayConfigResponse>('PUT', API_PATHS.projectPlayConfig(encodeId(projectId)), req)).config,
 
     listMedia: async (taskId) => (await request<ListMediaResponse>('GET', API_PATHS.taskMedia(encodeId(taskId)))).media,
+    uploadAnnotationImage: async (png) =>
+      (await request<UploadAnnotationImageResponse>('POST', API_PATHS.annotationImages, png)).imageId,
     createAnnotation: async (req) =>
       (await request<CreateAnnotationResponse>('POST', API_PATHS.annotations, req)).annotation,
     createTaskFeedback: (taskId, req) =>

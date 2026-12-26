@@ -34,9 +34,16 @@ async function seedMedia(): Promise<Media> {
   return h.services.media.save({ taskId, source: 'agent', extension: '.png', content: PNG_BYTES })
 }
 
-const annotationBody = (mediaId: string, overrides: Record<string, unknown> = {}) => ({
+/** 画像は先にアップロードして ID を渡す（送信に成功すると消えるので、呼ぶたびに新しく上げる） */
+async function uploadImage(content: Buffer = PNG_BYTES): Promise<string> {
+  const res = await h.call('POST', API_PATHS.annotationImages, { body: content, contentType: 'application/octet-stream' })
+  expect(res.status).toBe(201)
+  return res.body.imageId
+}
+
+const annotationBody = async (mediaId: string, overrides: Record<string, unknown> = {}) => ({
   mediaId,
-  renderedPngBase64: PNG_BASE64,
+  renderedImageId: await uploadImage(),
   strokes: [{ tool: 'pen', color: '#f00', width: 3, points: [{ x: 1, y: 2 }] }],
   comment: '見切れてる',
   ...overrides,
@@ -112,6 +119,37 @@ describe('media list and file', () => {
   })
 })
 
+describe('annotation image upload', () => {
+  const upload = (content: Buffer, token?: string | null) =>
+    h.call('POST', API_PATHS.annotationImages, { body: content, contentType: 'application/octet-stream', ...(token !== undefined && { token }) })
+
+  it('stores a png and returns its id', async () => {
+    const res = await upload(PNG_BYTES)
+    expect(res.status).toBe(201)
+    expect(fs.readFileSync(h.services.annotationImages.pathOf(res.body.imageId)!).equals(PNG_BYTES)).toBe(true)
+  })
+
+  it('accepts a png over the shared 25MB API limit because images have no size limit', async () => {
+    const big = Buffer.concat([PNG_BYTES, Buffer.alloc(26 * 1024 * 1024)])
+    const res = await upload(big)
+    expect(res.status).toBe(201)
+    expect(fs.statSync(h.services.annotationImages.pathOf(res.body.imageId)!).size).toBe(big.length)
+  })
+
+  it.each([
+    ['non-PNG bytes', Buffer.from('hello world! this is not a png')],
+    ['an empty body', Buffer.alloc(0)],
+  ])('answers 400 for %s and leaves nothing behind', async (_label, content) => {
+    expect((await upload(content)).status).toBe(400)
+    const dir = path.join(h.services.store.home, 'annotation-uploads')
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([])
+  })
+
+  it('answers 401 without a token, before reading the body', async () => {
+    expect((await upload(PNG_BYTES, null)).status).toBe(401)
+  })
+})
+
 describe('annotations (feedback)', () => {
   it('writes the instruction to the PTY, records the annotation and moves the card back to in_progress', async () => {
     const outputPath = path.join(h.root, 'stdin.txt')
@@ -120,7 +158,7 @@ describe('annotations (feedback)', () => {
     const media = await seedMedia()
     h.services.store.tasks.move(taskId, 'review', 0, { manual: true })
 
-    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+    const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
     expect(res.status).toBe(201)
     expect(res.body.annotation).toMatchObject({ mediaId: media.id, comment: '見切れてる' })
     expect(res.body.annotation.sentAt).toBeTypeOf('string')
@@ -131,7 +169,7 @@ describe('annotations (feedback)', () => {
 
   it('answers 409 session_not_running when no session is live, without writing a feedback file', async () => {
     const media = await seedMedia()
-    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+    const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe('session_not_running')
     expect(fs.existsSync(path.join(repo, '.soma', 'feedback'))).toBe(false)
@@ -174,7 +212,7 @@ describe('annotations (feedback)', () => {
       const { presetId, sessionId: firstId } = await startFinishedSession(readingRun())
       const media = await seedMedia()
 
-      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
       expect(res.status).toBe(201)
       expect(res.body.startedSessionId).toBeTypeOf('string')
       const sessions = h.services.store.sessions.list({ taskId })
@@ -187,7 +225,7 @@ describe('annotations (feedback)', () => {
     it('does not start another session when one is already running', async () => {
       await startLongSession(`const fs = require('fs'); ${readingRun()}`)
       const media = await seedMedia()
-      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
       expect(res.status).toBe(201)
       expect(res.body.startedSessionId).toBeUndefined()
       expect(sessionCount()).toBe(1)
@@ -197,7 +235,7 @@ describe('annotations (feedback)', () => {
       await startFinishedSession(readingRun())
       const media = await seedMedia()
       const responses = await Promise.all(
-        [1, 2, 3].map((n) => h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: `指摘${n}` }) })),
+        [1, 2, 3].map(async (n) => h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id, { comment: `指摘${n}` }) })),
       )
       expect(responses.map((r) => r.status)).toEqual([201, 201, 201])
       // 後続は拒否せず同じ起動を待つ。準備完了（出力後の静穏）より前には入力が届かない
@@ -216,7 +254,7 @@ describe('annotations (feedback)', () => {
       const media = await seedMedia()
       const responses = await Promise.all([
         h.call('POST', API_PATHS.taskFeedback(taskId), { body: { comment: '文章の指示' } }),
-        h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: '画像の指示' }) }),
+        h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id, { comment: '画像の指示' }) }),
       ])
       expect(responses.map((r) => r.status)).toEqual([201, 201])
       expect(responses.filter((r) => r.body.startedSessionId !== undefined)).toHaveLength(1)
@@ -231,7 +269,7 @@ describe('annotations (feedback)', () => {
       await startFinishedSession("console.log('boom'); process.exit(3)")
       const media = await seedMedia()
       const responses = await Promise.all(
-        [1, 2, 3].map((n) => h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, { comment: `指摘${n}` }) })),
+        [1, 2, 3].map(async (n) => h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id, { comment: `指摘${n}` }) })),
       )
       expect(responses.map((r) => r.status)).toEqual([409, 409, 409])
       expect(new Set(responses.map((r) => r.body.error.message)).size).toBe(1)
@@ -245,7 +283,7 @@ describe('annotations (feedback)', () => {
     it('leaves the card in review and stops the session when the new session exits right away', async () => {
       await startFinishedSession("console.log('boom'); process.exit(3)")
       const media = await seedMedia()
-      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
       expect(res.status).toBe(409)
       expect(res.body.error.code).toBe('session_not_running')
       expect(JSON.stringify(res.body)).not.toContain(h.root)
@@ -258,7 +296,7 @@ describe('annotations (feedback)', () => {
       await startFinishedSession('setInterval(() => {}, 1000)')
       launchTiming.timeoutMs = 600
       const media = await seedMedia()
-      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
       expect(res.status).toBe(409)
       expect(res.body.error.code).toBe('session_not_running')
       expect(columnOfTask()).toBe('review')
@@ -272,7 +310,7 @@ describe('annotations (feedback)', () => {
       const { presetId } = await startFinishedSession(readingRun())
       h.services.store.presets.delete(presetId)
       const media = await seedMedia()
-      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
       expect(res.status).toBe(409)
       expect(sessionCount()).toBe(1)
       expect(columnOfTask()).toBe('review')
@@ -283,7 +321,7 @@ describe('annotations (feedback)', () => {
       await startFinishedSession(readingRun())
       h.services.store.tasks.update(taskId, { worktreePath: path.join(h.root, 'missing-worktree') })
       const media = await seedMedia()
-      const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+      const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
       expect(res.status).toBe(409)
       expect(JSON.stringify(res.body)).not.toContain(h.root)
       expect(sessionCount()).toBe(1)
@@ -292,7 +330,7 @@ describe('annotations (feedback)', () => {
   })
 
   it('answers 404 for an unknown media', async () => {
-    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody('nope') })
+    const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody('nope') })
     expect(res.status).toBe(404)
   })
 
@@ -302,13 +340,13 @@ describe('annotations (feedback)', () => {
     ['a non-finite point', { strokes: [{ tool: 'pen', color: 'red', width: 1, points: [{ x: 'a', y: 1 }] }] }],
     ['a negative frameMs', { frameMs: -1 }],
     ['a non-string comment', { comment: 5 }],
-    ['a data: URL prefix', { renderedPngBase64: `data:image/png;base64,${PNG_BASE64}` }],
-    ['non-PNG bytes', { renderedPngBase64: Buffer.from('hello world!').toString('base64') }],
-    ['an empty image', { renderedPngBase64: '' }],
+    ['an image id that is not a uuid', { renderedImageId: 'nope' }],
+    ['an image that was never uploaded', { renderedImageId: '00000000-0000-4000-8000-000000000000' }],
+    ['an empty image id', { renderedImageId: '' }],
   ])('answers 400 for %s', async (_label, overrides) => {
     const media = await seedMedia()
     await startLongSession()
-    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id, overrides) })
+    const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id, overrides) })
     expect(res.status).toBe(400)
     expect(res.body.error.code).toBe('bad_request')
   })
@@ -316,7 +354,7 @@ describe('annotations (feedback)', () => {
   it('answers 400 for a body that is not JSON or lacks mediaId', async () => {
     expect((await h.call('POST', API_PATHS.annotations, { body: 'not json' })).status).toBe(400)
     expect((await h.call('POST', API_PATHS.annotations, { body: {} })).status).toBe(400)
-    expect((await h.call('POST', API_PATHS.annotations, { body: annotationBody('x'), contentType: 'text/plain' })).status).toBe(400)
+    expect((await h.call('POST', API_PATHS.annotations, { body: await annotationBody('x'), contentType: 'text/plain' })).status).toBe(400)
   })
 
   it('does not leak paths or stacks when .soma/feedback is a symlink to the outside', async () => {
@@ -326,7 +364,7 @@ describe('annotations (feedback)', () => {
     fs.mkdirSync(outside)
     fs.mkdirSync(path.join(repo, '.soma'), { recursive: true })
     fs.symlinkSync(outside, path.join(repo, '.soma', 'feedback'))
-    const res = await h.call('POST', API_PATHS.annotations, { body: annotationBody(media.id) })
+    const res = await h.call('POST', API_PATHS.annotations, { body: await annotationBody(media.id) })
     expect(res.status).toBe(400)
     expect(JSON.stringify(res.body)).not.toContain(h.root)
     expect(fs.readdirSync(outside)).toEqual([])
@@ -365,7 +403,7 @@ describe('text-only feedback', () => {
 
 describe('annotation history', () => {
   const sendTo = async (mediaId: string, comment: string, overrides: Record<string, unknown> = {}) =>
-    expect((await h.call('POST', API_PATHS.annotations, { body: annotationBody(mediaId, { comment, ...overrides }) })).status).toBe(201)
+    expect((await h.call('POST', API_PATHS.annotations, { body: await annotationBody(mediaId, { comment, ...overrides }) })).status).toBe(201)
 
   it('lists only the sent annotations of the task, oldest first, without server paths', async () => {
     await startLongSession()

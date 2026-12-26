@@ -1,7 +1,6 @@
 import type { Stroke } from '@soma-kanban/shared'
 import { ApiError, type ApiClient } from '../../../lib/api/client'
 import type { Stores } from '../../../lib/stores'
-import { blobToBase64 } from '../../review/export'
 
 export const MESSAGE_REWORK_FAILED = '差し戻しを送れませんでした。未送信の内容は残っています。もう一度送ってください'
 export const MESSAGE_REWORK_NO_SESSION =
@@ -40,7 +39,7 @@ export class ReworkDraft {
   }
 
   /** 画像つきの差し戻し API は 1 枚ずつなので順に送る。送れた分は外し、再送で同じ指示が重ならないようにする */
-  async send(api: Pick<ApiClient, 'createAnnotation' | 'createTaskFeedback'>, taskId: string): Promise<void> {
+  async send(api: Pick<ApiClient, 'createAnnotation' | 'createTaskFeedback' | 'uploadAnnotationImage'>, taskId: string): Promise<void> {
     // await の前に立てる。Cmd+Enter の連打で 2 回送らないため
     if (this.isSending || !this.hasContent) return
     this.isSending = true
@@ -55,7 +54,7 @@ export class ReworkDraft {
         await api.createAnnotation({
           mediaId,
           ...(frameMs !== undefined && { frameMs }),
-          renderedPngBase64: await blobToBase64(png),
+          renderedImageId: await api.uploadAnnotationImage(png),
           strokes,
           comment,
         })

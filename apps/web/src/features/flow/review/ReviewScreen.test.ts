@@ -44,6 +44,7 @@ async function render(items: Media[]) {
   component = mount(ReviewScreen, { target: document.body, props: { taskId: TASK_ID, stores: harness.stores, api, onApprove, onReject } })
   await vi.advanceTimersByTimeAsync(0)
   flushSync()
+  vi.spyOn(api, 'uploadAnnotationImage').mockResolvedValue('img-1')
   return { onApprove, onReject, createAnnotation: vi.spyOn(api, 'createAnnotation').mockResolvedValue({ id: 'a-1' } as Annotation) }
 }
 

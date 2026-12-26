@@ -53,6 +53,7 @@ async function render(history: TaskAnnotation[] = [], items: Media[] = [media('m
   )
   const api = { ...harness.api, getBlob }
   const createAnnotation = vi.spyOn(api, 'createAnnotation').mockResolvedValue({ id: 'a-1' } as Annotation)
+  vi.spyOn(api, 'uploadAnnotationImage').mockResolvedValue('img-1')
   const createTaskFeedback = vi
     .spyOn(api, 'createTaskFeedback')
     .mockResolvedValue({ instruction: { id: 'i-1', comment: '', sentAt: '2026-01-01T09:00:00.000Z' } })
@@ -117,7 +118,7 @@ describe('review body: rework', () => {
       [
         {
           mediaId: 'm-1',
-          renderedPngBase64: btoa('png'),
+          renderedImageId: 'img-1',
           strokes: [expect.objectContaining({ tool: 'pen', points: [{ x: 10, y: 20 }, { x: 100, y: 120 }] })],
           comment: 'ボタンを大きく',
         },

@@ -279,12 +279,19 @@ export type EditAttachmentResponse = { attachment: TaskAttachment }
 
 export type ListMediaResponse = { media: Media[] }
 
+/**
+ * POST /api/annotation-images（本文は生の PNG。サイズの上限なし）。
+ * 書き込みを合成済みの画像を先にここへ送り、返った ID を `CreateAnnotationRequest.renderedImageId` に渡す。
+ * 送られなかった画像は 1 時間でサーバが捨てる
+ */
+export type UploadAnnotationImageResponse = { imageId: string }
+
 /** POST /api/annotations */
 export interface CreateAnnotationRequest {
   mediaId: string
   frameMs?: number
-  /** 書き込みを合成済みの PNG（base64、data: プレフィックスなし） */
-  renderedPngBase64: string
+  /** `POST /api/annotation-images` が返した、書き込み合成済み PNG の ID */
+  renderedImageId: string
   strokes: Stroke[]
   comment: string
 }

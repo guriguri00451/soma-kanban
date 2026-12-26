@@ -4,17 +4,14 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { Annotation, CreateAnnotationRequest, Project, Task, TaskAnnotation, TaskColumn } from '@soma-kanban/shared'
 import { ensureSomaExcluded } from '../git/index.js'
+import type { AnnotationImageStore } from './annotation-images.js'
 import { flattenForTerminal, SessionLaunchError, startSessionAndWaitUntilReady, type LaunchTiming, type SessionManager } from '../sessions/index.js'
 import type { Store } from '../store/index.js'
 import { ensureSafeDirectory, UnsafePathError } from './safe-dir.js'
 import { openWithin, OutsideRootError } from './safe-open.js'
 
-const MAX_PNG_BYTES = 20 * 1024 * 1024
 const MAX_COMMENT_CHARS = 2000
 const EMPTY_COMMENT = '(コメントなし)'
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
-const MAX_BASE64_CHARS = Math.ceil(MAX_PNG_BYTES / 3) * 4
 const FEEDBACK_DIR = path.join('.soma', 'feedback')
 
 export type FeedbackErrorCode = 'not_found' | 'bad_request' | 'session_not_running'
@@ -31,6 +28,8 @@ export interface TaskMovedEvent { taskId: string; column: TaskColumn; order: num
 export interface FeedbackServiceOptions {
   store: Store
   sessions: FeedbackSessions
+  /** アップロード済みの合成画像の置き場 */
+  images: AnnotationImageStore
   /** 送信後に呼ぶ。WS の入力と同じく StatusEngine.noteUserInput を渡す */
   noteUserInput?: (sessionId: string) => void
   /** テスト用。起動後の入力待ちの時間 */
@@ -62,20 +61,6 @@ export function sanitizeComment(comment: string): string {
   return flattenForTerminal(comment, MAX_COMMENT_CHARS) || EMPTY_COMMENT
 }
 
-function decodePng(base64: unknown): Buffer {
-  if (typeof base64 !== 'string' || base64 === '') throw new FeedbackError('bad_request', 'renderedPngBase64 が空です')
-  if (base64.length > MAX_BASE64_CHARS) throw new FeedbackError('bad_request', '画像が大きすぎます')
-  if (base64.length % 4 !== 0 || !BASE64_PATTERN.test(base64)) {
-    throw new FeedbackError('bad_request', 'renderedPngBase64 は data: プレフィックスなしの base64 である必要があります')
-  }
-  const bytes = Buffer.from(base64, 'base64')
-  if (bytes.length > MAX_PNG_BYTES) throw new FeedbackError('bad_request', '画像が大きすぎます')
-  if (bytes.length < PNG_SIGNATURE.length || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-    throw new FeedbackError('bad_request', 'PNG ではありません')
-  }
-  return bytes
-}
-
 function formatFrame(frameMs: number): string {
   return `（動画の ${(frameMs / 1000).toFixed(1)} 秒付近）`
 }
@@ -92,6 +77,7 @@ async function removeIfSameFile(handle: fsp.FileHandle, filePath: string): Promi
 export class FeedbackService {
   private readonly store: Store
   private readonly sessions: FeedbackSessions
+  private readonly images: AnnotationImageStore
   private readonly noteUserInput?: (sessionId: string) => void
   private readonly launchTiming?: LaunchTiming
   private readonly listeners = new Set<(event: TaskMovedEvent) => void>()
@@ -104,6 +90,7 @@ export class FeedbackService {
   constructor(options: FeedbackServiceOptions) {
     this.store = options.store
     this.sessions = options.sessions
+    this.images = options.images
     this.noteUserInput = options.noteUserInput
     this.launchTiming = options.launchTiming
   }
@@ -117,13 +104,13 @@ export class FeedbackService {
     if (input.frameMs !== undefined && (!Number.isFinite(input.frameMs) || input.frameMs < 0)) {
       throw new FeedbackError('bad_request', 'frameMs は 0 以上の数値で指定してください')
     }
-    const png = decodePng(input.renderedPngBase64)
+    const imagePath = await this.uploadedImagePath(input.renderedImageId)
     // 起動が必要なのに起動できないとわかっている場合は、PNG を書く前に断る
     if (!this.launching.has(task.id) && !this.findTargetSession(task.id)) this.resolveLaunchSpec(task, project)
 
     // ② PNG を書く。ファイル名は Store の ID ではなくここで発行する UUID（ユーザー入力は使わない）
     const fileId = randomUUID()
-    const renderedPath = await this.writePng(task.worktreePath ?? project.path, fileId, png)
+    const renderedPath = await this.copyImage(task.worktreePath ?? project.path, fileId, imagePath)
 
     // ③ 端末へ送る。送れなければ PNG も残さない
     const frame = media.kind === 'video' && input.frameMs !== undefined ? formatFrame(input.frameMs) : ''
@@ -137,6 +124,10 @@ export class FeedbackService {
     }
 
     // ④ 送れたあとに記録する。失敗しても端末には届いているので、画像は残す
+    // アップロード済みの一時ファイルは役目を終えたので消す（送れなかったときは再送のために残し、1 時間で掃除される）
+    await this.images.remove(input.renderedImageId).catch((error) => {
+      console.warn('[review] failed to remove uploaded annotation image:', (error as NodeJS.ErrnoException).code ?? 'unknown')
+    })
     try {
       const annotation = this.store.annotations.create({
         mediaId: input.mediaId,
@@ -253,7 +244,17 @@ export class FeedbackService {
     }
   }
 
-  private async writePng(workdir: string, fileId: string, png: Buffer): Promise<string> {
+  /** アップロード済みの画像。ID の形が不正・未アップロード・期限切れは同じ固定文言で断る */
+  private async uploadedImagePath(imageId: unknown): Promise<string> {
+    const imagePath = typeof imageId === 'string' ? this.images.pathOf(imageId) : undefined
+    const isUploaded = imagePath !== undefined && (await fsp.stat(imagePath).then((s) => s.isFile(), () => false))
+    if (!imagePath || !isUploaded) {
+      throw new FeedbackError('bad_request', '画像がアップロードされていないか、期限切れです。もう一度送ってください')
+    }
+    return imagePath
+  }
+
+  private async copyImage(workdir: string, fileId: string, imagePath: string): Promise<string> {
     let realDir: string
     let realWorkdir: string
     try {
@@ -290,7 +291,9 @@ export class FeedbackService {
       throw new FeedbackError('bad_request', '.soma/feedback に画像を書けません')
     }
     try {
-      await handle.writeFile(png)
+      // 大きい画像でもメモリに載せないよう、ストリームで写す。失敗時に同じ fd で空にして後始末するため、
+      // fd は閉じない writeFile(stream) を使う（handle.createWriteStream は autoClose を切ると close() が終わらなくなる）
+      await handle.writeFile(fs.createReadStream(imagePath))
     } catch (error) {
       console.error('[review] failed to write feedback png:', (error as NodeJS.ErrnoException).code ?? error)
       // 途中まで書けたファイルを残さない。open 済みの fd で空にしたうえで、同じファイルを指している場合だけ消す

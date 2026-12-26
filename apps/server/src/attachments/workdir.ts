@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { pipeline } from 'node:stream/promises'
 import type { TaskAttachment } from '@soma-kanban/shared'
 import { ensureSomaExcluded } from '../git/index.js'
 import { ensureSafeDirectory } from '../review/safe-dir.js'
@@ -76,7 +75,7 @@ async function copyOne(source: string, destination: string, realWorkdir: string)
   }
   try {
     // 大きい画像でもメモリに載せないよう、ストリームで写す
-    await pipeline(fs.createReadStream(source), handle.createWriteStream())
+    await handle.writeFile(fs.createReadStream(source))
   } catch (error) {
     await handle.close().catch(() => undefined)
     await fsp.rm(destination, { force: true })

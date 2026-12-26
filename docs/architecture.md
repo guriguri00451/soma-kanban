@@ -71,7 +71,7 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
 |---|---|
 | 一覧・取得（projects / tasks / sessions / presets / media / play / play-config / logs） | GET |
 | プロジェクト・ScanRoot・タスク・プリセット・セッションの作成 | POST |
-| `projects/rescan`、`tasks/:id/move`、`sessions/:id/stop`、`tasks/:id/play`、`tasks/:id/play/stop`、`annotations`、`hooks/:event` | POST |
+| `projects/rescan`、`tasks/:id/move`、`sessions/:id/stop`、`tasks/:id/play`、`tasks/:id/play/stop`、`annotations`、`annotation-images`、`hooks/:event` | POST |
 | タスク・プリセットの更新 | PATCH |
 | play-config の更新 | PUT |
 | 削除（project / scan-root / task / preset） | DELETE（204） |
@@ -109,4 +109,6 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
 - **WS**: ブラウザのWebSocketはヘッダを付けられないため、`POST /api/auth/ws-ticket` で1回限り・30秒のチケットを発行し、接続時に `?ticket=` で渡す。アップグレード時は `Host`・`Origin`（必須）・チケットを検証する
 - **既定拒否**: `/api/*` はBearer必須で、認証なしで通すのは `PUBLIC_API_PATHS`（`/api/auth/exchange` のみ）と静的ファイルの `GET`/`HEAD` だけ。APIは必ず `/api` の下に作る。`/API`・`//api`・`%2f` などの表記ゆれも API として扱う
 - 本文サイズは認証より前に制限する（`/api/auth/exchange` は1KB、その他は25MB。超えたら413）
+- 例外: 画像の本体を受けるルート（添付の POST / 赤ペン置き換えの PUT、`annotation-images`）は上限なし。本文を読むのは認証後のハンドラだけで、ストリームのままディスクへ書く（`UNLIMITED_BODY_ROUTES`）
+- 差し戻しの画像は JSON（base64）に載せない。先に `POST /api/annotation-images`（生の PNG）で送って ID を受け取り、`POST /api/annotations` の `renderedImageId` に渡す。送られなかった画像は 1 時間で掃除される
 - 全レスポンスに CSP（`frame-ancestors 'none'` など）・`X-Frame-Options: DENY`・`Referrer-Policy: no-referrer`・`nosniff` を付け、`/api/*` は `Cache-Control: no-store`

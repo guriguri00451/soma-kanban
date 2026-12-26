@@ -1,26 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import {
   ATTACHMENT_MIME_TYPES, MAX_ATTACHMENTS_PER_TASK,
   type AttachmentMime, type TaskAttachment,
 } from '@soma-kanban/shared'
 import { sniffMediaType } from '../review/media-storage.js'
+import { spoolToFile, type ImageSource } from './spool.js'
 import type { Store } from '../store/index.js'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DIR_MODE = 0o700
-const FILE_MODE = 0o600
 const MAX_FILE_NAME_LENGTH = 200
 const SNIFF_BYTES = 32
 const EXTENSION_BY_MIME: Readonly<Record<AttachmentMime, string>> = { 'image/png': '.png', 'image/jpeg': '.jpg' }
 
-/** 画像の本体。大きい画像でもメモリに溜めないよう、HTTP 本文はストリームのまま受ける */
-export type ImageSource = Buffer | WebReadableStream<Uint8Array>
+export type { ImageSource }
 
 export class AttachmentRejectedError extends Error {
   constructor(readonly reason: 'unsupported-type' | 'empty') {
@@ -143,41 +138,9 @@ function detectMime(head: Buffer): AttachmentMime {
   return mime
 }
 
-/**
- * 本体を一時ファイルへ直接書く。サイズ上限は設けない（人間の決定）が、メモリには溜めない。
- * 先頭だけ見て形式を判定し、画像でなければ残りを読まずに中断して一時ファイルを消す。
- */
 async function spoolImage(source: ImageSource, temporary: string): Promise<{ mime: AttachmentMime; sizeBytes: number }> {
-  const readable = Buffer.isBuffer(source) ? Readable.from([source]) : Readable.fromWeb(source)
-  let head = Buffer.alloc(0)
-  let sizeBytes = 0
-  let mime: AttachmentMime | undefined
-  const sniffer = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      sizeBytes += chunk.length
-      if (mime === undefined) {
-        head = Buffer.concat([head, chunk.subarray(0, SNIFF_BYTES - head.length)])
-        if (head.length >= SNIFF_BYTES) {
-          try { mime = detectMime(head) } catch (error) { return callback(error as Error) }
-        }
-      }
-      callback(null, chunk)
-    },
-    flush(callback) {
-      // 32 バイトに満たない本体はここで初めて判定できる
-      if (mime === undefined) {
-        try { mime = detectMime(head) } catch (error) { return callback(error as Error) }
-      }
-      callback()
-    },
-  })
-  try {
-    await pipeline(readable, sniffer, fs.createWriteStream(temporary, { flags: 'wx', mode: FILE_MODE }))
-  } catch (error) {
-    await fsp.rm(temporary, { force: true })
-    throw error
-  }
-  return { mime: mime as AttachmentMime, sizeBytes }
+  const { value, sizeBytes } = await spoolToFile(source, temporary, { headBytes: SNIFF_BYTES, detect: detectMime })
+  return { mime: value, sizeBytes }
 }
 
 function sanitizeFileName(fileName: string): string {
