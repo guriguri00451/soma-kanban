@@ -10,6 +10,7 @@ import {
   SessionManager, SessionNotRunningError, SessionStartError, buildClaudeHooksSettings, seedDefaultPresets,
   type HookTokenIssuer, type PtyFactory, type PtyProcess, type SessionEvent,
 } from './index.js'
+import { buildAgentRules } from './agent-rules.js'
 import { resolveExecutable } from './pty.js'
 import { RingBuffer } from './ring-buffer.js'
 
@@ -481,7 +482,7 @@ describe('Claude Code hooks', { timeout: 20_000 }, () => {
     manager.start({ taskId, presetId: claudeLike.id })
 
     expect(calls[0]!.args.slice(0, 1)).toEqual(['--settings'])
-    expect(calls[0]!.args.slice(2)).toEqual(['--model', 'x'])
+    expect(calls[0]!.args.slice(2)).toEqual(['--append-system-prompt', buildAgentRules(store.home, undefined), '--model', 'x'])
     expect(JSON.parse(calls[0]!.args[1]!)).toEqual(JSON.parse(buildClaudeHooksSettings()))
     expect(calls[1]!.args).toEqual(['--flag'])
     expect(calls[2]!.args).toEqual(['--flag'])
@@ -752,7 +753,8 @@ describe('model override', { timeout: 20_000 }, () => {
     }
     return { calls, factory }
   }
-  const userArgs = (args: string[]) => args.slice(2)
+  // --settings と --append-system-prompt の後ろがプリセットの引数
+  const userArgs = (args: string[]) => args.slice(4)
 
   it('appends --model for a claude preset without one', async () => {
     const { calls, factory } = capture()

@@ -9,7 +9,7 @@ import { createFinishService, type FinishService } from './git/finish.js'
 import { createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
 import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
-import { OrchestrationService, SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
+import { OrchestrationService, SessionManager, TaskAutoRunner, seedAgentRules, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
 import { createOrchestrationSettingsStore, type OrchestrationSettingsStore } from './store/orchestration-settings.js'
@@ -144,6 +144,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   seedDefaultPresets(store)
+  seedAgentRules(store.home)
   sessions.recoverOnStartup()
 
   const unsubscribers = [

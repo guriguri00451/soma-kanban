@@ -84,6 +84,7 @@ Annotation{ id, mediaId, frameMs?, strokes(JSON), comment, renderedPath, sentAt?
 ## レビューと赤ペン
 - **自動撮影**: セッションが exited(0) になり、かつ Play 可能なタスクなら、Play を起動して Playwright で開く。スクショ1枚と動画5秒（長さは設定で変更可）を撮り、Media として登録する
 - **エージェントによる添付**: セッション起動時に環境変数 `SOMA_REVIEW_DIR=<worktree>/.soma/review` を渡す。そこに置かれた画像・動画を `fs.watch` で取り込む。`.soma/` は worktree の `.git/info/exclude` に追加して、コミットされないようにする
+- **エージェントへのルール**: Claude Code の起動時に `~/.soma-kanban/agent-rules.md` を `--append-system-prompt` で渡す。編集は次に起動するセッションから効く（空にすると渡さない。ファイルを消すと内蔵の初期版に戻る）。子タスク専用の制約は `sessions/agent-rules.ts` が先頭に足し、親には渡さない
 - **差し戻し**: 書き込みを合成したPNGを `<worktree>/.soma/feedback/<id>.png` に書き出し、セッションのPTYに次のようなテキストを送る
   ```
   レビュー指摘: <comment>

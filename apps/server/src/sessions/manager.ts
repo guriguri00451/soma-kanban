@@ -4,6 +4,7 @@ import { PTY_SIZE_MAX, PTY_SIZE_MIN, applyModelToArgs, isValidModelName, support
 import { DEV_RUN_ID_ENV } from '../dev-auth.js'
 import type { Store } from '../store/index.js'
 import { buildClaudeHooksSettings } from './hooks.js'
+import { buildAgentRules } from './agent-rules.js'
 import { nodePtyFactory, reapOrphanedProcessGroup, type PtyFactory, type PtyProcess } from './pty.js'
 import { ensureReviewDirSync } from './review-dir.js'
 import { RingBuffer } from './ring-buffer.js'
@@ -148,7 +149,10 @@ export class SessionManager {
     const created = this.store.sessions.create({ taskId: input.taskId, presetId: input.presetId })
     const isClaude = supportsModelOverride(preset.command)
     const presetArgs = isClaude && input.model !== undefined ? applyModelToArgs(preset.args, input.model) : preset.args
-    const args = isClaude ? ['--settings', buildClaudeHooksSettings(), ...presetArgs] : [...presetArgs]
+    // 他の CLI は同等の引数を未確認なので、Claude Code だけに渡す
+    const agentRules = isClaude ? buildAgentRules(this.store.home, task.role) : undefined
+    const rulesArgs = agentRules === undefined ? [] : ['--append-system-prompt', agentRules]
+    const args = isClaude ? ['--settings', buildClaudeHooksSettings(), ...rulesArgs, ...presetArgs] : [...presetArgs]
 
     let pty: PtyProcess
     try {

@@ -1,6 +1,7 @@
 export { SessionManager, SessionNotRunningError, SessionStartError, SessionStopError } from './manager.js'
 export type { SessionEvent, SessionManagerOptions } from './manager.js'
 export { buildClaudeHooksSettings } from './hooks.js'
+export { seedAgentRules } from './agent-rules.js'
 export { seedDefaultPresets } from './presets.js'
 export type { PtyExit, PtyFactory, PtyProcess, PtySpawnOptions } from './pty.js'
 export type { HookTokenIssuer } from './types.js'
