@@ -31,6 +31,21 @@ export interface AppEnv {
 export const EXCHANGE_BODY_LIMIT_BYTES = 1024
 export const API_BODY_LIMIT_BYTES = 25 * 1024 * 1024
 
+/**
+ * 画像の本体を受けるルート。サイズ上限を設けない（人間の決定）ので共通の本文制限から外す。
+ * 本文を読むのは認証の後のハンドラだけなので、未認証のリクエストに巨大な本文を読ませることにはならない。
+ * ハンドラはストリームのままディスクへ書き、メモリに溜めないこと
+ */
+const UNLIMITED_BODY_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
+  { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/attachments$/ },
+  { method: 'PUT', pattern: /^\/api\/tasks\/[^/]+\/attachments\/[^/]+\/edited$/ },
+  { method: 'POST', pattern: /^\/api\/annotation-images$/ },
+]
+
+export function hasUnlimitedBody(method: string, pathname: string): boolean {
+  return UNLIMITED_BODY_ROUTES.some((route) => route.method === method && route.pattern.test(pathname))
+}
+
 export interface AppOptions {
   /** マスタートークン（Bearer 専用。ブラウザには渡さない） */
   token: string
@@ -131,7 +146,7 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   })
 
   // 認証より前に本文サイズを制限する（未認証のリクエストに巨大な本文を読ませないため）。
-  // 公開の exchange は小さく、他は差し戻し PNG（base64）が入る分だけ大きくする
+  // 公開の exchange は小さく、他は通常の JSON が入る分だけ大きくする。画像アップロードは UNLIMITED_BODY_ROUTES
   const limiters = new Map(
     [EXCHANGE_BODY_LIMIT_BYTES, API_BODY_LIMIT_BYTES].map((maxSize) => [
       maxSize,
@@ -143,8 +158,9 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     ]),
   )
   app.use('*', (c, next) => {
-    const isExchange = new URL(c.req.url).pathname === API_PATHS.authExchange
-    return limiters.get(isExchange ? EXCHANGE_BODY_LIMIT_BYTES : API_BODY_LIMIT_BYTES)!(c, next)
+    const pathname = new URL(c.req.url).pathname
+    if (hasUnlimitedBody(c.req.method, pathname)) return next()
+    return limiters.get(pathname === API_PATHS.authExchange ? EXCHANGE_BODY_LIMIT_BYTES : API_BODY_LIMIT_BYTES)!(c, next)
   })
 
   // WS の結線（T-010）が済むまでは、Upgrade を静的配信などに落とさず明示的に拒否する

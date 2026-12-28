@@ -6,16 +6,19 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CreateAnnotationRequest } from '@soma-kanban/shared'
 import { openStore, type Store } from '../store/index.js'
+import { AnnotationImageStore } from './annotation-images.js'
 import { FeedbackError, FeedbackService, sanitizeComment, type TaskMovedEvent } from './feedback.js'
 
 const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest-of-png')])
-const PNG_BASE64 = PNG_BYTES.toString('base64')
 
 let root: string
 let workdir: string
 let store: Store
 let write: ReturnType<typeof vi.fn<(sessionId: string, data: string) => void>>
 let service: FeedbackService
+let images: AnnotationImageStore
+/** アップロード済みの合成画像。送信に成功すると消えるので、テストごとに作る */
+let imageId: string
 let presetId: string
 let projectId: string
 let taskId: string
@@ -31,7 +34,7 @@ function addSession(status: 'running' | 'waiting' | 'exited') {
 }
 
 const request = (overrides: Partial<CreateAnnotationRequest> = {}): CreateAnnotationRequest => ({
-  mediaId, renderedPngBase64: PNG_BASE64, strokes: [], comment: 'ここが違う', ...overrides,
+  mediaId, renderedImageId: imageId, strokes: [], comment: 'ここが違う', ...overrides,
 })
 
 const feedbackFiles = async () => fs.readdir(path.join(workdir, '.soma', 'feedback')).catch(() => [] as string[])
@@ -47,10 +50,13 @@ beforeEach(async () => {
   taskId = store.tasks.create({ projectId, title: 't' }).id
   presetId = store.presets.create({ name: 'x', command: 'x', args: [], env: {} }).id
   mediaId = store.media.create({ taskId, kind: 'image', source: 'capture', path: path.join(root, 'm.png') }).id
+  images = new AnnotationImageStore(store)
+  imageId = await images.save(PNG_BYTES)
   write = vi.fn()
   const unexpectedLaunch = () => { throw new Error('launch must not be used in this test') }
   service = new FeedbackService({
     store,
+    images,
     sessions: { write, start: unexpectedLaunch, stop: unexpectedLaunch, subscribe: unexpectedLaunch },
   })
   moves = []
@@ -88,26 +94,38 @@ describe('FeedbackService.send', () => {
   })
 
   it.each([
-    ['wrong signature', Buffer.from('GIF89a-not-a-png').toString('base64')],
-    ['data: prefix', `data:image/png;base64,${PNG_BASE64}`],
-    ['non-base64 characters', `${PNG_BASE64}!!!!`],
-    ['whitespace inside', `${PNG_BASE64.slice(0, 4)} ${PNG_BASE64.slice(4)}`],
-    ['empty string', ''],
-    ['too short for the signature', Buffer.from([0x89, 0x50]).toString('base64')],
-  ])('rejects %s with bad_request and writes nothing', async (_label, renderedPngBase64) => {
+    ['an id that is not a uuid', 'not-a-uuid'],
+    ['a path traversal attempt', '../../etc/passwd'],
+    ['an empty id', ''],
+    ['a well-formed id that was never uploaded', '00000000-0000-4000-8000-000000000000'],
+  ])('rejects %s with bad_request and writes nothing', async (_label, renderedImageId) => {
     addSession('running')
-    await expect(service.send(request({ renderedPngBase64 }))).rejects.toMatchObject({ code: 'bad_request' })
+    await expect(service.send(request({ renderedImageId }))).rejects.toMatchObject({ code: 'bad_request' })
 
     expect(await feedbackFiles()).toEqual([])
     expect(write).not.toHaveBeenCalled()
   })
 
-  it('rejects a png larger than 20MB with bad_request and writes nothing', async () => {
+  it('removes the uploaded image once the feedback is delivered', async () => {
     addSession('running')
-    const huge = Buffer.concat([PNG_BYTES.subarray(0, 8), Buffer.alloc(20 * 1024 * 1024)]).toString('base64')
-    await expect(service.send(request({ renderedPngBase64: huge }))).rejects.toMatchObject({ code: 'bad_request' })
+    await service.send(request())
 
-    expect(await feedbackFiles()).toEqual([])
+    expect(fsSync.existsSync(images.pathOf(imageId)!)).toBe(false)
+  })
+
+  it('keeps the uploaded image when delivery fails so the user can send again', async () => {
+    await expect(service.send(request())).rejects.toMatchObject({ code: 'session_not_running' })
+
+    expect(fsSync.existsSync(images.pathOf(imageId)!)).toBe(true)
+  })
+
+  it('writes an image larger than the old 20MB limit', async () => {
+    addSession('running')
+    const big = Buffer.concat([PNG_BYTES.subarray(0, 8), Buffer.alloc(21 * 1024 * 1024)])
+    const bigId = await images.save(big)
+    const { annotation } = await service.send(request({ renderedImageId: bigId }))
+
+    expect((await fs.stat(annotation.renderedPath)).size).toBe(big.length)
   })
 
   it('rejects an invalid frameMs with bad_request', async () => {

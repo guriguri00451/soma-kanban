@@ -31,7 +31,7 @@
   interface Props {
     target: AnnotationTarget
     /** `saver` を渡さない通常の差し戻しでは必須 */
-    api?: Pick<ApiClient, 'createAnnotation'>
+    api?: Pick<ApiClient, 'createAnnotation' | 'uploadAnnotationImage'>
     /**
      * 差し戻しではなく、合成した PNG を呼び出し側に渡して保存する（添付画像の編集用）。コメント欄は出さない
      */

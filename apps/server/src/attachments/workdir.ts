@@ -59,7 +59,7 @@ export async function copyAttachmentsToWorkdir(
 }
 
 async function copyOne(source: string, destination: string, realWorkdir: string): Promise<void> {
-  const content = await fsp.readFile(source)
+  const sourceSize = (await fsp.stat(source)).size
   // O_EXCL + 作業ディレクトリ内への固定で、エージェントが差し込んだ symlink 経由の書き込みを防ぐ
   const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
   let handle: fsp.FileHandle
@@ -69,12 +69,13 @@ async function copyOne(source: string, destination: string, realWorkdir: string)
     // 同じ添付は ID が同じなら中身も同じ（不変）。コピー済みなら通常ファイルであることだけ確かめて流用する
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       const existing = await fsp.lstat(destination)
-      if (existing.isFile() && existing.size === content.length) return
+      if (existing.isFile() && existing.size === sourceSize) return
     }
     throw error
   }
   try {
-    await handle.writeFile(content)
+    // 大きい画像でもメモリに載せないよう、ストリームで写す
+    await handle.writeFile(fs.createReadStream(source))
   } catch (error) {
     await handle.close().catch(() => undefined)
     await fsp.rm(destination, { force: true })

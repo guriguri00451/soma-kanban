@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { API_BODY_LIMIT_BYTES, EXCHANGE_BODY_LIMIT_BYTES, createApp, isHookRequestForSession } from '../app.js'
+import { API_BODY_LIMIT_BYTES, EXCHANGE_BODY_LIMIT_BYTES, createApp, hasUnlimitedBody, isHookRequestForSession } from '../app.js'
 import { LAUNCH_CODE_TTL_MS, WS_TICKET_TTL_MS, createAuthContext } from './auth.js'
 import { parseDevOrigins } from './guard.js'
 import { verifyUpgrade } from './upgrade.js'
@@ -462,6 +462,28 @@ describe('body limits', () => {
   it('aborts chunked uploads over 25MB on other API paths even when unauthenticated', async () => {
     const res = await postChunked('/api/echo', API_BODY_LIMIT_BYTES + 1)
     expect(res.status).toBe(413)
+  })
+})
+
+describe('hasUnlimitedBody', () => {
+  it.each([
+    ['POST', '/api/tasks/t1/attachments'],
+    ['PUT', '/api/tasks/t1/attachments/a1/edited'],
+    ['POST', '/api/annotation-images'],
+  ])('exempts %s %s from the shared body limit', (method, pathname) => {
+    expect(hasUnlimitedBody(method, pathname)).toBe(true)
+  })
+
+  it.each([
+    ['POST', '/api/tasks'],
+    ['POST', '/api/annotations'],
+    ['POST', '/api/auth/exchange'],
+    ['GET', '/api/tasks/t1/attachments'],
+    ['PUT', '/api/tasks/t1/attachments'],
+    ['POST', '/api/tasks/t1/attachments/extra'],
+    ['POST', '/api/tasks/t1/x/attachments'],
+  ])('keeps the shared limit on %s %s', (method, pathname) => {
+    expect(hasUnlimitedBody(method, pathname)).toBe(false)
   })
 })
 

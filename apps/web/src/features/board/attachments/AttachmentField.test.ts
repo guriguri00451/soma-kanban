@@ -74,10 +74,10 @@ describe('AttachmentField (new task: files are held until the task exists)', () 
     expect(errorText()).toContain('PNG / JPEG')
   })
 
-  it('rejects a file over 10MB with a reason', async () => {
+  it('accepts a file over 10MB because there is no size limit', async () => {
     setup()
     await choose(png('huge.png', 10 * 1024 * 1024 + 1))
-    expect(errorText()).toContain('10MB')
+    expect(items()).toHaveLength(1)
   })
 
   it('stops at 5 files and says why for the sixth', async () => {

@@ -23,6 +23,7 @@ afterEach(() => {
 
 function render(options: { frameMs?: number; createAnnotation?: (request: CreateAnnotationRequest) => Promise<Annotation> } = {}) {
   const createAnnotation = vi.fn(options.createAnnotation ?? (async () => ANNOTATION))
+  const uploadAnnotationImage = vi.fn(async (_png: Blob) => 'img-1')
   const onSent = vi.fn()
   const onClose = vi.fn()
   const source = document.createElement('canvas')
@@ -30,7 +31,7 @@ function render(options: { frameMs?: number; createAnnotation?: (request: Create
     target: document.body,
     props: {
       target: { mediaId: 'm-1', frameMs: options.frameMs, source, width: 640, height: 360 },
-      api: { createAnnotation },
+      api: { createAnnotation, uploadAnnotationImage },
       onSent,
       onClose,
     },
@@ -39,7 +40,7 @@ function render(options: { frameMs?: number; createAnnotation?: (request: Create
   const canvas = document.body.querySelector<HTMLCanvasElement>('canvas[aria-label="書き込み用のキャンバス"]')!
   // 640x360 の画像を半分の大きさ（320x180）で、画面の (100, 50) に表示している想定
   stubRect(canvas, { left: 100, top: 50, width: 320, height: 180 })
-  return { createAnnotation, onSent, onClose, canvas }
+  return { createAnnotation, uploadAnnotationImage, onSent, onClose, canvas }
 }
 
 const button = (name: string) =>
@@ -239,14 +240,16 @@ describe('undo and redo', () => {
 
 describe('sending', () => {
   it('sends mediaId, frameMs, the rendered PNG, strokes and the comment', async () => {
-    const { canvas, createAnnotation } = render({ frameMs: 1500 })
+    const { canvas, createAnnotation, uploadAnnotationImage } = render({ frameMs: 1500 })
     key('r')
     drag(canvas, [120, 60], [220, 110])
     type(textarea(), '  弾が遅い  ')
     button('赤ペンを添えて差し戻す').click()
     const request = await sentRequest(createAnnotation)
     expect(request).toMatchObject({ mediaId: 'm-1', frameMs: 1500, comment: '弾が遅い' })
-    expect(request.renderedPngBase64).toBe(btoa('png'))
+    // 画像は JSON に載せず、先に送って受け取った ID を差し戻しに渡す
+    expect(uploadAnnotationImage).toHaveBeenCalledOnce()
+    expect(request.renderedImageId).toBe('img-1')
     expect(request.strokes).toHaveLength(1)
   })
 

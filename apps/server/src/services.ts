@@ -9,7 +9,7 @@ import { GithubTaskSync } from './github/index.js'
 import { createFinishService, type FinishService } from './git/finish.js'
 import { createGithubCli, createIntegrationService, createWorktreeService, ensureSomaExcluded, type WorktreeService } from './git/index.js'
 import { PlayService } from './play/index.js'
-import { CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
+import { AnnotationImageStore, CaptureService, FeedbackService, MediaStorage, ReviewWatcher } from './review/index.js'
 import { OrchestrationService, SessionManager, TaskAutoRunner, seedDefaultPresets, type LaunchTiming } from './sessions/index.js'
 import { StatusEngine, createNotifier } from './status/index.js'
 import type { Store } from './store/index.js'
@@ -33,6 +33,7 @@ export interface AppServices {
   attachments: AttachmentStorage
   attachmentPrompts: AttachmentPromptBuilder
   feedback: FeedbackService
+  annotationImages: AnnotationImageStore
   autoRun: TaskAutoRunner
   orchestration: OrchestrationService
   github: GithubTaskSync
@@ -127,7 +128,8 @@ export function createServices(options: CreateServicesOptions): AppServices {
   const media = new MediaStorage(store)
   const attachments = new AttachmentStorage(store)
   const attachmentPrompts = new AttachmentPromptBuilder(store, attachments)
-  const feedback = new FeedbackService({ store, sessions, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
+  const annotationImages = new AnnotationImageStore(store)
+  const feedback = new FeedbackService({ store, sessions, images: annotationImages, noteUserInput: (sessionId) => status.noteUserInput(sessionId), launchTiming: options.feedbackLaunchTiming })
   const orchestrationSettings = createOrchestrationSettingsStore(store.home)
   const autoRun = new TaskAutoRunner({
     store, sessions, orchestrationSettings, publish: (message) => events.publish(message),
@@ -202,7 +204,7 @@ export function createServices(options: CreateServicesOptions): AppServices {
   }
 
   return {
-    store, events, sessions, status, notifier, play, worktrees, finish, media, attachments, attachmentPrompts, feedback, autoRun, orchestration, github, orchestrationSettings, ai,
+    store, events, sessions, status, notifier, play, worktrees, finish, media, attachments, attachmentPrompts, feedback, annotationImages, autoRun, orchestration, github, orchestrationSettings, ai,
     shutdown: () => (shuttingDown ??= runShutdown()),
   }
 }
